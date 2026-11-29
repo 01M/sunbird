@@ -30,6 +30,8 @@ pub mod spotify;
 pub mod staff;
 #[cfg(desktop_locators)]
 pub mod sticker;
+#[cfg(desktop_locators)]
+pub mod video;
 
 #[cfg(desktop_locators)]
 pub mod gpui;
@@ -183,6 +185,19 @@ pub const LOCATORS: &[Locator] = &[
       run:      |ix| {
          emoji_check(ix)
             .map(|check| format!("{:#x}, intention +{:#x}", check.func, check.intention))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "video fallbacks",
+      families: DESKTOP,
+      // Only Linux builds have the playback allowlist.
+      run:      |ix| {
+         if ix.image.format == phoenix_hook::image::Format::Elf {
+            video::video_fallbacks(ix).map(|found| format!("{found:x?}"))
+         } else {
+            Ok("not a Linux build".to_owned())
+         }
       },
    },
    #[cfg(desktop_locators)]
