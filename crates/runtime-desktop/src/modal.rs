@@ -2148,7 +2148,7 @@ unsafe fn release_shared_string(tf: &TextFieldSymbols, ss: SharedString) {
    if ss.tag != SharedString::ARC || ss.ptr.is_null() {
       return;
    }
-   if ss.ptr as usize % std::mem::align_of::<AtomicUsize>() != 0 {
+   if !(ss.ptr as usize).is_multiple_of(std::mem::align_of::<AtomicUsize>()) {
       log::warn!("desktop modal: misaligned Arc header, skipping release");
       return;
    }
