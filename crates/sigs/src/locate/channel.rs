@@ -462,6 +462,8 @@ const ID_WINDOW: usize = 8;
 const TRACE: usize = 64;
 /// Win64 frames address their slots from `rbp`.
 const RBP: Reg = 5;
+/// How many instructions into the row its prologue spills its arguments.
+const PROLOGUE: usize = 32;
 
 /// The channel list's row renderer, and where the channel's name joins it.
 ///
@@ -480,6 +482,20 @@ pub struct ChannelRow {
    pub channel: usize,
    /// The label's `AnyElement` in the list item the setter returns.
    pub label:   usize,
+   /// Where the row keeps its `window` and `cx`, when its prologue spills
+   /// them as decoded.
+   pub args:    Option<RenderArgs>,
+}
+
+/// Where the row's prologue spills `RenderOnce::render(self, window, cx)`'s
+/// last two arguments.
+///
+/// `[frame+window]` is the `&mut Window` and `[frame+app]` the `&mut App`
+/// rendering the channel list, unchanged up to the label call.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct RenderArgs {
+   pub window: usize,
+   pub app:    usize,
 }
 
 /// Why a build other than Windows reports no channel row.
@@ -570,6 +586,34 @@ pub fn channel_row(ix: &Index<'_>) -> Found<ChannelRow> {
       frame: Frame::Reg(iced_x86::Register::RBP),
       channel,
       label,
+      args: render_args(ix, &steps, call_at),
+   })
+}
+
+/// Where the row's prologue spills its third and fourth arguments, both left
+/// alone up to the label call at `call_at`.
+fn render_args(ix: &Index<'_>, steps: &[Step], call_at: usize) -> Option<RenderArgs> {
+   let spill = |arg| {
+      let reg = ix.isa.arg(arg)?;
+      let at = steps.iter().take(PROLOGUE).position(|step| {
+         matches!(step.op, Op::Store { value: Value::Reg(r), base: RBP, size: 8, .. } if r == reg)
+      })?;
+      if steps[..at].iter().any(|step| step.writes & 1 << reg != 0) {
+         return None;
+      }
+      let Op::Store { offset, .. } = steps[at].op else {
+         return None;
+      };
+      let slot = usize::try_from(offset).ok()?;
+      steps
+         .get(at + 1..call_at)?
+         .iter()
+         .all(|step| !touches_slot(step, slot))
+         .then_some(slot)
+   };
+   Some(RenderArgs {
+      window: spill(2)?,
+      app:    spill(3)?,
    })
 }
 

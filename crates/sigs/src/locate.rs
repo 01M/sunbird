@@ -496,12 +496,16 @@ pub const LOCATORS: &[Locator] = &[
          match channel::channel_row(ix) {
             Ok(row) => {
                Ok(format!(
-                  "{} (label call {:#x}, channel [{}+{:#x}], label +{:#x})",
+                  "{} (label call {:#x}, channel [{}+{:#x}], label +{:#x}, {})",
                   hookable(ix, row.func)?,
                   row.site,
                   row.frame,
                   row.channel,
-                  row.label
+                  row.label,
+                  row.args.map_or_else(
+                     || "no window".to_owned(),
+                     |args| format!("window +{:#x}, app +{:#x}", args.window, args.app)
+                  )
                ))
             },
             Err(err) if err == channel::WINDOWS_ONLY => Ok(err),
