@@ -482,6 +482,9 @@ pub struct ChannelRow {
    pub label:   usize,
 }
 
+/// Why a build other than Windows reports no channel row.
+pub const WINDOWS_ONLY: &str = "Windows only";
+
 /// Finds [`ChannelRow`] from the row's `sidebar-channel` id.
 ///
 /// ```text
@@ -492,7 +495,7 @@ pub struct ChannelRow {
 /// ```
 pub fn channel_row(ix: &Index<'_>) -> Found<ChannelRow> {
    if ix.isa != (Isa::X86_64 { win64: true }) {
-      return Err(super::user_panel::WINDOWS_ONLY.to_owned());
+      return Err(WINDOWS_ONLY.to_owned());
    }
    let func = ix.literal(CHANNEL_ROW_ID).one("channel row")?;
    let steps = func.steps();

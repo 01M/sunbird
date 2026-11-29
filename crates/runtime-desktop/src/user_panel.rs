@@ -84,19 +84,19 @@ pub struct Panel {
 
 static PANELS: Mutex<Vec<Panel>> = Mutex::new(Vec::new());
 
-#[cfg(all(windows, target_arch = "x86_64"))]
 type RenderFn = unsafe extern "C" fn(usize, usize, usize, usize, usize) -> usize;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
 static ORIG: OnceLock<RenderFn> = OnceLock::new();
 
 /// The wrap call's target: the return slot, the finished stack `Div`, and an
 /// `Rc` it clones.
-#[cfg(all(windows, target_arch = "x86_64"))]
 type WrapFn = unsafe extern "C" fn(usize, *mut u8, usize) -> usize;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
 static WRAP: OnceLock<WrapFn> = OnceLock::new();
+/// Where the wrap call returns to, which tells it from the wrapper's other
+/// callers on arm64.
+#[cfg(arm64_desktop)]
+static WRAP_RETURN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 thread_local! {
    /// Whether this thread is inside the user panel render.
@@ -149,63 +149,60 @@ fn height(panel: &Panel) -> f32 {
 /// Hooks the user panel render from [`crate::prepare`], after the composer
 /// buttons hooked `Div::id`.
 pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
-   #[cfg(all(windows, target_arch = "x86_64"))]
-   {
-      if !crate::composer::buttons::ids_hooked() {
-         log::warn!("user panel: Div::id is not hooked, plugin panels stay off");
-         return;
-      }
-      // Without it the times, labels and icons never join their parents.
-      if !crate::gpui::supports_push_any() {
-         log::warn!("user panel: Div::child for elements was not found, plugin panels stay off");
-         return;
-      }
-      let found = match crate::located::get("user_panel::user_panels", || {
-         phoenix_sigs::locate::user_panel::user_panels(ix)
-      }) {
-         Ok(found) => found,
-         Err(err) => {
-            log::warn!("user panel: {err}, plugin panels stay off");
-            return;
-         },
-      };
-      let wrap_target = wrap_detour as *const () as usize;
-      // SAFETY: runs from `prepare` before Discord's threads, and
-      // `wrap_detour` takes the wrap call's three arguments and returns its
-      // return slot.
-      let wrap = match unsafe { image.hook_call(found.wrap, &[], wrap_target) } {
-         Ok(target) => target,
-         Err(err) => {
-            log::warn!("user panel: wrap call: {err}, plugin panels stay off");
-            return;
-         },
-      };
-      // SAFETY: `hook_call` returned the call's original target, which has
-      // `WrapFn`'s signature.
-      let _ = WRAP.set(unsafe { std::mem::transmute::<usize, WrapFn>(wrap) });
-      // SAFETY: runs from `prepare` before Discord's threads, and `detour`
-      // takes the render's five arguments and returns its return slot.
-      let Some(orig) = (unsafe {
-         crate::hook::<RenderFn>(
-            image,
-            found.render,
-            detour as *const () as usize,
-            "user panel",
-         )
-      }) else {
-         return;
-      };
-      let _ = ORIG.set(orig);
-      log::info!("user panel: hooked the render @ {:#x}", found.render);
+   if !crate::composer::buttons::ids_hooked() {
+      log::warn!("user panel: Div::id is not hooked, plugin panels stay off");
+      return;
    }
-   #[cfg(not(all(windows, target_arch = "x86_64")))]
-   {
-      let _ = (image, ix);
-      log::warn!("user panel: Windows only for now, plugin panels stay off");
+   // Without it the times, labels and icons never join their parents.
+   if !crate::gpui::supports_push_any() {
+      log::warn!("user panel: Div::child for elements was not found, plugin panels stay off");
+      return;
    }
+   let found = match crate::located::get("user_panel::user_panels", || {
+      phoenix_sigs::locate::user_panel::user_panels(ix)
+   }) {
+      Ok(found) => found,
+      Err(err) => {
+         log::warn!("user panel: {err}, plugin panels stay off");
+         return;
+      },
+   };
+   // SAFETY: runs from `prepare` before Discord's threads, and `wrap_detour`
+   // takes the wrap call's three arguments and returns its return slot.
+   #[cfg(not(arm64_desktop))]
+   let wrap = unsafe { image.hook_call(found.wrap, &[], wrap_detour as *const () as usize) };
+   // SAFETY: as above, with the return address after the three arguments.
+   #[cfg(arm64_desktop)]
+   let wrap =
+      unsafe { image.hook_sret_entry(found.wrapper, wrap_detour as *const () as usize, Some(3)) };
+   let wrap = match wrap {
+      Ok(target) => target,
+      Err(err) => {
+         log::warn!("user panel: wrap call: {err}, plugin panels stay off");
+         return;
+      },
+   };
+   #[cfg(arm64_desktop)]
+   WRAP_RETURN.store(found.wrap + 4, std::sync::atomic::Ordering::Release);
+   // SAFETY: the hook returned the wrapper's original entry, which has
+   // `WrapFn`'s signature.
+   let _ = WRAP.set(unsafe { std::mem::transmute::<usize, WrapFn>(wrap) });
+   // SAFETY: runs from `prepare` before Discord's threads, and `detour` takes
+   // the render's five arguments and returns its return slot.
+   let Some(orig) = (unsafe {
+      crate::hook_sret::<RenderFn>(
+         image,
+         found.render,
+         detour as *const () as usize,
+         "user panel",
+      )
+   }) else {
+      return;
+   };
+   let _ = ORIG.set(orig);
+   log::info!("user panel: hooked the render @ {:#x}", found.render);
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
 unsafe extern "C" fn detour(a0: usize, a1: usize, a2: usize, a3: usize, a4: usize) -> usize {
    let orig = *ORIG.get().expect("the detour only runs once ORIG is set");
    let outer = IN_PANEL.replace(true);
@@ -220,10 +217,18 @@ unsafe extern "C" fn detour(a0: usize, a1: usize, a2: usize, a3: usize, a4: usiz
    out
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
-unsafe extern "C" fn wrap_detour(slot: usize, stack: *mut u8, rc: usize) -> usize {
+/// On arm64 the wrapper itself is hooked, and only its call from the render,
+/// returning to `ret`, takes the panels.
+unsafe extern "C" fn wrap_detour(slot: usize, stack: *mut u8, rc: usize, ret: usize) -> usize {
    let wrap = *WRAP.get().expect("the detour only runs once WRAP is set");
-   let cards = CARDS.take();
+   #[cfg(arm64_desktop)]
+   let ours = ret == WRAP_RETURN.load(std::sync::atomic::Ordering::Acquire);
+   #[cfg(not(arm64_desktop))]
+   let ours = {
+      let _ = ret;
+      true
+   };
+   let cards = if ours { CARDS.take() } else { Vec::new() };
    if !cards.is_empty() && !stack.is_null() {
       // SAFETY: `stack` is the render's finished stack `Div`, which the locator
       // checked the wrap call takes, and gets back the div it becomes. Appended

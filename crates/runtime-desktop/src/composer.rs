@@ -278,7 +278,6 @@ pub mod buttons {
 
    /// Whether `Div::id` is hooked, which `phoenix.ui.addUserPanel` draws
    /// through too.
-   #[cfg(all(windows, target_arch = "x86_64"))]
    pub fn ids_hooked() -> bool {
       ORIG_ID.get().is_some()
    }

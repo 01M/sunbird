@@ -363,14 +363,13 @@ pub const LOCATORS: &[Locator] = &[
       name:     "user panel",
       families: DESKTOP,
       run:      |ix| {
-         match user_panel::user_panels(ix) {
-            Ok(found) => {
-               hookable(ix, found.render)
-                  .map(|render| format!("render {render}, wrap call {:#x}", found.wrap))
-            },
-            Err(err) if err == user_panel::WINDOWS_ONLY => Ok(err),
-            Err(err) => Err(err),
-         }
+         let found = user_panel::user_panels(ix)?;
+         hookable(ix, found.render).map(|render| {
+            format!(
+               "render {render}, wrap call {:#x} to {:#x}",
+               found.wrap, found.wrapper
+            )
+         })
       },
    },
    #[cfg(desktop_locators)]
@@ -512,7 +511,7 @@ pub const LOCATORS: &[Locator] = &[
                   row.label
                ))
             },
-            Err(err) if err == user_panel::WINDOWS_ONLY => Ok(err),
+            Err(err) if err == channel::WINDOWS_ONLY => Ok(err),
             Err(err) => Err(err),
          }
       },

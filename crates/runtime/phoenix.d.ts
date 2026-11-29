@@ -1697,8 +1697,8 @@ declare namespace Phoenix {
     restart?(): void;
     /// A panel above the account row at the foot of the channel list: `title` over `subtitle`,
     /// then `buttons` spread across its width. Draw it anew with `update`, or pass `null` to
-    /// hide it until the next `update`. Only Desktop Phoenix on Windows draws it for now;
-    /// elsewhere it does nothing.
+    /// hide it until the next `update`. Only Desktop Phoenix draws it; elsewhere it does
+    /// nothing.
     addUserPanel(panel: UserPanel): UserPanelHandle;
     /// Copies `text` to the device clipboard.
     copy(text: string): void;
