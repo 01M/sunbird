@@ -348,29 +348,8 @@ fn check(
          report("notification gate", desktop::notification_gate(image).map(at));
          if abi == x86::Abi::SysV {
             report(
-               "wayland frame",
-               desktop::wayland_frame(image).map(|found| {
-                  format!(
-                     "{} (force_render +{:#x}, ping {})",
-                     at(found.frame),
-                     found.force_render,
-                     at(found.ping)
-                  )
-               }),
-            );
-            report(
                "va scaler lookup",
                desktop::va_scaler_lookup(image).map(|skip| at(skip.at)),
-            );
-            report(
-               "linux primary display",
-               desktop::linux_primary_display(image).map(|found| {
-                  format!(
-                     "{} (displays {})",
-                     at(found.primary_display),
-                     at(found.displays)
-                  )
-               }),
             );
          }
          let gpui = locate::gpui::gpui(ix);
@@ -734,14 +713,6 @@ fn check(
                "va scaler",
                phoenix_sigs::macos::va_scaler_lookup(image).map(|skip| at(skip.at)),
             );
-            report(
-               "wayland frame",
-               phoenix_sigs::locate::wayland_frame(ix).map(|found| format!("{found:x?}")),
-            );
-            report(
-               "primary display",
-               phoenix_sigs::locate::linux_primary_display(ix).map(|found| format!("{found:x?}")),
-            );
          }
       },
       Machine::Aarch64 if macho => {
@@ -770,6 +741,16 @@ fn check(
          );
       },
       Machine::Aarch64 | Machine::Arm => {},
+   }
+   if family == Family::Desktop && !macho && image.pdata.is_none() {
+      report(
+         "wayland frame",
+         locate::wayland_frame(ix).map(|found| format!("{found:x?}")),
+      );
+      report(
+         "primary display",
+         locate::linux_primary_display(ix).map(|found| format!("{found:x?}")),
+      );
    }
    for locator in LOCATORS
       .iter()

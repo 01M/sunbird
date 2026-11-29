@@ -379,15 +379,9 @@ mod linux {
    }
 
    fn install_primary_display(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
-      let found = if crate::X86_CODE {
-         crate::located::get("desktop::linux_primary_display", || {
-            desktop::linux_primary_display(image)
-         })
-      } else {
-         crate::located::get("locate::linux_primary_display", || {
-            phoenix_sigs::locate::linux_primary_display(ix)
-         })
-      };
+      let found = crate::located::get("locate::linux_primary_display", || {
+         phoenix_sigs::locate::linux_primary_display(ix)
+      });
       let found = match found {
          Ok(found) => found,
          Err(err) => {
@@ -437,13 +431,9 @@ mod linux {
       fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
          skip_va_scaler(image);
          install_primary_display(image, ix);
-         let found = if crate::X86_CODE {
-            crate::located::get("desktop::wayland_frame", || desktop::wayland_frame(image))
-         } else {
-            crate::located::get("locate::wayland_frame", || {
-               phoenix_sigs::locate::wayland_frame(ix)
-            })
-         };
+         let found = crate::located::get("locate::wayland_frame", || {
+            phoenix_sigs::locate::wayland_frame(ix)
+         });
          let found = match found {
             Ok(found) => found,
             Err(err) => {
