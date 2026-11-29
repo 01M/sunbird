@@ -2271,7 +2271,7 @@ unsafe fn decode_shared_string(ss: &SharedString) -> String {
       let bytes = unsafe { slice::from_raw_parts(ss.ptr, ss.len) };
       return String::from_utf8_lossy(bytes).into_owned();
    }
-   if tag == 0x19 {
+   if tag == SharedString::ARC {
       if ss.ptr.is_null() || ss.len == 0 {
          return String::new();
       }
