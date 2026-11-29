@@ -4,6 +4,7 @@ use std::{
    borrow::Cow,
    fmt,
    path::Path,
+   sync::LazyLock,
 };
 #[cfg(unix)]
 use std::{
@@ -1595,33 +1596,31 @@ impl Image<'_> {
    fn find_in(&self, needle: &[u8], keep: impl Fn(&Segment<'_>) -> bool) -> Vec<usize> {
       const PARALLEL_THRESHOLD: usize = 16 << 20;
       const MAX_WORKER_MATCHES: usize = 256;
-      let finder = memmem::Finder::new(needle);
+      static PARALLEL: LazyLock<bool> = LazyLock::new(|| {
+         std::thread::available_parallelism().is_ok_and(|threads| threads.get() > 1)
+      });
+      let finder = &memmem::Finder::new(needle);
       let mut out = Vec::new();
       for segment in self.segments.iter().filter(|segment| keep(segment)) {
          let bytes = segment.bytes.as_ref();
          let base = segment.addr;
-         if bytes.len() < PARALLEL_THRESHOLD
-            || needle.is_empty()
-            || needle.len() > 4096
-            || std::thread::available_parallelism().map_or(1, usize::from) == 1
-         {
+         if bytes.len() < PARALLEL_THRESHOLD || needle.is_empty() || !*PARALLEL {
             out.extend(finder.find_iter(bytes).map(|offset| base + offset));
             continue;
          }
 
          let split = bytes.len() / 2;
-         let finder = &finder;
          let first = out.len();
-         let mut matches = [0; MAX_WORKER_MATCHES];
+         let mut found = [0; MAX_WORKER_MATCHES];
          let count = std::thread::scope(|scope| {
-            let matches = &mut matches;
+            let slots = &mut found;
             let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
-               let mut count = 0;
+               let mut filled = 0;
                for offset in finder.find_iter(&bytes[split..]) {
-                  *matches.get_mut(count)? = offset;
-                  count += 1;
+                  *slots.get_mut(filled)? = offset;
+                  filled += 1;
                }
-               Some(count)
+               Some(filled)
             });
             out.extend(
                finder
@@ -1637,11 +1636,11 @@ impl Image<'_> {
          let next = out[first..]
             .last()
             .map_or(split, |last| split.max(last - base + needle.len()));
-         if let Some(matches) = count
-            .map(|count| &matches[..count])
-            .filter(|matches| matches.first().is_none_or(|&offset| split + offset >= next))
+         if let Some(right) = count
+            .map(|filled| &found[..filled])
+            .filter(|right| right.first().is_none_or(|&offset| split + offset >= next))
          {
-            out.extend(matches.iter().map(|offset| base + split + offset));
+            out.extend(right.iter().map(|offset| base + split + offset));
          } else {
             out.extend(
                finder
