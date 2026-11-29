@@ -201,6 +201,7 @@ fn icons_for_message(message_id: u64) -> Vec<(&'static str, Option<u32>)> {
       .unwrap_or_default()
       .into_iter()
       .flat_map(|item| item.icons)
+      .map(|icon| (icon.path(), icon.color))
       .collect()
 }
 

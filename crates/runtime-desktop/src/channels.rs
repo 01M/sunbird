@@ -72,7 +72,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    if let Some(args) = row.args {
       let _ = ARGS.set(args);
    } else {
-      log::warn!("desktop channels: no window in the row, typing dots stay still");
+      log::warn!("desktop channels: no window in the row, animated icons stay still");
    }
    // SAFETY: `target` is the call's own label setter, stored before the call
    // can reach the detour.
@@ -124,7 +124,7 @@ unsafe extern "C" fn label_detour(
             .cast::<gpui::RawAnyElement>()
       };
       let _ = std::panic::catch_unwind(|| gpui::decorate_label(slot, &start, &end, GAP));
-      if gpui::take_typing_drawn()
+      if gpui::take_animation_drawn()
          && let Some(args) = ARGS.get()
       {
          // SAFETY: `frame` is the row render's `rbp`, whose decoded slots hold

@@ -175,7 +175,6 @@ fn parse_rendered(value: &Value<'_>, priority: i32) -> Option<RenderedAccessory>
          tint: None,
          icons: Vec::new(),
          end: false,
-         typing: false,
       });
    }
    if let Some(obj) = value.as_object() {
@@ -195,8 +194,7 @@ fn parse_rendered(value: &Value<'_>, priority: i32) -> Option<RenderedAccessory>
          .flatten()
          .map(to_argb);
       let icons = parse_icons(obj);
-      let typing = obj.get::<_, Option<bool>>("typing").ok().flatten() == Some(true);
-      if text.is_empty() && tint.is_none() && icons.is_empty() && !typing {
+      if text.is_empty() && tint.is_none() && icons.is_empty() {
          return None;
       }
       return Some(RenderedAccessory {
@@ -206,15 +204,16 @@ fn parse_rendered(value: &Value<'_>, priority: i32) -> Option<RenderedAccessory>
          tint,
          icons,
          end: false,
-         typing,
       });
    }
    None
 }
 
-/// `icons: [{ svg, color }]`, registered for drawing. Empty where icons cannot
-/// be drawn, which leaves the text.
-fn parse_icons(obj: &Object<'_>) -> Vec<(&'static str, Option<u32>)> {
+/// `icons: [{ svg | frames, frameMs, color }]`, registered for drawing. Empty
+/// where icons cannot be drawn, which leaves the text.
+fn parse_icons(obj: &Object<'_>) -> Vec<crate::gpui::Icon> {
+   /// Frames an animated icon keeps, so one plugin cannot fill the icon store.
+   const MAX_FRAMES: usize = 60;
    let Ok(Some(list)) = obj.get::<_, Option<Array<'_>>>("icons") else {
       return Vec::new();
    };
@@ -223,13 +222,36 @@ fn parse_icons(obj: &Object<'_>) -> Vec<(&'static str, Option<u32>)> {
       .filter_map(Result::ok)
       .take(8)
       .filter_map(|icon| {
-         let svg = icon.get::<_, String>("svg").ok()?;
+         let frames = match icon.get::<_, Option<Vec<String>>>("frames").ok().flatten() {
+            Some(frames) => frames,
+            None => vec![icon.get::<_, String>("svg").ok()?],
+         };
+         let frames = frames
+            .iter()
+            .take(MAX_FRAMES)
+            .map(|svg| icons::register(svg))
+            .collect::<Option<std::sync::Arc<[_]>>>()
+            .filter(|frames| !frames.is_empty())?;
          let color = icon
             .get::<_, Option<f64>>("color")
             .ok()
             .flatten()
             .map(to_argb);
-         Some((icons::register(&svg)?, color))
+         #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped to 16..=10000 ms first"
+         )]
+         let frame_ms = icon
+            .get::<_, Option<f64>>("frameMs")
+            .ok()
+            .flatten()
+            .map_or(100, |ms| ms.clamp(16.0, 10_000.0) as u32);
+         Some(crate::gpui::Icon {
+            frames,
+            frame_ms,
+            color,
+         })
       })
       .collect()
 }

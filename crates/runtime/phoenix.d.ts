@@ -1360,22 +1360,21 @@ declare namespace Phoenix {
 
   /// An SVG icon: its shape is filled with `color` (32-bit ARGB), whatever fills the source has.
   /// Android and iOS draw no SVG and show the image at `uri` (PNG, WebP or a `data:` URI) as it is,
-  /// so it carries its own color there.
-  interface RenderedIcon {
-    svg: string;
-    color?: number;
-    uri?: string;
-  }
+  /// so it carries its own color there. `frames` (up to 60) animates it in place of `svg`, each shown
+  /// for `frameMs` (default 100) in a loop: Desktop Phoenix plays them in channel decorations and
+  /// shows whichever frame is due when it draws one elsewhere.
+  type RenderedIcon = { color?: number; uri?: string } & (
+    | { svg: string }
+    | { frames: string[]; frameMs?: number }
+  );
 
   /// Text a `render` returns: plain, colored (32-bit ARGB), or nothing. Under a message's content,
   /// `tint` also colors the message's author and text (32-bit ARGB); `text` may then be empty.
   /// `icons` are drawn in place of `text` where the client can draw them (member and header
-  /// decorations), and `text` shows everywhere else. `typing` draws typing dots in `color` in place of
-  /// `text` on Desktop Phoenix where icons are drawn, pulsing like Discord's in channel decorations, so
-  /// `text` is the fallback.
+  /// decorations), and `text` shows everywhere else.
   type Rendered =
     | string
-    | { text?: string; color?: number; tint?: number; icons?: RenderedIcon[]; typing?: boolean }
+    | { text?: string; color?: number; tint?: number; icons?: RenderedIcon[] }
     | null
     | undefined
     | false;

@@ -81,20 +81,17 @@ pub struct RenderedAccessory {
    pub tint:     Option<u32>,
    /// Discord's own SVG icons with their colors, drawn in place of `text`
    /// where icons can be drawn.
-   pub icons:    Vec<(&'static str, Option<u32>)>,
+   pub icons:    Vec<gpui::Icon>,
    /// Drawn at the end of a channel row, from `side: "end"`.
    pub end:      bool,
-   /// Pulsing typing dots, in `color`.
-   pub typing:   bool,
 }
 
 impl RenderedAccessory {
    pub fn piece(&self) -> gpui::Piece {
       gpui::Piece {
-         text:   self.text.clone(),
-         color:  self.color,
-         icons:  self.icons.clone(),
-         typing: self.typing,
+         text:  self.text.clone(),
+         color: self.color,
+         icons: self.icons.clone(),
       }
    }
 }
