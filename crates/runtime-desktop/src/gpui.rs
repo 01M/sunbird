@@ -371,7 +371,7 @@ enum CatalogGroup {
 impl Default for UiState {
    fn default() -> Self {
       Self {
-         tab:                 Tab::Plugins,
+         tab:                 Tab::General,
          filter:              PluginFilter::All,
          filter_open:         false,
          catalog_filter:      None,
@@ -395,6 +395,7 @@ enum Action {
    ToggleAutoUpdate,
    ReloadAll,
    OpenDevTools,
+   JoinServer,
    CheckUpdates,
    ApplyUpdates,
    RefreshCatalog,
@@ -509,6 +510,11 @@ fn run(action: Action) {
          Action::OpenPlugin(name) => open_plugin_page(&name),
          Action::ReloadAll => phoenix_runtime::reload_all(),
          Action::OpenDevTools => phoenix_ui_desktop::open_devtools(),
+         Action::JoinServer => {
+            if let Err(err) = phoenix_ui_desktop::open_url(SERVER_INVITE) {
+               log::warn!("sunbird: open invite: {err}");
+            }
+         },
          Action::CheckUpdates => update::check_now(),
          Action::ApplyUpdates => update::apply(),
          Action::RefreshCatalog => update::fetch_catalog(),
@@ -1812,6 +1818,14 @@ pub fn render_sunbird_page(
    let mut tab_bar = b.h_row(8.0, false);
    tab_bar = b.push_button(
       tab_bar,
+      "sunbird-tab-general",
+      "General & Updates",
+      variant_for(Tab::General),
+      BtnSize::Small,
+      Action::SetTab(Tab::General),
+   );
+   tab_bar = b.push_button(
+      tab_bar,
       "sunbird-tab-plugins",
       &format!("Plugins ({})", plugins.len()),
       variant_for(Tab::Plugins),
@@ -1825,14 +1839,6 @@ pub fn render_sunbird_page(
       variant_for(Tab::Catalog),
       BtnSize::Small,
       Action::SetTab(Tab::Catalog),
-   );
-   tab_bar = b.push_button(
-      tab_bar,
-      "sunbird-tab-general",
-      "General & Updates",
-      variant_for(Tab::General),
-      BtnSize::Small,
-      Action::SetTab(Tab::General),
    );
    root = b.push_div(root, tab_bar);
    root = b.push_div(root, b.divider());
@@ -2649,7 +2655,22 @@ fn render_general_tab(b: &Builder, mut root: RawDiv) -> RawDiv {
          upd_act,
       ),
    );
+   upd_card = b.push_div(b.push_div(upd_card, b.divider()), server_row(b));
    b.push_div(root, upd_card)
+}
+
+const SERVER_INVITE: &str = "https://discord.gg/qbgpUg4ZFj";
+
+fn server_row(b: &Builder) -> RawDiv {
+   b.action_row(
+      "sunbird-join-server",
+      "Sunbird Discord Server",
+      "Get help, report bugs, and follow new releases.",
+      "Join Server",
+      BtnVariant::Secondary,
+      BtnSize::Medium,
+      Action::JoinServer,
+   )
 }
 
 fn updates_card_state() -> (String, &'static str, BtnVariant, Action) {
