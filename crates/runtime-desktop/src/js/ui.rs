@@ -273,9 +273,9 @@ fn evaluate_accessories_in_ctx<'js>(
                      if accessories::is_current(mid, revision)
                         && let Some(item) = parse_rendered(&resolved, prio)
                      {
-                        let mut all = evaluate_sync_only(&ctx, mid, Some((prio, item)));
-                        all.sort_by_key(|a| a.priority);
-                        accessories::set_rendered_async(mid, all, revision);
+                        accessories::add_resolved(mid, item, revision, || {
+                           evaluate_sync_only(&ctx, mid)
+                        });
                      }
                   })
                {
@@ -296,15 +296,8 @@ fn evaluate_accessories_in_ctx<'js>(
    out
 }
 
-fn evaluate_sync_only<'js>(
-   ctx: &Ctx<'js>,
-   message_id: u64,
-   extra: Option<(i32, RenderedAccessory)>,
-) -> Vec<RenderedAccessory> {
+fn evaluate_sync_only<'js>(ctx: &Ctx<'js>, message_id: u64) -> Vec<RenderedAccessory> {
    let mut out = Vec::new();
-   if let Some((_, item)) = extra {
-      out.push(item);
-   }
    let Some(registry) = ctx.userdata::<Desktop<'js>>() else {
       return out;
    };

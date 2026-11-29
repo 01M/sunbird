@@ -141,15 +141,10 @@ pub fn begin_render(message_id: u64) -> Option<u64> {
 
 /// Keep the synchronous result only if no promise already completed this
 /// render.
-fn publish(
-   message_id: u64,
-   mut items: Vec<RenderedAccessory>,
-   revision: u64,
-   async_result: bool,
-) -> bool {
+fn publish(message_id: u64, mut items: Vec<RenderedAccessory>, revision: u64) -> bool {
    items.sort_by_key(|a| a.priority);
    CACHE.write().is_ok_and(|mut map| {
-      if !async_result && !matches!(map.get(message_id), Some(CacheEntry::Pending)) {
+      if !matches!(map.get(message_id), Some(CacheEntry::Pending)) {
          return false;
       }
       let previous = map.replace_at(message_id, revision, CacheEntry::Ready(items));
@@ -158,7 +153,7 @@ fn publish(
 }
 
 pub fn set_rendered(message_id: u64, items: Vec<RenderedAccessory>, revision: u64) {
-   if publish(message_id, items, revision, false) {
+   if publish(message_id, items, revision) {
       redraw_soon();
    }
 }
@@ -169,9 +164,32 @@ pub fn is_current(message_id: u64, revision: u64) -> bool {
       .is_ok_and(|map| map.revision(message_id) == Some(revision))
 }
 
+/// Adds what a promise resolved to beside what this render already shows, so
+/// each async accessory keeps its result. `sync` runs only while the render's
+/// own results are still out, and outside the lock, since it calls plugins.
 /// Late promises cannot restore an evicted, cleared or superseded entry.
-pub fn set_rendered_async(message_id: u64, items: Vec<RenderedAccessory>, revision: u64) {
-   if publish(message_id, items, revision, true) {
+pub fn add_resolved(
+   message_id: u64,
+   item: RenderedAccessory,
+   revision: u64,
+   sync: impl FnOnce() -> Vec<RenderedAccessory>,
+) {
+   let pending = CACHE
+      .read()
+      .is_ok_and(|map| matches!(map.get(message_id), Some(CacheEntry::Pending)));
+   let sync = if pending { sync() } else { Vec::new() };
+   let changed = CACHE.write().is_ok_and(|mut map| {
+      let mut items = match map.get(message_id) {
+         Some(CacheEntry::Ready(items)) => items.clone(),
+         Some(CacheEntry::Pending) => sync,
+         None => return false,
+      };
+      items.push(item);
+      items.sort_by_key(|a| a.priority);
+      map.replace_at(message_id, revision, CacheEntry::Ready(items))
+         .is_some()
+   });
+   if changed {
       redraw_soon();
    }
 }
@@ -201,7 +219,7 @@ fn ensure_worker() -> &'static mpsc::Sender<u64> {
                      crate::js::ui::render_accessories(&engine, mid, revision)
                   });
                   let non_empty = !items.is_empty();
-                  if publish(mid, items, revision, false) {
+                  if publish(mid, items, revision) {
                      any_visible |= non_empty;
                   }
                }
