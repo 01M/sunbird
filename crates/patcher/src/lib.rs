@@ -15,6 +15,7 @@ mod bytes;
 mod dex;
 pub mod frida;
 mod host;
+mod icon_aliases;
 pub mod ios;
 pub mod manifest;
 mod sign;
@@ -351,6 +352,12 @@ fn patch_split<'a>(
       {
          log(&format!("{name}: launcher returns true"));
          progress.dex = true;
+         replaced[index] = Some(Some(data));
+      } else if prepared.bundle.is_some()
+         && name == icon_aliases::PATH
+         && let Some(data) = icon_aliases::restore(&record.entry(apk).data()?)
+      {
+         log("resources: restored missing plugin icon aliases");
          replaced[index] = Some(Some(data));
       }
    }
