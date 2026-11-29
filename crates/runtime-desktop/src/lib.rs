@@ -610,6 +610,10 @@ impl Platform for Desktop {
       );
       phoenix_ui_desktop::notify("Sunbird ready", Some(&ready_body));
       std::thread::spawn(discord_version::check);
+      match phoenix_ui_desktop::claim_links() {
+         Ok(()) | Err(phoenix_ui_desktop::Error::Unsupported) => {},
+         Err(err) => log::info!("discord links stay with Discord: {err}"),
+      }
       let config = config::load();
       if config.auto_update {
          std::thread::spawn(|| {
