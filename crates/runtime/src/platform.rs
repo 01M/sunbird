@@ -101,6 +101,9 @@ pub trait Platform: Sync {
    /// A plugin hook changed the text of a message from `original` to `shown`.
    fn rewritten(&self, _original: String, _shown: String) {}
 
+   /// A `MESSAGE_CREATE` payload as Phoenix received it, before the plugins.
+   fn message_created(&self, _data: &str) {}
+
    /// Runs before the plugins load, with phoenix's home directory.
    fn before_plugins(&self, _home: &Path) {}
 

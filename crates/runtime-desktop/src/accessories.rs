@@ -11,14 +11,11 @@ use std::{
       OnceLock,
       RwLock,
       atomic::{
-         AtomicBool,
-         AtomicU64,
          AtomicUsize,
          Ordering,
       },
       mpsc,
    },
-   time::Duration,
 };
 
 use phoenix_hook::image::Image;
@@ -151,7 +148,7 @@ fn publish(message_id: u64, mut items: Vec<RenderedAccessory>, revision: u64) ->
 
 pub fn set_rendered(message_id: u64, items: Vec<RenderedAccessory>, revision: u64) {
    if publish(message_id, items, revision) {
-      redraw_soon();
+      invalidate_discord_windows();
    }
 }
 
@@ -187,7 +184,7 @@ pub fn add_resolved(
          .is_some()
    });
    if changed {
-      redraw_soon();
+      invalidate_discord_windows();
    }
 }
 
@@ -221,7 +218,7 @@ fn ensure_worker() -> &'static mpsc::Sender<u64> {
                   }
                }
                if any_visible {
-                  redraw_soon();
+                  invalidate_discord_windows();
                }
             }
          });
@@ -274,52 +271,6 @@ pub const fn argb_to_rgba(argb: u32) -> u32 {
 /// updated message accessories appear right away.
 pub fn invalidate_discord_windows() {
    crate::modal::force_redraw();
-}
-
-/// Bumped as Discord renders a message row or a channel name, so a redraw can
-/// tell whether frames are coming anyway.
-static RENDERS: AtomicU64 = AtomicU64::new(0);
-
-/// Notes that Discord is rendering a frame.
-pub fn rendering() {
-   RENDERS.fetch_add(1, Ordering::Relaxed);
-}
-
-/// [`invalidate_discord_windows`] for results rendered in the background,
-/// unless frames are coming anyway. A forced frame lands between GPUI's own and
-/// cuts a scroll, while a scrolling window renders every view each frame and
-/// picks the change up. Requests made while one waits share it.
-pub fn redraw_soon() {
-   /// Two frames at 60 Hz. Renders in both halves of the wait mean a whole
-   /// frame started after the change.
-   const FRAME: Duration = Duration::from_millis(34);
-   static PENDING: AtomicBool = AtomicBool::new(false);
-   static WORKER: OnceLock<mpsc::Sender<()>> = OnceLock::new();
-   if PENDING.swap(true, Ordering::AcqRel) {
-      return;
-   }
-   let worker = WORKER.get_or_init(|| {
-      let (tx, rx) = mpsc::channel::<()>();
-      let _ = std::thread::Builder::new()
-         .name("sunbird-redraw".to_owned())
-         .spawn(move || {
-            while rx.recv().is_ok() {
-               PENDING.store(false, Ordering::Release);
-               let start = RENDERS.load(Ordering::Relaxed);
-               std::thread::sleep(FRAME);
-               let mid = RENDERS.load(Ordering::Relaxed);
-               std::thread::sleep(FRAME);
-               if mid == start || RENDERS.load(Ordering::Relaxed) == mid {
-                  invalidate_discord_windows();
-               }
-            }
-         });
-      tx
-   });
-   if worker.send(()).is_err() {
-      PENDING.store(false, Ordering::Release);
-      invalidate_discord_windows();
-   }
 }
 
 /// The message id currently being rendered on this thread on macOS arm64.
@@ -482,7 +433,6 @@ unsafe extern "C" fn render_row_detour(
    let Some(orig) = ORIG_RENDER_ROW.get().copied() else {
       return sret;
    };
-   rendering();
    if !row.is_null() {
       let offset = MSG_ID_OFFSET.load(Ordering::Relaxed);
       // SAFETY: `row` is Discord's live `&MessageRow`, see below.

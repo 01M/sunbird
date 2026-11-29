@@ -478,6 +478,11 @@ unsafe fn run_detour(
       event: name,
       bytes: data.map_or(0, str::len),
    });
+   if name == "MESSAGE_CREATE"
+      && let (Some(platform), Some(data)) = (crate::platform(), data)
+   {
+      platform.message_created(data);
+   }
    let original = fallback.unwrap_or_else(|| gateway.original(id));
    // SAFETY: forwarded to the hooked handler unchanged or with replaced data.
    let call = |event: &GatewayEvent| unsafe { original(store, event, ctx) };

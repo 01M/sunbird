@@ -592,6 +592,10 @@ impl Platform for Desktop {
       unsafe { staff::apply(store) };
    }
 
+   fn message_created(&self, data: &str) {
+      headers::message_created(data);
+   }
+
    fn started(&self, _first_run: bool, _plugins: &[String]) {
       let Some(state) = phoenix_runtime::state() else {
          return;

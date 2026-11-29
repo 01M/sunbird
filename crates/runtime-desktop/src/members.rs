@@ -26,7 +26,7 @@ use phoenix_sigs::desktop;
 use crate::{
    accessories::{
       RenderedAccessory,
-      redraw_soon,
+      invalidate_discord_windows,
    },
    cache::{
       BoundedCache,
@@ -118,7 +118,17 @@ impl Decorations {
          !same
       });
       if changed {
-         redraw_soon();
+         self.redraw();
+      }
+   }
+
+   /// Repaints for a change, which for channels can wait on the frames the
+   /// channel list draws anyway.
+   fn redraw(&self) {
+      if matches!(self.place, Place::Channels) {
+         crate::channels::redraw_soon();
+      } else {
+         invalidate_discord_windows();
       }
    }
 
@@ -157,7 +167,7 @@ impl Decorations {
                            .is_some()
                      });
                      if published && drawn {
-                        redraw_soon();
+                        self.redraw();
                      }
                   }
                }

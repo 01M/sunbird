@@ -11,10 +11,14 @@ use std::{
    sync::{
       OnceLock,
       atomic::{
+         AtomicBool,
+         AtomicU64,
          AtomicUsize,
          Ordering,
       },
+      mpsc,
    },
+   time::Duration,
 };
 
 use phoenix_hook::image::Image;
@@ -39,6 +43,47 @@ static ARGS: OnceLock<channel::RenderArgs> = OnceLock::new();
 
 /// Space between the decorations and the name.
 const GAP: f32 = 4.0;
+
+/// Bumped as a channel row renders. The rows are drawn by the channel list's
+/// one view, so a render means every visible row is redrawing.
+static RENDERS: AtomicU64 = AtomicU64::new(0);
+
+/// Redraws for a changed channel decoration unless the channel list is drawing
+/// frames anyway. A forced frame lands between GPUI's own and cuts a scroll,
+/// while a scrolling list renders its rows each frame and picks the change up.
+/// Requests made while one waits share it.
+pub fn redraw_soon() {
+   /// Two frames at 60 Hz. Renders in both halves of the wait mean a whole
+   /// frame started after the change.
+   const FRAME: Duration = Duration::from_millis(34);
+   static PENDING: AtomicBool = AtomicBool::new(false);
+   static WORKER: OnceLock<mpsc::Sender<()>> = OnceLock::new();
+   if PENDING.swap(true, Ordering::AcqRel) {
+      return;
+   }
+   let worker = WORKER.get_or_init(|| {
+      let (tx, rx) = mpsc::channel::<()>();
+      let _ = std::thread::Builder::new()
+         .name("sunbird-channel-redraw".to_owned())
+         .spawn(move || {
+            while rx.recv().is_ok() {
+               PENDING.store(false, Ordering::Release);
+               let start = RENDERS.load(Ordering::Relaxed);
+               std::thread::sleep(FRAME);
+               let mid = RENDERS.load(Ordering::Relaxed);
+               std::thread::sleep(FRAME);
+               if mid == start || RENDERS.load(Ordering::Relaxed) == mid {
+                  crate::accessories::invalidate_discord_windows();
+               }
+            }
+         });
+      tx
+   });
+   if worker.send(()).is_err() {
+      PENDING.store(false, Ordering::Release);
+      crate::accessories::invalidate_discord_windows();
+   }
+}
 
 /// Locates the channel row and hooks its label call, from `DllMain`.
 pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
@@ -98,7 +143,7 @@ unsafe extern "C" fn label_detour(
    };
    // SAFETY: forwards the setter's own arguments.
    let item = unsafe { orig(out, item, name) };
-   crate::accessories::rendering();
+   RENDERS.fetch_add(1, Ordering::Relaxed);
    if !CHANNELS.active() || item.is_null() || frame.is_null() {
       return item;
    }
