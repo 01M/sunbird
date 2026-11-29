@@ -266,7 +266,7 @@ fn evaluate_accessories_in_ctx<'js>(ctx: &Ctx<'js>, message_id: u64) -> Vec<Rend
                      }
                   })
                {
-                  let _ = then.call::<_, Value<'_>>((on_resolve,));
+                  let _ = then.call::<_, Value<'_>>((This(promise.clone()), on_resolve));
                }
             }
          },
