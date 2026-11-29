@@ -120,6 +120,8 @@ pub struct DesktopMember<'js> {
    pub plugin:   String,
    pub priority: i32,
    pub render:   Function<'js>,
+   /// A channel decoration drawn at the end of the row.
+   pub end:      bool,
 }
 
 #[derive(Clone)]
@@ -172,6 +174,7 @@ fn parse_rendered(value: &Value<'_>, priority: i32) -> Option<RenderedAccessory>
          color: None,
          tint: None,
          icons: Vec::new(),
+         end: false,
       });
    }
    if let Some(obj) = value.as_object() {
@@ -200,6 +203,7 @@ fn parse_rendered(value: &Value<'_>, priority: i32) -> Option<RenderedAccessory>
          color,
          tint,
          icons,
+         end: false,
       });
    }
    None
@@ -338,6 +342,7 @@ const fn api_name(place: Place) -> &'static str {
    match place {
       Place::Members => "addMemberDecoration",
       Place::Headers => "addMessageHeaderDecoration",
+      Place::Channels => "addChannelDecoration",
    }
 }
 
@@ -355,7 +360,8 @@ fn evaluate_decorations_in_ctx<'js>(
    let Ok(arg) = Object::new(ctx.clone()) else {
       return Vec::new();
    };
-   let _ = arg.set("userId", user_id.to_string());
+   let key = if place == Place::Channels { "channelId" } else { "userId" };
+   let _ = arg.set(key, user_id.to_string());
 
    let mut out = Vec::new();
    for decoration in &snapshot {
@@ -364,7 +370,14 @@ fn evaluate_decorations_in_ctx<'js>(
          .call::<_, Value<'_>>((arg.clone(),))
          .catch(ctx)
       {
-         Ok(val) => out.extend(parse_rendered(&val, decoration.priority)),
+         Ok(val) => {
+            out.extend(parse_rendered(&val, decoration.priority).map(|rendered| {
+               RenderedAccessory {
+                  end: decoration.end,
+                  ..rendered
+               }
+            }));
+         },
          Err(err) => log::error!("[{}] {} render: {err}", decoration.plugin, api_name(place)),
       }
    }
@@ -449,6 +462,7 @@ fn add_server_tooltip<'js>(
          plugin: plugin.to_owned(),
          priority,
          render,
+         end: false,
       });
       list.len()
    };
@@ -496,6 +510,16 @@ fn add_decoration<'js>(
 
    let render = options.get::<_, Function<'js>>("render")?;
    let priority = options.get::<_, Option<i32>>("priority")?.unwrap_or(0);
+   let end = match options.get::<_, Option<String>>("side")?.as_deref() {
+      None | Some("start") => false,
+      Some("end") if place == Place::Channels => true,
+      Some(other) => {
+         return Err(Exception::throw_type(
+            ctx,
+            &format!("{}: side {other:?} is not \"start\" or \"end\"", api_name(place)),
+         ));
+      },
+   };
    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
    let decorations = place.decorations();
    let count = {
@@ -508,6 +532,7 @@ fn add_decoration<'js>(
          plugin: plugin.to_owned(),
          priority,
          render,
+         end,
       });
       list.len()
    };
@@ -2242,7 +2267,7 @@ pub fn desktop_ui_object<'js>(ctx: &Ctx<'js>, plugin: &str) -> rquickjs::Result<
       })?,
    )?;
 
-   for place in [Place::Members, Place::Headers] {
+   for place in [Place::Members, Place::Headers, Place::Channels] {
       let owner = plugin.to_owned();
       ui.set(
          api_name(place),
