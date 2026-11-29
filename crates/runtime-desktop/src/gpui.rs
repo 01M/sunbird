@@ -8,6 +8,7 @@
 //! cards, collapsible plugin settings dropdowns, and native select dropdowns.
 
 use std::{
+   cell::Cell,
    collections::HashSet,
    ffi::c_void,
    mem::MaybeUninit,
@@ -1523,10 +1524,12 @@ fn accessory_muted() -> [f32; 4] {
 /// can draw them, else its text.
 #[derive(Clone, Debug)]
 pub struct Piece {
-   pub text:  String,
-   pub color: Option<u32>,
+   pub text:   String,
+   pub color:  Option<u32>,
    /// Asset paths from [`crate::icons::register`], each with its own color.
-   pub icons: Vec<(&'static str, Option<u32>)>,
+   pub icons:  Vec<(&'static str, Option<u32>)>,
+   /// Pulsing typing dots, drawn before the icons.
+   pub typing: bool,
 }
 
 /// GPUI's `Svg` builders and layout, resolved by [`locate_svg`].
@@ -1667,6 +1670,15 @@ fn inline_row_weighted(b: &Builder, pieces: &[Piece], font_px: f32, weight: Opti
    let mut row = b.h_row(4.0, false);
    for piece in pieces {
       let hsla = piece.color.map_or_else(accessory_muted, argb_to_hsla);
+      if piece.typing
+         && let Some(svg) = SVG.get()
+         && let Some(dots) = typing_dots(b, svg, hsla)
+      {
+         row = b.push_div(row, dots);
+         if piece.icons.is_empty() {
+            continue;
+         }
+      }
       if let Some(svg) = SVG.get().filter(|_| !piece.icons.is_empty()) {
          let mut icons = b.h_row(2.0, false);
          for &(path, color) in &piece.icons {
@@ -1687,6 +1699,70 @@ fn inline_row_weighted(b: &Builder, pieces: &[Piece], font_px: f32, weight: Opti
       }
    }
    row
+}
+
+/// Typing dots: each grows and brightens in turn over [`TYPING_CYCLE_MS`],
+/// as Discord's own typing indicator does.
+const TYPING_CYCLE_MS: u64 = 1400;
+/// How far each dot trails the one before it.
+const TYPING_STAGGER_MS: u64 = 160;
+/// Dot radii from rest to full, in a 10-unit box, one registered SVG each.
+const TYPING_RADII: [&str; 6] = ["3", "3.4", "3.8", "4.2", "4.6", "5"];
+
+thread_local! {
+   /// Whether typing dots were drawn since [`take_typing_drawn`] last asked.
+   static DREW_TYPING: Cell<bool> = const { Cell::new(false) };
+}
+
+fn now_ms() -> u64 {
+   static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
+   u64::try_from(EPOCH.get_or_init(std::time::Instant::now).elapsed().as_millis())
+      .unwrap_or(u64::MAX)
+}
+
+/// Whether typing dots were drawn since the last call, so the render that
+/// drew them asks GPUI for the next frame.
+pub fn take_typing_drawn() -> bool {
+   DREW_TYPING.replace(false)
+}
+
+/// Three dots in `color` at this moment of their pulse, `None` where icons
+/// cannot be registered.
+fn typing_dots(b: &Builder, svg: &SvgSymbols, color: [f32; 4]) -> Option<RawDiv> {
+   static DOTS: OnceLock<[&'static str; TYPING_RADII.len()]> = OnceLock::new();
+   let dots = if let Some(dots) = DOTS.get() {
+      dots
+   } else {
+      // Kept only once every radius registered, since icons may not be ready.
+      let mut out = [""; TYPING_RADII.len()];
+      for (slot, r) in out.iter_mut().zip(TYPING_RADII) {
+         *slot = crate::icons::register(&format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="{r}"/></svg>"#
+         ))?;
+      }
+      DOTS.get_or_init(|| out)
+   };
+   let now = now_ms();
+   DREW_TYPING.set(true);
+   let mut row = b.h_row(2.0, false);
+   for idx in 0..3 {
+      let at = (now + TYPING_CYCLE_MS - idx * TYPING_STAGGER_MS) % TYPING_CYCLE_MS;
+      // A half sine over the first 40% of the cycle, then rest.
+      #[expect(clippy::cast_precision_loss, reason = "a phase under 1400 ms")]
+      let phase = at as f32 / (TYPING_CYCLE_MS as f32 * 0.4);
+      let pulse = if phase < 1.0 { (phase * std::f32::consts::PI).sin() } else { 0.0 };
+      #[expect(
+         clippy::cast_possible_truncation,
+         clippy::cast_sign_loss,
+         reason = "pulse is 0..=1, so the index is 0..=5, one per radius"
+      )]
+      let size = (pulse * 5.0).round() as usize;
+      let [h, s_, l, a] = color;
+      let alpha = a * 0.6f32.mul_add(pulse, 0.4);
+      let mut dot = svg_icon(b, svg, dots[size], gpui_px(6.0), [h, s_, l, alpha]);
+      b.push_any(&mut row, &mut dot);
+   }
+   Some(row)
 }
 
 /// Adds `pieces` as one more child of a `Div` Discord built by value, like the
@@ -1781,10 +1857,20 @@ pub fn decorate_label(slot: *mut RawAnyElement, start: &[Piece], end: &[Piece], 
       return false;
    }
    if !end.is_empty() {
+      const OVERFLOW_HIDDEN: u8 = 2;
+      // A long name gives way and clips instead of running under the end
+      // pieces, which keep their width.
+      b.style_div(&mut row, |s| {
+         s.length(s.at.min_size[0], gpui_px(0.0));
+         s.float(s.at.flex_shrink, 1.0);
+         s.set(s.at.overflow_x, OVERFLOW_HIDDEN);
+      });
+      let mut tail = inline_row(&b, end, 13.0);
+      b.style_div(&mut tail, |s| s.float(s.at.flex_shrink, 0.0));
       let mut spread = b.h_row(gap, true);
       b.style_div(&mut spread, |s| s.length(s.at.size[0], W_FULL));
       spread = b.push_div(spread, row);
-      row = b.push_div(spread, inline_row(&b, end, 13.0));
+      row = b.push_div(spread, tail);
    }
    b.write_any(row, slot);
    true

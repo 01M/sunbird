@@ -833,6 +833,23 @@ fn active_modal() -> ActiveGuard {
    ActiveGuard(ACTIVE_MODAL.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
+/// Has GPUI render the view rendering now again next frame, as its own
+/// animations do. Does nothing where `animation_frame` was not located.
+///
+/// # Safety
+///
+/// Called on the UI thread inside a render, with that render's live `window`
+/// and `app`.
+pub unsafe fn request_animation_frame(window: *mut c_void, app: *mut c_void) {
+   if let Some(&anim_frame) = ANIMATION_FRAME.get()
+      && !window.is_null()
+      && !app.is_null()
+   {
+      // SAFETY: forwarded from the caller.
+      unsafe { anim_frame(window, app) };
+   }
+}
+
 fn schedule_next_frame(window: *mut c_void, app: *mut c_void) {
    if let Some(&anim_frame) = ANIMATION_FRAME.get()
       && !window.is_null()

@@ -26,7 +26,7 @@ use phoenix_sigs::desktop;
 use crate::{
    accessories::{
       RenderedAccessory,
-      invalidate_discord_windows,
+      redraw_soon,
    },
    cache::{
       BoundedCache,
@@ -118,7 +118,7 @@ impl Decorations {
          !same
       });
       if changed {
-         invalidate_discord_windows();
+         redraw_soon();
       }
    }
 
@@ -157,7 +157,7 @@ impl Decorations {
                            .is_some()
                      });
                      if published && drawn {
-                        invalidate_discord_windows();
+                        redraw_soon();
                      }
                   }
                }

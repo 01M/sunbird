@@ -175,6 +175,7 @@ fn parse_rendered(value: &Value<'_>, priority: i32) -> Option<RenderedAccessory>
          tint: None,
          icons: Vec::new(),
          end: false,
+         typing: false,
       });
    }
    if let Some(obj) = value.as_object() {
@@ -194,7 +195,8 @@ fn parse_rendered(value: &Value<'_>, priority: i32) -> Option<RenderedAccessory>
          .flatten()
          .map(to_argb);
       let icons = parse_icons(obj);
-      if text.is_empty() && tint.is_none() && icons.is_empty() {
+      let typing = obj.get::<_, Option<bool>>("typing").ok().flatten() == Some(true);
+      if text.is_empty() && tint.is_none() && icons.is_empty() && !typing {
          return None;
       }
       return Some(RenderedAccessory {
@@ -204,6 +206,7 @@ fn parse_rendered(value: &Value<'_>, priority: i32) -> Option<RenderedAccessory>
          tint,
          icons,
          end: false,
+         typing,
       });
    }
    None

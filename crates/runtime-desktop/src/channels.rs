@@ -34,6 +34,8 @@ type LabelFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *m
 static ORIG_LABEL: OnceLock<LabelFn> = OnceLock::new();
 static CHANNEL_SLOT: AtomicUsize = AtomicUsize::new(0);
 static LABEL_SLOT: AtomicUsize = AtomicUsize::new(0);
+/// The row's `window` and `app` frame slots, for animating typing dots.
+static ARGS: OnceLock<channel::RenderArgs> = OnceLock::new();
 
 /// Space between the decorations and the name.
 const GAP: f32 = 4.0;
@@ -67,6 +69,11 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    };
    CHANNEL_SLOT.store(row.channel, Ordering::Release);
    LABEL_SLOT.store(row.label, Ordering::Release);
+   if let Some(args) = row.args {
+      let _ = ARGS.set(args);
+   } else {
+      log::warn!("desktop channels: no window in the row, typing dots stay still");
+   }
    // SAFETY: `target` is the call's own label setter, stored before the call
    // can reach the detour.
    let _ = ORIG_LABEL.set(unsafe { std::mem::transmute::<usize, LabelFn>(target) });
@@ -91,6 +98,7 @@ unsafe extern "C" fn label_detour(
    };
    // SAFETY: forwards the setter's own arguments.
    let item = unsafe { orig(out, item, name) };
+   crate::accessories::rendering();
    if !CHANNELS.active() || item.is_null() || frame.is_null() {
       return item;
    }
@@ -116,6 +124,17 @@ unsafe extern "C" fn label_detour(
             .cast::<gpui::RawAnyElement>()
       };
       let _ = std::panic::catch_unwind(|| gpui::decorate_label(slot, &start, &end, GAP));
+      if gpui::take_typing_drawn()
+         && let Some(args) = ARGS.get()
+      {
+         // SAFETY: `frame` is the row render's `rbp`, whose decoded slots hold
+         // the `&mut Window` and `&mut App` it renders with, on this thread.
+         unsafe {
+            let window = frame.add(args.window).cast::<*mut c_void>().read_unaligned();
+            let app = frame.add(args.app).cast::<*mut c_void>().read_unaligned();
+            crate::modal::request_animation_frame(window, app);
+         }
+      }
    }
    item
 }

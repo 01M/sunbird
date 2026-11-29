@@ -1370,10 +1370,12 @@ declare namespace Phoenix {
   /// Text a `render` returns: plain, colored (32-bit ARGB), or nothing. Under a message's content,
   /// `tint` also colors the message's author and text (32-bit ARGB); `text` may then be empty.
   /// `icons` are drawn in place of `text` where the client can draw them (member and header
-  /// decorations), and `text` shows everywhere else.
+  /// decorations), and `text` shows everywhere else. `typing` draws typing dots in `color` in place of
+  /// `text` on Desktop Phoenix where icons are drawn, pulsing like Discord's in channel decorations, so
+  /// `text` is the fallback.
   type Rendered =
     | string
-    | { text?: string; color?: number; tint?: number; icons?: RenderedIcon[] }
+    | { text?: string; color?: number; tint?: number; icons?: RenderedIcon[]; typing?: boolean }
     | null
     | undefined
     | false;
