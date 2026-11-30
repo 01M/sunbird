@@ -106,9 +106,13 @@ case ${machine:-$(uname -m)} in
 esac
 
 # NixOS has no /usr/lib for the AppImage's libraries (libxkbcommon and the
-# rest), so it only starts inside appimage-run's FHS environment.
+# rest), so it only starts inside appimage-run's FHS environment. A wrapper
+# script already sets that up, and appimage-run refuses anything without the
+# AppImage magic ("AI" and a type at byte 8).
 runner=
-if [ -e /etc/NIXOS ] || grep -qx 'ID=nixos' /etc/os-release 2>/dev/null; then
+appimage_type=$(od -An -c -j8 -N3 "$discord" 2>/dev/null | tr -d ' ')
+if { [ -e /etc/NIXOS ] || grep -qx 'ID=nixos' /etc/os-release 2>/dev/null; } &&
+   { [ "$appimage_type" = 'AI002' ] || [ "$appimage_type" = 'AI001' ]; }; then
    runner=$(command -v appimage-run 2>/dev/null || true)
    if [ -z "$runner" ]; then
       echo "On NixOS, Discord Phoenix's AppImage needs appimage-run. Add pkgs.appimage-run" >&2
