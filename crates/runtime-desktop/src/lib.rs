@@ -247,6 +247,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    #[cfg(windows)]
    feature("restart", || restart::install(&image));
    feature("staff", || staff::prepare(&ix));
+   #[cfg(windows)]
+   modal::install_redraw(&ix);
    modal::install(&image);
    feature("modal_dismiss", || modal::install_dismiss(&ix));
    let modal = require(modal::hooked(), "Workspace::render_overlays is not hooked");
@@ -263,7 +265,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("channels", || channels::install(&image, &ix));
    if let Some(header) = header {
       feature("headers", || headers::install(&image, header));
-      feature("message", || message::install(&image));
+      feature("message", || message::install(&ix));
    } else {
       #[cfg(arm64_desktop)]
       feature("headers", || headers::arm64::install(&image));

@@ -446,14 +446,12 @@ fn check(
                })
                .map(|m| {
                   format!(
-                     "overlay={}, push={}, new={}, into_any={}, div_id={}, val=+{:#x}, \
-                      mouse_down=+{:#x}, listener_push={}, is_hovered={}, propagate=+{:#x} {:x?}",
+                     "overlay={}, push={}, new={}, into_any={}, div_id={}, mouse_down=+{:#x}, listener_push={}, is_hovered={}, propagate=+{:#x} {:x?}",
                      at(m.overlay_render),
                      at(m.vec_push_any),
                      at(m.modal_new),
                      at(m.modal_into_any),
                      at(m.div_id),
-                     m.window_validation_offset,
                      m.dismiss.mouse_down_listeners,
                      at(m.dismiss.listener_push),
                      at(m.dismiss.hitbox_is_hovered),
@@ -478,20 +476,6 @@ fn check(
             }),
          );
          report("composer gift", desktop::composer_gift(image).map(at));
-         let json = desktop::message_json(image);
-         report(
-            "message json",
-            json
-               .as_ref()
-               .map(|found| {
-                  format!(
-                     "to_value {}, drop {}",
-                     at(found.to_value),
-                     at(found.drop_value)
-                  )
-               })
-               .map_err(Clone::clone),
-         );
          let header = row
             .as_ref()
             .map_err(|_| "needs the message row".to_owned())

@@ -3454,7 +3454,6 @@ pub fn modal(
       modal_child_div,
       modal_footer_button,
       div_id,
-      window_validation_offset: 0,
       dismiss: mouse_down(image, div)?,
       layout: crate::desktop::ModalLayout {
          size: modal_size,

@@ -1903,6 +1903,21 @@ pub fn force_redraw() {
    Os::force_redraw(WINDOW_VAL_OFFSET.load(Ordering::Acquire));
 }
 
+/// Locates the field GPUI's window procedure checks a forced redraw's
+/// `wParam` against, which [`force_redraw`] posts.
+#[cfg(windows)]
+pub fn install_redraw(ix: &crate::located::LazyIndex<'_>) {
+   match crate::located::get("gpui::window_validation", || {
+      phoenix_sigs::locate::gpui::window_validation(ix)
+   }) {
+      Ok(offset) => {
+         WINDOW_VAL_OFFSET.store(offset, Ordering::Release);
+         log::info!("desktop redraw: window validation +{offset:#x}");
+      },
+      Err(err) => log::warn!("desktop redraw: {err}, forced redraws do nothing"),
+   }
+}
+
 // ---------------------------------------------------------------------------
 // Installation (`DllMain` / `crate::prepare`)
 // ---------------------------------------------------------------------------
@@ -1969,7 +1984,6 @@ pub fn install(image: &Image<'static>) {
          return;
       },
    };
-   WINDOW_VAL_OFFSET.store(found.window_validation_offset, Ordering::Release);
    set_dismiss(&found.dismiss, gpui_layout.div.interactivity);
 
    let modal_sym = match (|| -> Result<ModalSymbols, &'static str> {
@@ -2081,10 +2095,9 @@ pub fn install(image: &Image<'static>) {
    install_transitions(image);
    crate::notices::enable();
    log::info!(
-      "desktop modal: hooked Workspace::render_overlays @ {:#x} (push={:#x}, val +{:#x}) {:x?}",
+      "desktop modal: hooked Workspace::render_overlays @ {:#x} (push={:#x}) {:x?}",
       found.overlay_render,
       found.vec_push_any,
-      found.window_validation_offset,
       found.layout,
    );
 }

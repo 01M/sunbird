@@ -222,6 +222,32 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "message to_value",
+      families: DESKTOP,
+      // arm64 builds outline the drop glue past recognizing, and serialize
+      // through `macos::message_writer` instead.
+      run:      |ix| {
+         if ix.isa == crate::index::Isa::Aarch64 {
+            Ok("arm64 serializes through the writer".to_owned())
+         } else {
+            message::message_json(ix).map(|found| format!("{found:x?}"))
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "window validation",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.image.format == phoenix_hook::image::Format::Pe {
+            gpui::window_validation(ix).map(|offset| format!("+{offset:#x}"))
+         } else {
+            Ok("not a Windows build".to_owned())
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "message body",
       families: DESKTOP,
       run:      |ix| {
