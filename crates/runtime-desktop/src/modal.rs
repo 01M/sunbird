@@ -162,6 +162,9 @@ pub struct ModalButton {
    pub on_press: Arc<dyn Fn() + Send + Sync>,
 }
 
+/// What pressing an element on a page does, run on a worker thread.
+pub type OnPress = Arc<dyn Fn() + Send + Sync>;
+
 /// A section inside a native GPUI page modal (`phoenix.ui.openPage`).
 #[derive(Clone)]
 pub enum ModalSection {
@@ -204,6 +207,17 @@ pub enum ModalSection {
       page:     u64,
       root:     PageNode,
       on_event: Arc<dyn Fn(PageEvent) + Send + Sync>,
+   },
+   /// A dropdown showing `chosen`. `toggle` opens and closes its menu of
+   /// `options` (label, whether chosen, what picking it does), drawn under it
+   /// while `open`.
+   Select {
+      label:       String,
+      description: Option<String>,
+      chosen:      String,
+      open:        bool,
+      toggle:      OnPress,
+      options:     Vec<(String, bool, OnPress)>,
    },
 }
 
@@ -962,22 +976,30 @@ struct PageFieldState {
 static PAGE_FIELDS: LazyLock<Mutex<HashMap<String, PageFieldState>>> =
    LazyLock::new(|| Mutex::new(HashMap::new()));
 
-type FieldEdit = (Arc<dyn Fn(String) + Send + Sync>, String);
+type PageJob = Box<dyn FnOnce() + Send>;
 
-/// Runs page text box edits on one thread in the order the frames saw them.
-fn field_edits() -> &'static mpsc::Sender<FieldEdit> {
-   static WORKER: OnceLock<mpsc::Sender<FieldEdit>> = OnceLock::new();
-   WORKER.get_or_init(|| {
-      let (tx, rx) = mpsc::channel::<FieldEdit>();
-      let _ = std::thread::Builder::new()
-         .name("sunbird-field-edits".to_owned())
+/// Runs page text box edits and presses on one thread in the order the frames
+/// saw them, so a page never rebuilds from two threads at once.
+fn page_work(job: impl FnOnce() + Send + 'static) {
+   static WORKER: OnceLock<Option<mpsc::Sender<PageJob>>> = OnceLock::new();
+   let worker = WORKER.get_or_init(|| {
+      let (tx, rx) = mpsc::channel::<PageJob>();
+      std::thread::Builder::new()
+         .name("sunbird-page-work".to_owned())
          .spawn(move || {
-            while let Ok((on_change, text)) = rx.recv() {
-               on_change(text);
+            while let Ok(job) = rx.recv() {
+               if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+                  log::error!("desktop modal: a page job panicked");
+               }
             }
-         });
-      tx
-   })
+         })
+         .inspect_err(|err| log::warn!("desktop modal: page worker: {err}"))
+         .ok()
+         .map(|_| tx)
+   });
+   if let Some(worker) = worker {
+      let _ = worker.send(Box::new(job));
+   }
 }
 
 /// Fills every page text box from its section's value again on its next
@@ -1189,6 +1211,18 @@ static SWALLOW_PRESS_VTBL: RcFnVtbl = RcFnVtbl {
    extra:         ptr::null(),
 };
 
+/// A press on a plain element on a page, like a dropdown's picker. It is
+/// zero-sized, so the [`ModalAction`]'s id plus one rides in its data pointer.
+static MODAL_PRESS_VTBL: RcFnVtbl = RcFnVtbl {
+   drop_in_place: noop_drop as *const c_void,
+   size:          0,
+   align:         1,
+   call_once:     modal_press as *const c_void,
+   call_mut:      modal_press as *const c_void,
+   call:          modal_press as *const c_void,
+   extra:         ptr::null(),
+};
+
 pub const PHASE_BUBBLE: u8 = 0;
 pub const PHASE_CAPTURE: u8 = 1;
 
@@ -1344,6 +1378,31 @@ unsafe fn card_press(
    });
 }
 
+/// Set once the missing listener for selects has been logged, since pages
+/// are built every frame.
+static SELECT_UNPRESSABLE: AtomicBool = AtomicBool::new(false);
+
+/// Runs the page action in `data` like a button press, see
+/// [`MODAL_PRESS_VTBL`].
+unsafe fn modal_press(
+   data: *const u8,
+   _event: *const c_void,
+   phase: u8,
+   hitbox: *const c_void,
+   window: *const c_void,
+   _app: *mut u8,
+) {
+   let _ = std::panic::catch_unwind(|| {
+      if phase != PHASE_BUBBLE || !hovered(hitbox, window) || active_modal().active.is_none() {
+         return;
+      }
+      if let Some(ModalAction::PageButton(cb)) = lookup_modal_action((data as u64).wrapping_sub(1))
+      {
+         page_work(move || cb());
+      }
+   });
+}
+
 /// Ends a press on the element after its own listeners ran, so what lies
 /// under it never sees the press.
 unsafe fn swallow_press(
@@ -1451,7 +1510,7 @@ unsafe fn modal_switch_callback(
       let id = unsafe { *self_ptr };
       if let Some(ModalAction::Switch(on_toggle)) = lookup_modal_action(id) {
          let on = checked != 0;
-         std::thread::spawn(move || on_toggle(on));
+         page_work(move || on_toggle(on));
       }
    });
 }
@@ -1478,9 +1537,7 @@ unsafe extern "C" fn modal_button_callback(
       };
       match action {
          ModalAction::Close => close_active(),
-         ModalAction::PageButton(cb) => {
-            std::thread::spawn(move || cb());
-         },
+         ModalAction::PageButton(cb) => page_work(move || cb()),
          ModalAction::Switch(_) => {},
          ModalAction::CopyCode => {
             if let Some(code) = read_code_field(app) {
@@ -1849,7 +1906,7 @@ fn save_setting(app: *mut c_void, field: &SettingField) {
    );
    close_active();
    if let Some(then) = field.then.clone() {
-      std::thread::spawn(move || then());
+      page_work(move || then());
    }
 }
 
@@ -3106,6 +3163,46 @@ fn build_page_body(
                body = gpui::push_div(body, row);
             }
          },
+         ModalSection::Select {
+            label,
+            description,
+            chosen,
+            open,
+            toggle,
+            options,
+         } => {
+            let mut block = gpui::v_stack(6.0)?;
+            if let Some(hdr) = plain_text_div(label, None, 14.0) {
+               block = gpui::push_div(block, hdr);
+            }
+            if let Some(desc) = description.as_deref().filter(|desc| !desc.is_empty())
+               && let Some(line) = plain_text_div(desc, Some(muted), 12.0)
+            {
+               block = gpui::push_div(block, line);
+            }
+            let labels: Vec<(&str, bool)> = options
+               .iter()
+               .map(|(label, chosen, _)| (label.as_str(), *chosen))
+               .collect();
+            let pressable = |mut div: RawDiv, at: Option<usize>| {
+               let press = at.map_or(toggle, |at| &options[at].2);
+               let action = register_modal_action(ModalAction::PageButton(Arc::clone(press)));
+               gpui::pointing(&mut div);
+               if !listen_mouse_down(&mut div, (action + 1) as *mut u8, &MODAL_PRESS_VTBL)
+                  && !SELECT_UNPRESSABLE.swap(true, Ordering::Relaxed)
+               {
+                  log::warn!("desktop modal: no mouse-down listener, selects can't be pressed");
+               }
+               div
+            };
+            if let Some((picker, menu)) = gpui::dropdown(chosen, *open, &labels, pressable) {
+               block = gpui::push_div(block, picker);
+               if let Some(menu) = menu {
+                  block = gpui::push_div(block, menu);
+               }
+            }
+            body = gpui::push_div(body, block);
+         },
          ModalSection::Field {
             id,
             label,
@@ -3480,7 +3577,8 @@ unsafe fn page_field(
    };
 
    if changed {
-      let _ = field_edits().send((Arc::clone(on_change), text));
+      let on_change = Arc::clone(on_change);
+      page_work(move || on_change(text));
    }
 
    // SAFETY: `entity` is a live `Entity<FieldState>` mapped in this GPUI app,

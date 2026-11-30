@@ -1068,6 +1068,57 @@ impl Builder {
       div
    }
 
+   /// A dropdown: a half-width picker showing `chosen` and, while `open`, a
+   /// menu of `options` (label, whether chosen) to place under it.
+   /// `clickable` makes the picker (`None`) and each option (`Some(index)`)
+   /// pressable.
+   fn dropdown(
+      &self,
+      chosen: &str,
+      open: bool,
+      options: &[(&str, bool)],
+      clickable: impl Fn(RawDiv, Option<usize>) -> RawDiv,
+   ) -> (RawDiv, Option<RawDiv>) {
+      let pal = crate::mana_theme::sunbird_palette();
+      let text = crate::mana_theme::color_to_hsla(pal.text, None);
+      let muted = crate::mana_theme::color_to_hsla(pal.text_muted, None);
+      let mut picker = self.h_row(8.0, true);
+      self.input_surface(&mut picker);
+      self.style_div(&mut picker, |s| s.length(s.at.size[0], fraction(0.5)));
+      if let Some(label) = self.text_line(chosen, text, 15.0) {
+         picker = self.push_div(picker, label);
+      }
+      let chevron = if open { "\u{25b4}" } else { "\u{25be}" };
+      if let Some(chevron) = self.text_line(chevron, muted, 14.0) {
+         picker = self.push_div(picker, chevron);
+      }
+      let picker = clickable(picker, None);
+      if !open {
+         return (picker, None);
+      }
+      let mut menu = self.v_stack(2.0);
+      self.input_surface(&mut menu);
+      self.style_div(&mut menu, |s| {
+         s.lengths(&s.at.padding, gpui_px(4.0));
+         s.length(s.at.size[0], fraction(0.5));
+      });
+      let chosen_bg = crate::mana_theme::color_to_hsla(pal.accent, Some(0.18));
+      for (at, &(label, chosen)) in options.iter().enumerate() {
+         if let Some(mut option) = self.text_line(label, if chosen { text } else { muted }, 14.0) {
+            self.style_div(&mut option, |s| {
+               s.lengths(&[s.at.padding[0], s.at.padding[2]], gpui_px(8.0));
+               s.lengths(&[s.at.padding[1], s.at.padding[3]], gpui_px(10.0));
+               s.lengths(&s.at.corner_radii, gpui_px(6.0));
+               if chosen {
+                  s.solid_background(chosen_bg);
+               }
+            });
+            menu = self.push_div(menu, clickable(option, Some(at)));
+         }
+      }
+      (picker, Some(menu))
+   }
+
    /// Draws `div` like Discord's text inputs: the darkest surface, a subtle
    /// border, and rounded corners.
    fn input_surface(&self, div: &mut RawDiv) {
@@ -1201,6 +1252,23 @@ pub fn v_stack(gap_px: f32) -> Option<RawDiv> {
 pub fn h_row(gap_px: f32, space_between: bool) -> Option<RawDiv> {
    let sym = SYMBOLS.get()?;
    Some(Builder { sym }.h_row(gap_px, space_between))
+}
+
+/// [`Builder::dropdown`] for pages built outside this module, whose
+/// `clickable` adds its own press listener with [`pointing`].
+pub fn dropdown(
+   chosen: &str,
+   open: bool,
+   options: &[(&str, bool)],
+   clickable: impl Fn(RawDiv, Option<usize>) -> RawDiv,
+) -> Option<(RawDiv, Option<RawDiv>)> {
+   let sym = SYMBOLS.get()?;
+   Some(Builder { sym }.dropdown(chosen, open, options, clickable))
+}
+
+/// Shows the pointing hand over `div`, as over anything pressable.
+pub fn pointing(div: &mut RawDiv) {
+   style_div(div, |s| s.set(s.at.mouse_cursor, CURSOR_POINTING_HAND));
 }
 
 pub fn push_div(parent: RawDiv, child: RawDiv) -> RawDiv {
@@ -2282,7 +2350,7 @@ fn render_filters(
    b: &Builder,
    mut root: RawDiv,
    search: Option<crate::modal::PageField>,
-   dropdown: Dropdown,
+   dropdown: &Dropdown,
    actions: RawDiv,
 ) -> (RawDiv, String) {
    let pal = crate::mana_theme::sunbird_palette();
@@ -2302,46 +2370,22 @@ fn render_filters(
    }
 
    let mut controls = b.h_row(12.0, true);
-   let muted = crate::mana_theme::color_to_hsla(pal.text_muted, None);
-   let mut picker = b.h_row(8.0, true);
-   b.input_surface(&mut picker);
-   b.style_div(&mut picker, |s| s.length(s.at.size[0], fraction(0.5)));
-   if let Some(label) = b.text_line(dropdown.label, text, 15.0) {
-      picker = b.push_div(picker, label);
-   }
-   let chevron = if dropdown.open {
-      "\u{25b4}"
-   } else {
-      "\u{25be}"
-   };
-   if let Some(chevron) = b.text_line(chevron, muted, 14.0) {
-      picker = b.push_div(picker, chevron);
-   }
-   controls = b.push_div(controls, b.clickable(picker, dropdown.toggle));
+   let labels: Vec<(&str, bool)> = dropdown
+      .options
+      .iter()
+      .map(|&(label, chosen, _)| (label, chosen))
+      .collect();
+   let (picker, menu) = b.dropdown(dropdown.label, dropdown.open, &labels, |div, at| {
+      let action = at.map_or_else(
+         || dropdown.toggle.clone(),
+         |at| dropdown.options[at].2.clone(),
+      );
+      b.clickable(div, action)
+   });
+   controls = b.push_div(controls, picker);
    controls = b.push_div(controls, actions);
    root = b.push_div(root, controls);
-
-   if dropdown.open {
-      let mut menu = b.v_stack(2.0);
-      b.input_surface(&mut menu);
-      b.style_div(&mut menu, |s| {
-         s.lengths(&s.at.padding, gpui_px(4.0));
-         s.length(s.at.size[0], fraction(0.5));
-      });
-      let chosen_bg = crate::mana_theme::color_to_hsla(pal.accent, Some(0.18));
-      for (label, chosen, action) in dropdown.options {
-         if let Some(mut option) = b.text_line(label, if chosen { text } else { muted }, 14.0) {
-            b.style_div(&mut option, |s| {
-               s.lengths(&[s.at.padding[0], s.at.padding[2]], gpui_px(8.0));
-               s.lengths(&[s.at.padding[1], s.at.padding[3]], gpui_px(10.0));
-               s.lengths(&s.at.corner_radii, gpui_px(6.0));
-               if chosen {
-                  s.solid_background(chosen_bg);
-               }
-            });
-            menu = b.push_div(menu, b.clickable(option, action));
-         }
-      }
+   if let Some(menu) = menu {
       root = b.push_div(root, menu);
    }
    (root, query)
@@ -2495,7 +2539,7 @@ fn render_plugins_tab(
          })
          .collect(),
    };
-   let (root, query) = render_filters(b, root, search, dropdown, actions);
+   let (root, query) = render_filters(b, root, search, &dropdown, actions);
 
    let cards = plugins
       .iter()
@@ -2586,7 +2630,7 @@ fn render_catalog_tab(
          })
          .collect(),
    };
-   let (filtered_root, query) = render_filters(b, root, search, dropdown, actions);
+   let (filtered_root, query) = render_filters(b, root, search, &dropdown, actions);
    root = filtered_root;
 
    let catalog = update::catalog();
@@ -2671,23 +2715,55 @@ fn catalog_card(b: &Builder, item: &Listed, installed: bool) -> RawDiv {
    grid_card(b, &item.name, &desc, badge, controls)
 }
 
-/// The page the last gear or info icon opened, rebuilt after each change on
-/// it.
-static PLUGIN_PAGE: Mutex<Option<u64>> = Mutex::new(None);
+/// The page the last gear or info icon opened and its plugin, rebuilt after
+/// each change on it.
+static PLUGIN_PAGE: Mutex<Option<(u64, String)>> = Mutex::new(None);
+/// The plugin and setting key whose dropdown is open on a plugin's page.
+static OPEN_SELECT: Mutex<OpenSelect> = Mutex::new(OpenSelect {
+   opened: 0,
+   select: None,
+});
+
+struct OpenSelect {
+   /// Counts plugin pages opened, so a toggle queued on a closed page does
+   /// not open a dropdown on the next one.
+   opened: u64,
+   select: Option<(String, String)>,
+}
 
 fn open_plugin_page(name: &str, window: *mut c_void, app: *mut c_void) {
+   // Without text elements every label and option on the page would be blank.
+   if !supports_accessories() {
+      log::warn!("desktop plugin page: GPUI text elements unavailable, not opening {name}");
+      return;
+   }
    crate::modal::refill_page_fields();
+   {
+      let mut open = OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner);
+      open.opened += 1;
+      open.select = None;
+   }
    if let Some(spec) = plugin_page(name) {
       crate::modal::prime_page(&spec, app, window);
       *PLUGIN_PAGE.lock().unwrap_or_else(PoisonError::into_inner) =
-         Some(crate::modal::open_page(spec));
+         Some((crate::modal::open_page(spec), name.to_owned()));
    }
+}
+
+/// The open plugin page's id, if it is `name`'s. A press handled after
+/// another plugin's page opened must leave that page alone.
+fn plugin_page_id(name: &str) -> Option<u64> {
+   PLUGIN_PAGE
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_ref()
+      .filter(|(_, owner)| owner == name)
+      .map(|(id, _)| *id)
 }
 
 /// Shows `name`'s page again with what changed, and the cards under it.
 fn refresh_plugin_page(name: &str) {
-   let id = *PLUGIN_PAGE.lock().unwrap_or_else(PoisonError::into_inner);
-   if let (Some(id), Some(spec)) = (id, plugin_page(name)) {
+   if let (Some(id), Some(spec)) = (plugin_page_id(name), plugin_page(name)) {
       crate::modal::replace_page(id, spec);
    }
    crate::modal::force_redraw();
@@ -2776,8 +2852,7 @@ fn plugin_page(name: &str) -> Option<PageModalSpec> {
          on_press: Arc::new(move || {
             // Removing a plugin does not touch the GPUI window or app context.
             run(Action::UninstallPlugin(owned.clone()), std::ptr::null_mut(), std::ptr::null_mut());
-            let page = *PLUGIN_PAGE.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(id) = page {
+            if let Some(id) = plugin_page_id(&owned) {
                crate::modal::close_page(id);
             }
          }),
@@ -2844,20 +2919,7 @@ fn setting_section(plugin: &str, setting: &phoenix_runtime::Setting) -> ModalSec
          }
       },
       Control::Select { options, chosen } => {
-         let buttons = options
-            .iter()
-            .map(|option| {
-               let (plugin, key, value) = (plugin.clone(), key.clone(), option.value.clone());
-               page_button(&option.label, option.value == *chosen, move || {
-                  phoenix_runtime::set_setting(&plugin, &key, Chosen::Text(value.clone()));
-                  refresh_plugin_page(&plugin);
-               })
-            })
-            .collect();
-         ModalSection::Buttons {
-            title: title(None),
-            buttons,
-         }
+         select_section(&plugin, &key, setting, options, chosen)
       },
       Control::Button => {
          ModalSection::Buttons {
@@ -2927,6 +2989,65 @@ fn section_title(b: &Builder, mut root: RawDiv, title: &str) -> RawDiv {
       root = b.push_div(root, label);
    }
    root
+}
+
+/// A select setting as a dropdown, open while [`OPEN_SELECT`] names it.
+fn select_section(
+   plugin: &str,
+   key: &str,
+   setting: &phoenix_runtime::Setting,
+   options: &[phoenix_runtime::Choice],
+   chosen: &str,
+) -> ModalSection {
+   let this = (plugin.to_owned(), key.to_owned());
+   let (opened, open) = {
+      let open = OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner);
+      (open.opened, open.select.as_ref() == Some(&this))
+   };
+   let shown = options
+      .iter()
+      .find(|option| option.value == chosen)
+      .map_or(chosen, |option| option.label.as_str());
+   let options = options
+      .iter()
+      .map(|option| {
+         let (plugin, key, value) = (plugin.to_owned(), key.to_owned(), option.value.clone());
+         let pick: crate::modal::OnPress = Arc::new(move || {
+            let mut open = OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner);
+            if open
+               .select
+               .as_ref()
+               .is_some_and(|(owner, open_key)| *owner == plugin && *open_key == key)
+            {
+               open.select = None;
+            }
+            drop(open);
+            phoenix_runtime::set_setting(&plugin, &key, Chosen::Text(value.clone()));
+            refresh_plugin_page(&plugin);
+         });
+         (option.label.clone(), option.value == chosen, pick)
+      })
+      .collect();
+   ModalSection::Select {
+      label: setting.title.clone(),
+      description: setting.description.clone(),
+      chosen: shown.to_owned(),
+      open,
+      toggle: Arc::new(move || {
+         let mut open = OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner);
+         if open.opened != opened {
+            return;
+         }
+         open.select = if open.select.as_ref() == Some(&this) {
+            None
+         } else {
+            Some(this.clone())
+         };
+         drop(open);
+         refresh_plugin_page(&this.0);
+      }),
+      options,
+   }
 }
 
 fn render_general_tab(b: &Builder, mut root: RawDiv) -> RawDiv {
