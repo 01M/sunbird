@@ -1368,6 +1368,27 @@ pub fn write_any(div: RawDiv, sret: *mut RawAnyElement) {
    }
 }
 
+/// Moves `element` into the children `SmallVec` at `children`, of a live
+/// `Div`, with Discord's own `push`.
+pub fn push_child(children: *mut c_void, element: &mut RawAnyElement) -> bool {
+   let Some(push) = SYMBOLS.get().and_then(|sym| sym.div_push_any) else {
+      return false;
+   };
+   // SAFETY: the caller hands a live `Div`'s children; `push` moves the
+   // element into them.
+   unsafe { push(children, element) };
+   true
+}
+
+/// `div` as an `AnyElement`.
+pub fn div_any(div: RawDiv) -> Option<RawAnyElement> {
+   let sym = SYMBOLS.get()?;
+   let mut any = MaybeUninit::<RawAnyElement>::uninit();
+   Builder { sym }.write_any(div, any.as_mut_ptr());
+   // SAFETY: `Div::into_any_element` wrote the whole element.
+   Some(unsafe { any.assume_init() })
+}
+
 /// Converts 32-bit ARGB (`0xAARRGGBB`) into GPUI's `[h, s, l, a]`
 /// (`0.0..=1.0`).
 #[expect(clippy::many_single_char_names, reason = "the HSL formula's own names")]

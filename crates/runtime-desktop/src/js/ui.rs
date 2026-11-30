@@ -1742,6 +1742,46 @@ fn hide_panel(registry: &Desktop<'_>, id: u64) {
 
 /// `phoenix.ui.addUserPanel`: a panel above the account row until the
 /// returned remover runs, which `update` redraws (or hides, given `null`).
+/// `{ before, after, hidden }`, the rows drawn around a view and whether the
+/// view itself is.
+fn view_spec(patch: &Object<'_>) -> crate::views::Spec {
+   let pieces = |key: &str| {
+      patch
+         .get::<_, Value<'_>>(key)
+         .ok()
+         .and_then(|value| parse_rendered(&value, 0))
+         .map_or_default(|rendered| vec![rendered.piece()])
+   };
+   crate::views::Spec {
+      before: pieces("before"),
+      after:  pieces("after"),
+      hidden: patch
+         .get::<_, Option<bool>>("hidden")
+         .ok()
+         .flatten()
+         .unwrap_or(false),
+   }
+}
+
+fn patch_view<'js>(
+   ctx: &Ctx<'js>,
+   plugin: &str,
+   name: &str,
+   patch: &Object<'js>,
+) -> rquickjs::Result<Function<'js>> {
+   let id = crate::views::add(plugin, name, view_spec(patch))
+      .map_err(|err| Exception::throw_message(ctx, &format!("patchView: {err}")))?;
+   let owner = plugin.to_owned();
+   let remove = Function::new(ctx.clone(), move || crate::views::remove(Some(id), &owner))?;
+   remove.set(
+      "update",
+      Function::new(ctx.clone(), move |patch: Object<'js>| {
+         crate::views::update(id, view_spec(&patch));
+      })?,
+   )?;
+   Ok(remove)
+}
+
 fn add_user_panel<'js>(
    ctx: &Ctx<'js>,
    plugin: &str,
@@ -2309,6 +2349,17 @@ pub fn desktop_ui_object<'js>(ctx: &Ctx<'js>, plugin: &str) -> rquickjs::Result<
       Function::new(ctx.clone(), move |ctx: Ctx<'js>, panel: Object<'js>| {
          add_user_panel(&ctx, &panel_owner, &panel)
       })?,
+   )?;
+
+   let view_owner = plugin.to_owned();
+   ui.set(
+      "patchView",
+      Function::new(
+         ctx.clone(),
+         move |ctx: Ctx<'js>, name: String, patch: Object<'js>| {
+            patch_view(&ctx, &view_owner, &name, &patch)
+         },
+      )?,
    )?;
 
    let unlock_owner = plugin.to_owned();

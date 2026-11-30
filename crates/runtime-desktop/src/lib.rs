@@ -55,6 +55,7 @@ mod staff;
 mod sticker;
 mod toolbar;
 mod user_panel;
+mod views;
 
 use std::{
    ffi::c_void,
@@ -293,6 +294,9 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("composer", || composer::install(&image));
    feature("composer_buttons", || composer::buttons::install(&image, &ix));
    feature("user_panel", || user_panel::install(&image, &ix));
+   if X86_CODE {
+      views::install(&ix);
+   }
    feature("spotify", || spotify::install(&ix));
    feature("sidebar", || sidebar::install(&image, &ix));
    feature("forward", || forward::install(&ix));

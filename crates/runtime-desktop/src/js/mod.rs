@@ -271,6 +271,7 @@ pub fn unload(ctx: &Ctx<'_>, name: &str) {
    call_idle::turn_off(off.iter().map(|&(.., timer)| timer));
 
    ui::unload_user_panels(&registry, name);
+   crate::views::remove(None, name);
 
    let mut unlocks = registry.avatar_unlocks.borrow_mut();
    unlocks.retain(|(_, plugin)| plugin != name);

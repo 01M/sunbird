@@ -1712,6 +1712,13 @@ declare namespace Phoenix {
     /// hide it until the next `update`. Only Desktop Phoenix draws it; elsewhere it does
     /// nothing.
     addUserPanel(panel: UserPanel): UserPanelHandle;
+    /// Draws `before` above and `after` below a view Discord renders, found on each build by its
+    /// Rust type: a full path like `discord_desktop::ui::user_panel_view::PanelView`, or its last
+    /// segments when they name one type (`user_panel_view::PanelView`). `hidden` keeps the view
+    /// from drawing. The rows go first and last inside the view's own root when that is a div,
+    /// which keeps its place; a view of fixed size can clip them. Throws when the name matches no
+    /// view, or several. Desktop Phoenix on x86-64 only.
+    patchView?(name: string, patch: ViewPatch): ViewPatchHandle;
     /// Copies `text` to the device clipboard.
     copy(text: string): void;
     /// Opens an `https://`, `http://` or `discord://` link in the default browser, and throws for
@@ -1720,6 +1727,18 @@ declare namespace Phoenix {
     /// A short message at the bottom of the screen, in a banner at the top on iOS, or in a banner
     /// in the bottom right corner on desktop.
     toast(text: string): void;
+  }
+
+  interface ViewPatch {
+    before?: Rendered;
+    after?: Rendered;
+    hidden?: boolean;
+  }
+
+  /// Removes the patch; `update` draws it anew.
+  interface ViewPatchHandle {
+    (): void;
+    update(patch: ViewPatch): void;
   }
 
   interface CommandInfo {
