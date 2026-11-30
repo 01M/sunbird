@@ -18,6 +18,7 @@ mod context_menu;
 mod counts;
 mod discord;
 mod discord_version;
+mod edge_scroll;
 mod double_click;
 mod emoji;
 mod fetch;
@@ -43,6 +44,7 @@ mod recovery;
 #[cfg(windows)]
 mod restart;
 mod rows;
+mod selectable;
 mod server_list;
 mod server_tooltip;
 mod settings;
@@ -260,6 +262,10 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    modal::install_redraw(&ix);
    modal::install(&image);
    feature("modal_dismiss", || modal::install_dismiss(&ix));
+   if X86_CODE {
+      selectable::install(&ix);
+      edge_scroll::install(&ix);
+   }
    let modal = require(modal::hooked(), "Workspace::render_overlays is not hooked");
    health::record("notices", health::Kind::Feature, modal.clone());
    critical("modal", modal);

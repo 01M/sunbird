@@ -31,6 +31,10 @@ pub mod rail;
 #[cfg(desktop_locators)]
 pub mod ready;
 #[cfg(desktop_locators)]
+pub mod scroll;
+#[cfg(desktop_locators)]
+pub mod selectable;
+#[cfg(desktop_locators)]
 pub mod server_tooltip;
 #[cfg(desktop_locators)]
 pub mod settings;
@@ -239,6 +243,43 @@ pub const LOCATORS: &[Locator] = &[
             Ok("arm64 serializes through the writer".to_owned())
          } else {
             message::message_json(ix).map(|found| format!("{found:x?}"))
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "scroll handle",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.isa == crate::index::Isa::Aarch64 {
+            Ok("arm64 not supported yet".to_owned())
+         } else {
+            scroll::scroll_handle(ix).map(|found| format!("{found:x?}"))
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "mouse move",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.isa == crate::index::Isa::Aarch64 {
+            Ok("arm64 not supported yet".to_owned())
+         } else {
+            scroll::mouse_move(ix).map(|found| format!("{found:x?}"))
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "selectable text",
+      families: DESKTOP,
+      // The layouts are read off x86-64 `movups` copies.
+      run:      |ix| {
+         if ix.isa == crate::index::Isa::Aarch64 {
+            Ok("arm64 not supported yet".to_owned())
+         } else {
+            selectable::selectable(ix).map(|found| format!("{found:x?}"))
          }
       },
    },

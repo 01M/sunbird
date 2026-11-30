@@ -1352,24 +1352,30 @@ pub fn hovered(hitbox: *const c_void, window: *const c_void) -> bool {
       .is_some_and(|sym| unsafe { (sym.is_hovered)(hitbox, window) })
 }
 
+/// `div`'s `Box<Interactivity>`, once the dismiss locators found where it is.
+pub fn interactivity(div: &mut RawDiv) -> Option<*mut u8> {
+   let sym = DISMISS_SYM.get()?;
+   // SAFETY: `RawDiv` holds its `Box<Interactivity>` at `interactivity`
+   // (decoded by `sigs`).
+   let boxed = unsafe {
+      div.as_mut_ptr()
+         .add(sym.interactivity)
+         .cast::<*mut u8>()
+         .read_unaligned()
+   };
+   (!boxed.is_null()).then_some(boxed)
+}
+
 /// [`on_mouse_down`] with `data` as the listener's `self`. A zero-sized
 /// `vtbl` keeps GPUI from reading or freeing `data`, so it may be any
 /// non-null value.
 pub fn listen_mouse_down(div: &mut RawDiv, data: *mut u8, vtbl: &'static RcFnVtbl) -> bool {
-   let Some(sym) = DISMISS_SYM.get() else {
+   let (Some(sym), Some(interactivity)) = (DISMISS_SYM.get(), interactivity(div)) else {
       return false;
    };
-   // SAFETY: `RawDiv` holds its `Box<Interactivity>` at `interactivity`
-   // (decoded by `sigs`); `push` is Discord's own `Vec<Box<dyn ..>>::push`.
+   // SAFETY: `interactivity` is the div's live `Interactivity`, and `push` is
+   // Discord's own `Vec<Box<dyn ..>>::push` for its mouse-down listeners.
    unsafe {
-      let interactivity = div
-         .as_mut_ptr()
-         .add(sym.interactivity)
-         .cast::<*mut u8>()
-         .read_unaligned();
-      if interactivity.is_null() {
-         return false;
-      }
       (sym.push)(
          interactivity.add(sym.mouse_down_listeners).cast::<c_void>(),
          data,
@@ -2610,6 +2616,7 @@ const OVERFLOW_SCROLL: u8 = 3;
 const POSITION_ABSOLUTE: u8 = 1;
 const DISPLAY_FLEX: u8 = 1;
 const ALIGN_CENTER: u8 = 4;
+const ALIGN_START: u8 = 2;
 
 /// Lines the plugin code editor shows; it scrolls past them.
 const EDITOR_ROWS: u8 = 30;
@@ -2675,6 +2682,22 @@ fn push_modal_button(
 }
 
 fn mono_span(text: &str, argb: u32) -> Option<RawDiv> {
+   mono_div(gpui::str_to_any(text)?, argb)
+}
+
+/// `text` as [`crate::selectable::text`] when page code selects, plain
+/// otherwise. `key` counts the texts in one region.
+fn code_text(text: &str, key: &mut u64) -> Option<RawAnyElement> {
+   if crate::selectable::ready() {
+      *key += 1;
+      crate::selectable::text(text, *key)
+   } else {
+      gpui::str_to_any(text)
+   }
+}
+
+/// `any` in a monospace span colored `argb`.
+fn mono_div(mut any: RawAnyElement, argb: u32) -> Option<RawDiv> {
    let mut d = gpui::raw_div()?;
    let hsla = argb_to_hsla(argb);
    gpui::style_div(&mut d, |s| {
@@ -2683,7 +2706,6 @@ fn mono_span(text: &str, argb: u32) -> Option<RawDiv> {
       // Prevent token spans from shrinking inside flex-row lines.
       s.float(s.at.flex_shrink, 0.0);
    });
-   let mut any = gpui::str_to_any(text)?;
    if !gpui::push_any(&mut d, &mut any) {
       return None;
    }
@@ -2693,6 +2715,10 @@ fn mono_span(text: &str, argb: u32) -> Option<RawDiv> {
 /// `text` in `argb`, or without a color of its own when `None`, which takes
 /// the modal's, light or dark with Discord's theme.
 fn plain_text_div(text: &str, argb: Option<u32>, font_px: f32) -> Option<RawDiv> {
+   plain_div(gpui::str_to_any(text)?, argb, font_px)
+}
+
+fn plain_div(mut any: RawAnyElement, argb: Option<u32>, font_px: f32) -> Option<RawDiv> {
    let mut d = gpui::raw_div()?;
    gpui::style_div(&mut d, |s| {
       s.length(s.at.font_size, gpui_px(font_px));
@@ -2701,7 +2727,6 @@ fn plain_text_div(text: &str, argb: Option<u32>, font_px: f32) -> Option<RawDiv>
          s.hsla(s.at.text_color, argb_to_hsla(argb));
       }
    });
-   let mut any = gpui::str_to_any(text)?;
    if !gpui::push_any(&mut d, &mut any) {
       return None;
    }
@@ -2766,6 +2791,13 @@ fn code_frame(msym: &ModalSymbols, box_id: &str, monospace: bool) -> Option<RawD
          crate::mana_theme::color_to_hsla(pal.border, Some(0.35)),
       );
       s.set(s.at.overflow_x, OVERFLOW_SCROLL);
+      // A vertical wheel scrolls the page, not the code sideways.
+      if let Some(restrict) = s.at.restrict_scroll {
+         s.set(restrict, 1);
+      }
+      // Lines keep their own width instead of stretching to the box's, so a
+      // long one leaves the box something to scroll.
+      s.set(s.at.align_items, ALIGN_START);
       if monospace {
          set_mono_font(s, 12.5, 18.0);
       }
@@ -2782,12 +2814,14 @@ fn build_code_box(
 ) -> Option<RawDiv> {
    let (plain, syntax) = code_colors();
    let mut box_div = code_frame(msym, box_id, monospace)?;
+   let mut key = 0;
+   let span = |text: &str, argb: u32, key: &mut u64| mono_div(code_text(text, key)?, argb);
 
    let is_json = do_highlight && highlight::looks_like_json(text);
    for (idx, line) in text.split('\n').enumerate() {
       let line = line.strip_suffix('\r').unwrap_or(line);
       if line.is_empty() {
-         if let Some(sp) = mono_span(" ", plain) {
+         if let Some(sp) = span(" ", plain, &mut key) {
             box_div = gpui::push_div(box_div, sp);
          }
          continue;
@@ -2821,16 +2855,18 @@ fn build_code_box(
             )
          };
          for (color, text) in &spans {
-            if let Some(span) = mono_span(text, *color) {
+            if let Some(span) = span(text, *color, &mut key) {
                row = gpui::push_div(row, span);
             }
          }
          box_div = gpui::push_div(box_div, row);
       } else if monospace {
-         if let Some(span) = mono_span(line, plain) {
+         if let Some(span) = span(line, plain, &mut key) {
             box_div = gpui::push_div(box_div, span);
          }
-      } else if let Some(div) = plain_text_div(line, Some(plain), 13.0) {
+      } else if let Some(div) =
+         code_text(line, &mut key).and_then(|any| plain_div(any, Some(plain), 13.0))
+      {
          box_div = gpui::push_div(box_div, div);
       }
    }
@@ -2945,6 +2981,7 @@ fn numbered_code_box(
 fn build_page_body(
    msym: &ModalSymbols,
    spec: &PageModalSpec,
+   page: u64,
    window: *mut c_void,
    app: *mut c_void,
 ) -> Option<RawDiv> {
@@ -3010,14 +3047,14 @@ fn build_page_body(
             {
                block = gpui::push_div(block, hdr);
             }
-            if let Some(code_box) = build_code_box(
-               msym,
-               &format!("sunbird-code-{sec_idx}"),
-               text,
-               *monospace,
-               *highlight,
-            ) {
-               block = gpui::push_div(block, code_box);
+            let id = format!("sunbird-code-{sec_idx}");
+            if let Some(code_box) = build_code_box(msym, &id, text, *monospace, *highlight) {
+               if crate::selectable::ready() {
+                  let mut any = crate::selectable::code_box(code_box, &id, page, sec_idx as u64);
+                  gpui::push_any(&mut block, &mut any);
+               } else {
+                  block = gpui::push_div(block, code_box);
+               }
             }
             body = gpui::push_div(body, block);
          },
@@ -3260,7 +3297,7 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
       Vec<RawButton>,
    ) = match modal_snapshot {
       Snapshot::Page(spec) => {
-         let body = build_page_body(msym, &spec, window, app);
+         let body = build_page_body(msym, &spec, instance_id, window, app);
          let mut footer = Vec::new();
          if let Some(close_btn) = make_modal_button(
             "sunbird-modal-close",

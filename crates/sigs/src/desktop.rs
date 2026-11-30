@@ -837,6 +837,9 @@ pub struct StyleOffsets {
    pub background:      usize,
    pub border_color:    usize,
    pub overflow_x:      usize,
+   /// `Option<bool>`: a box scrolling one axis keeps the other axis's wheel
+   /// for its parents. Builds from before it may not print.
+   pub restrict_scroll: Option<usize>,
    pub position:        usize,
    pub flex_wrap:       usize,
    pub display:         usize,
@@ -996,6 +999,7 @@ pub(crate) fn style_from_fields(
       background: get("background")?,
       border_color: get("border_color")?,
       overflow_x: get("overflow.x")?,
+      restrict_scroll: fields.get("restrict_scroll_to_axis").copied(),
       position: get("position")?,
       flex_wrap: get("flex_wrap")?,
       display: get("display")?,
@@ -1029,6 +1033,7 @@ pub(crate) fn style_from_fields(
       (style.background, 0x48),
       (style.border_color, 20),
       (style.overflow_x, 1),
+      (style.restrict_scroll.unwrap_or_default(), 1),
       (style.position, 1),
       (style.flex_wrap, 1),
       (style.display, 1),

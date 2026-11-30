@@ -32,6 +32,9 @@ pub trait DesktopOs {
 
    /// The OS and its version, for `/debug`.
    fn system() -> String;
+
+   /// Whether the primary mouse button is down right now, where the OS says.
+   fn primary_held() -> Option<bool>;
 }
 
 #[cfg(target_os = "linux")] pub use linux::Linux as Os;
@@ -84,6 +87,12 @@ mod windows {
       fn RtlGetVersion(info: *mut OsVersionInfo) -> i32;
    }
 
+   #[link(name = "user32")]
+   unsafe extern "system" {
+      fn GetAsyncKeyState(key: i32) -> i16;
+      fn GetSystemMetrics(index: i32) -> i32;
+   }
+
    pub struct Windows;
 
    impl DesktopOs for Windows {
@@ -122,6 +131,18 @@ mod windows {
          // SAFETY: `info` is an `OSVERSIONINFOW` with its size filled in.
          unsafe { RtlGetVersion(&raw mut info) };
          format!("Windows {}.{}.{}", info.major, info.minor, info.build)
+      }
+
+      /// The physical button the primary one is, `VK_RBUTTON` when swapped.
+      /// `GetKeyState` would miss a release outside Discord's windows, which
+      /// never reaches its thread.
+      fn primary_held() -> Option<bool> {
+         const SM_SWAPBUTTON: i32 = 23;
+         // SAFETY: no preconditions.
+         let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+         // SAFETY: no preconditions.
+         let state = unsafe { GetAsyncKeyState(if swapped { 0x02 } else { 0x01 }) };
+         Some(state < 0)
       }
    }
 
@@ -682,6 +703,10 @@ mod linux {
          let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
          format!("{distro}, kernel {}", kernel.trim())
       }
+
+      fn primary_held() -> Option<bool> {
+         None
+      }
    }
 }
 
@@ -778,6 +803,10 @@ mod macos {
             String::from_utf8_lossy(bytes).trim_end_matches('\0').to_owned()
          });
          format!("macOS {}", version.unwrap_or_default())
+      }
+
+      fn primary_held() -> Option<bool> {
+         None
       }
    }
 }
