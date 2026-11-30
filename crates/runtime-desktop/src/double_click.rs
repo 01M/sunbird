@@ -134,12 +134,14 @@ pub fn hidden(message: u64) -> bool {
       .is_some_and(|(held, at)| held == message && at.elapsed() < HIDE_FOR)
 }
 
-/// Whether a press waits for a menu.
+/// Whether a press waits for a menu. An expired one stays until the next
+/// double click replaces it, since `take_press` leaves it in place.
 pub fn pending() -> bool {
    PENDING
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .is_some()
+      .as_ref()
+      .is_some_and(|held| held.at.elapsed() <= PRESS_WINDOW)
 }
 
 /// The chat pane's Reply and Edit, run straight from a double click with the
