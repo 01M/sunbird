@@ -1289,7 +1289,11 @@ impl<T: Send> stores::HostWithStore<T> for HasSelf<Guest> {
    }
 }
 
-impl http::Host for Guest {}
+impl http::Host for Guest {
+   fn open_url(&mut self, url: String) -> Result<(), ui::UiError> {
+      ui::Host::open_url(self, url)
+   }
+}
 
 impl<T: Send> http::HostWithStore<T> for HasSelf<Guest> {
    async fn fetch(

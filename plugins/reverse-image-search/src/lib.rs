@@ -2,6 +2,7 @@ use std::cell::RefCell;
 
 use sunbird::plugin::{
    entities::Message,
+   http::open_url,
    log::{
       Level,
       write,
@@ -12,7 +13,6 @@ use sunbird::plugin::{
       MessageAction,
       add_message_action,
       choose,
-      open_url,
    },
 };
 
