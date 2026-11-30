@@ -78,6 +78,7 @@ pub fn main_sections(plugins: &[PluginInfo]) -> Vec<Tree> {
       .chain([
          section("Plugins", rows),
          section("", vec![
+            button_row("Check for updates", ICON_RELOAD, Some(Press::CheckUpdates), true),
             button_row("Install plugin", ICON_FILE, Some(Press::OpenInstall), true),
             button_row("Console", ICON_CONSOLE, Some(Press::OpenConsole), true),
          ]),
