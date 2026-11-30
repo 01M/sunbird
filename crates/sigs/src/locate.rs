@@ -46,6 +46,8 @@ pub mod sticker;
 pub mod user_panel;
 #[cfg(desktop_locators)]
 pub mod video;
+#[cfg(desktop_locators)]
+pub mod views;
 
 #[cfg(desktop_locators)]
 pub mod gpui;
@@ -441,6 +443,40 @@ pub const LOCATORS: &[Locator] = &[
                found.sibling
             )
          })
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "views",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.isa == crate::index::Isa::Aarch64 {
+            return Ok("arm64 not supported yet".to_owned());
+         }
+         let found = views::views(ix)?;
+         let known = ["user_panel_view::PanelView", "pane::ChatPaneView"]
+            .iter()
+            .filter_map(|suffix| {
+               found
+                  .entries
+                  .iter()
+                  .find(|entry| entry.name.ends_with(suffix))
+                  .map(|entry| hookable(ix, entry.render).map(|at| format!("{suffix} {at}")))
+            })
+            .collect::<Found<Vec<String>>>()?;
+         Ok(format!(
+            "{} named ({} entities, {} checked), {} unnamed of {} calls, cached {:#x}, \
+             placeholder {:#x}, update {:#x}; {}",
+            found.entries.len(),
+            found.entries.iter().filter(|entry| entry.entity).count(),
+            found.checked,
+            found.unnamed.len(),
+            found.calls,
+            found.cached,
+            found.placeholder,
+            found.update,
+            known.join(", ")
+         ))
       },
    },
    #[cfg(desktop_locators)]
