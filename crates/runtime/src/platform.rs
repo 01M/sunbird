@@ -142,4 +142,10 @@ pub trait Platform: Sync {
    fn routes(&self) -> &'static str {
       ""
    }
+
+   /// What support asks about this device and Discord first, as labeled
+   /// lines for `/debug`.
+   fn about(&self) -> Vec<(&'static str, String)> {
+      Vec::new()
+   }
 }

@@ -303,6 +303,13 @@ fn newer() -> Result<Option<Build>, String> {
    Ok((build.version_code > installed.version_code).then_some(build))
 }
 
+/// The running Discord's version name and code, as its manifest says.
+pub fn running() -> Option<String> {
+   installed()
+      .ok()
+      .map(|info| format!("{} ({})", info.version_name, info.version_code))
+}
+
 /// What the running APK's manifest says.
 fn installed() -> Result<Info, String> {
    let base = crate::host::base_apk().map_err(|err| err.to_string())?;
@@ -562,7 +569,7 @@ fn wanted(build: &Build) -> Result<Vec<String>, String> {
 }
 
 /// A system property, or `None` when unset.
-fn property(name: &CStr) -> Option<String> {
+pub fn property(name: &CStr) -> Option<String> {
    let mut value = [0u8; libc::PROP_VALUE_MAX as usize];
    // SAFETY: `value` holds PROP_VALUE_MAX bytes, the most the call writes,
    // NUL included.

@@ -34,6 +34,7 @@ use phoenix_sigs::{
 
 mod atomic_file;
 pub mod console;
+pub mod debug;
 pub mod discord;
 pub mod fetch;
 pub mod gateway;

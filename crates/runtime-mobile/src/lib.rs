@@ -227,6 +227,12 @@ impl Platform for Mobile {
       });
       settings::start();
       patches::start();
+      patches::commands::add_command(patches::commands::Command {
+         name:        phoenix_runtime::debug::COMMAND.to_owned(),
+         description: phoenix_runtime::debug::DESCRIPTION.to_owned(),
+         icon:        None,
+         plugin:      "Sunbird".to_owned(),
+      });
       bridge::install(Box::new(socket::Socket));
    }
 
@@ -306,5 +312,37 @@ impl Platform for Mobile {
 
    fn routes(&self) -> &'static str {
       debug::ROUTES
+   }
+
+   fn about(&self) -> Vec<(&'static str, String)> {
+      #[cfg(target_os = "android")]
+      {
+         let property = |name| discord_update::property(name).unwrap_or_default();
+         vec![
+            (
+               "System",
+               format!(
+                  "Android {} (SDK {}, {})",
+                  property(c"ro.build.version.release"),
+                  property(c"ro.build.version.sdk"),
+                  property(c"ro.product.cpu.abi"),
+               ),
+            ),
+            (
+               "Device",
+               format!(
+                  "{} {}",
+                  property(c"ro.product.manufacturer"),
+                  property(c"ro.product.model")
+               ),
+            ),
+            (
+               "Discord",
+               discord_update::running().unwrap_or_else(|| "unknown".to_owned()),
+            ),
+         ]
+      }
+      #[cfg(not(target_os = "android"))]
+      vec![("System", format!("iOS ({})", std::env::consts::ARCH))]
    }
 }

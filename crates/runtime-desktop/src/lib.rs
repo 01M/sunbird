@@ -853,6 +853,34 @@ impl Platform for Desktop {
           /themes/tokens, POST /themes/reload, GET /themes/quick-css, POST /themes/quick-css"
       }
    }
+
+   fn about(&self) -> Vec<(&'static str, String)> {
+      let health = health::snapshot();
+      let failed = health
+         .critical_failures()
+         .into_iter()
+         .chain(health.feature_failures())
+         .map(|patch| patch.name)
+         .collect::<Vec<_>>();
+      let patches = if failed.is_empty() {
+         format!("all {} ok", health.patches.len())
+      } else {
+         format!(
+            "{} of {} failed: {}",
+            failed.len(),
+            health.patches.len(),
+            failed.join(", ")
+         )
+      };
+      vec![
+         ("System", format!("{} ({})", Os::system(), std::env::consts::ARCH)),
+         (
+            "Discord",
+            discord_version::installed().unwrap_or_else(|| "unknown".to_owned()),
+         ),
+         ("Patches", patches),
+      ]
+   }
 }
 
 #[cfg(all(target_os = "macos", debug_assertions))]
