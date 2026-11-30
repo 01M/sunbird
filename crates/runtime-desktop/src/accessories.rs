@@ -104,9 +104,17 @@ static ORIG_BUILD_BODY: OnceLock<BuildMessageBodyFn> = OnceLock::new();
 static ORIG_OPT_DELETE: [OnceLock<OptimisticDeleteFn>; MAX_DELETES] =
    [const { OnceLock::new() }; MAX_DELETES];
 static MSG_ID_OFFSET: AtomicUsize = AtomicUsize::new(0);
+/// `[row + ROW_RC] + ROW_VALUE` is the row's live `Message`.
+static ROW_RC: AtomicUsize = AtomicUsize::new(0);
+static ROW_VALUE: AtomicUsize = AtomicUsize::new(0);
 static BODY_MSG_ID_OFFSET: AtomicUsize = AtomicUsize::new(0);
 static ROW_COLORS_OFFSET: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether any plugin draws message accessories.
+pub fn active() -> bool {
+   ACTIVE_COUNT.load(Ordering::Relaxed) > 0
+}
 static CACHE: LazyLock<RwLock<BoundedCache<CacheEntry>>> =
    LazyLock::new(|| RwLock::new(BoundedCache::new(MAX_CACHE_ENTRIES)));
 static WORKER_TX: OnceLock<mpsc::Sender<u64>> = OnceLock::new();
@@ -292,15 +300,17 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
       return;
    }
 
-   let (render_row, offset) =
-      match crate::located::get("message::message_row", || message::message_row(ix)) {
-         Ok(row) => (row.func, row.id),
-         Err(err) => {
-            log::warn!("desktop accessories: {err}, skipping");
-            return;
-         },
-      };
-   MSG_ID_OFFSET.store(offset, Ordering::Release);
+   let row = match crate::located::get("message::message_row", || message::message_row(ix)) {
+      Ok(row) => row,
+      Err(err) => {
+         log::warn!("desktop accessories: {err}, skipping");
+         return;
+      },
+   };
+   let render_row = row.func;
+   MSG_ID_OFFSET.store(row.id, Ordering::Release);
+   ROW_RC.store(row.rc, Ordering::Release);
+   ROW_VALUE.store(row.value, Ordering::Release);
 
    // SAFETY: runs from `prepare` before Discord threads execute;
    // `render_row_detour` matches `MessageRow::render`'s exact 11-argument sret
@@ -317,7 +327,8 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    };
    let _ = ORIG_RENDER_ROW.set(orig);
    log::info!(
-      "desktop accessories: hooked MessageRow render @ {render_row:#x} (msg_id +{offset:#x})"
+      "desktop accessories: hooked MessageRow render @ {render_row:#x} (msg_id +{:#x})",
+      row.id
    );
 
    install_body_tint(image, ix, render_row);
@@ -438,6 +449,19 @@ unsafe extern "C" fn render_row_detour(
       // SAFETY: `row` is Discord's live `&MessageRow`, see below.
       let message_id = unsafe { row.cast::<u8>().add(offset).cast::<u64>().read_unaligned() };
       double_click::pane::note(message_id, &[a2]);
+      // SAFETY: the row holds its message's `Arc` at the decoded `ROW_RC`, the
+      // message `ROW_VALUE` into it, alive while the row renders.
+      unsafe {
+         let rc = row
+            .cast::<u8>()
+            .add(ROW_RC.load(Ordering::Relaxed))
+            .cast::<[u8; 8]>()
+            .read_unaligned();
+         let rc = std::ptr::with_exposed_provenance::<u8>(usize::from_ne_bytes(rc));
+         if !rc.is_null() {
+            crate::rows::rendering(rc.add(ROW_VALUE.load(Ordering::Relaxed)), message_id);
+         }
+      }
    }
    // SAFETY: forwards all arguments verbatim to the original
    // `MessageRow::render`.
@@ -755,25 +779,22 @@ mod arm64 {
       }
    }
 
-   /// The message id the row renders: `row.rc -> Rc<Message> -> id`.
+   /// The message the row renders, `row.rc -> Rc<Message>`, and its id.
    ///
    /// # Safety
    ///
    /// `row` is the live row the render was called with.
-   unsafe fn message_id(row: *const u8) -> u64 {
-      let Some(at) = ROW.get() else {
-         return 0;
-      };
+   unsafe fn row_message(row: *const u8) -> Option<(*const u8, u64)> {
+      let at = ROW.get()?;
       // SAFETY: the render loads the `Rc` from `row + rc` and hands
       // `rc + value` to the helper that formats `id`.
       unsafe {
          let rc = row.add(at.rc).cast::<*const u8>().read_unaligned();
          if rc.is_null() {
-            return 0;
+            return None;
          }
-         rc.add(at.value + at.message_id)
-            .cast::<u64>()
-            .read_unaligned()
+         let message = rc.add(at.value);
+         Some((message, message.add(at.message_id).cast::<u64>().read_unaligned()))
       }
    }
 
@@ -796,14 +817,16 @@ mod arm64 {
       s3: usize,
    ) -> RawAnyElement {
       let orig = *ORIG.get().expect("the detour only runs once ORIG is set");
-      let id = if row.is_null() {
-         0
+      let (message, id) = if row.is_null() {
+         (std::ptr::null(), 0)
       } else {
          // SAFETY: `row` is the render's live row.
-         unsafe { message_id(row) }
+         unsafe { row_message(row) }.unwrap_or((std::ptr::null(), 0))
       };
       let valid = (1 << 32..1 << 63).contains(&id);
       if valid {
+         // SAFETY: the row's message stays alive while it renders.
+         unsafe { crate::rows::rendering(message, id) };
          // `x1` is the frame pointer x86 passes third; the next two are tried
          // too since this ABI is untested.
          crate::double_click::pane::note(id, &[a1, a2, a3]);

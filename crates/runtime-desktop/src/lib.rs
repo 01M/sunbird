@@ -40,6 +40,7 @@ mod ready;
 mod recovery;
 #[cfg(windows)]
 mod restart;
+mod rows;
 mod server_list;
 mod server_tooltip;
 mod settings;
@@ -590,10 +591,6 @@ impl Platform for Desktop {
       // SAFETY: every registry handler takes the store state first, and this
       // runs inside one.
       unsafe { staff::apply(store) };
-   }
-
-   fn message_created(&self, data: &str) {
-      headers::message_created(data);
    }
 
    fn started(&self, _first_run: bool, _plugins: &[String]) {

@@ -15,14 +15,7 @@ use std::{
       LazyLock,
       OnceLock,
       RwLock,
-      mpsc::{
-         self,
-         RecvTimeoutError,
-      },
-   },
-   time::{
-      Duration,
-      Instant,
+      mpsc,
    },
 };
 
@@ -147,32 +140,29 @@ static AUTHORS: LazyLock<RwLock<BoundedCache<u64>>> =
 static RESOLVER: OnceLock<mpsc::Sender<u64>> = OnceLock::new();
 const MAX_AUTHORS: usize = 8192;
 
-/// The ids a `MESSAGE_CREATE` payload carries.
 #[derive(serde::Deserialize)]
-struct Created<'a> {
-   #[serde(borrow)]
-   id:     &'a str,
-   author: Author<'a>,
+struct Authored {
+   author: Author,
 }
 
 #[derive(serde::Deserialize)]
-struct Author<'a> {
-   #[serde(borrow)]
-   id: &'a str,
+struct Author {
+   id: String,
 }
 
-/// Notes a new message's author as it arrives, since the message renders
-/// before Phoenix writes it to the store [`author_of`] otherwise reads, and
-/// queues the author's decorations.
-pub fn message_created(data: &str) {
-   if !HEADERS.active() {
+/// Learns the author of the row about to render `message_id` from its live
+/// JSON ([`crate::rows`]), so its header icons draw with it. A new message
+/// renders before Phoenix stores it, where [`author_of`] otherwise reads.
+pub fn rendered(message_id: u64, json: Option<&str>) {
+   if !HEADERS.active() || message_id < MIN_SNOWFLAKE {
       return;
    }
-   let Ok(created) = serde_json::from_str::<Created<'_>>(data) else {
-      return;
-   };
-   let (Ok(message_id), Ok(author)) = (created.id.parse::<u64>(), created.author.id.parse::<u64>())
-   else {
+   let author = json
+      .and_then(|json| serde_json::from_str::<Authored>(json).ok())
+      .and_then(|authored| authored.author.id.parse::<u64>().ok());
+   let Some(author) = author else {
+      // The store lookup, when Discord's serializer was not found.
+      let _ = author_of(message_id);
       return;
    };
    if let Ok(mut map) = AUTHORS.write() {
@@ -199,71 +189,36 @@ fn author_of(message_id: u64) -> Option<u64> {
    None
 }
 
-/// How often a message missing from Phoenix's store is looked up again. A new
-/// message renders before Phoenix writes it, which it does every few seconds.
-const RETRY: Duration = Duration::from_secs(1);
-/// Lookups after the first before a message is left without an author.
-const RETRIES: u8 = 8;
-
 fn resolver() -> &'static mpsc::Sender<u64> {
    RESOLVER.get_or_init(|| {
       let (tx, rx) = mpsc::channel::<u64>();
       let _ = std::thread::Builder::new()
          .name("sunbird-authors".to_owned())
          .spawn(move || {
-            let mut waiting: Vec<(u64, u8)> = Vec::new();
-            let mut due = Instant::now();
-            loop {
-               let next = if waiting.is_empty() {
-                  rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
-               } else {
-                  rx.recv_timeout(due.saturating_duration_since(Instant::now()))
-               };
-               let mut todo = match next {
-                  Ok(message_id) => vec![(message_id, 0)],
-                  Err(RecvTimeoutError::Timeout) => Vec::new(),
-                  Err(RecvTimeoutError::Disconnected) => break,
-               };
-               if Instant::now() >= due {
-                  todo.append(&mut waiting);
-               }
-               for (message_id, tries) in todo {
-                  if resolve(message_id) && tries < RETRIES {
-                     if waiting.is_empty() {
-                        due = Instant::now() + RETRY;
-                     }
-                     waiting.push((message_id, tries + 1));
+            while let Ok(message_id) = rx.recv() {
+               let Some(revision) = AUTHORS.read().ok().and_then(|map| {
+                  if map.get(message_id) == Some(&0) {
+                     map.revision(message_id)
+                  } else {
+                     None
                   }
+               }) else {
+                  continue;
+               };
+               let Some(author) = crate::js::ui::cached_author(message_id) else {
+                  continue;
+               };
+               let stored = AUTHORS
+                  .write()
+                  .is_ok_and(|mut map| map.replace_at(message_id, revision, author).is_some());
+               // Queues the decorations, or redraws with ones already known.
+               if stored && HEADERS.lookup(author).is_some() {
+                  invalidate_discord_windows();
                }
             }
          });
       tx
    })
-}
-
-/// Looks up `message_id`'s author while it is still pending, redrawing once
-/// found. Returns whether the store does not have the message yet.
-fn resolve(message_id: u64) -> bool {
-   let Some(revision) = AUTHORS.read().ok().and_then(|map| {
-      if map.get(message_id) == Some(&0) {
-         map.revision(message_id)
-      } else {
-         None
-      }
-   }) else {
-      return false;
-   };
-   let Some(author) = crate::js::ui::cached_author(message_id) else {
-      return true;
-   };
-   let stored = AUTHORS
-      .write()
-      .is_ok_and(|mut map| map.replace_at(message_id, revision, author).is_some());
-   // Queues the decorations, or redraws with ones already known.
-   if stored && HEADERS.lookup(author).is_some() {
-      invalidate_discord_windows();
-   }
-   false
 }
 
 /// The icons the header decorations drew for `message_id`'s author, queueing

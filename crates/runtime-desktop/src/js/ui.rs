@@ -697,7 +697,9 @@ pub fn message_origin(message_id: u64) -> Option<(u64, u64, bool)> {
       author:     Author,
    }
    let (cached, me) = cached_message_and_me(0, message_id);
-   let json = context_menu::menu_message(message_id).or(cached)?;
+   let json = context_menu::menu_message(message_id)
+      .or_else(|| crate::rows::json(message_id).map(|json| json.to_string()))
+      .or(cached)?;
    let message: Message = serde_json::from_str(&json).ok()?;
    Some((
       message.channel_id.parse().ok()?,
@@ -721,7 +723,8 @@ fn build_message_context<'js>(
       arg.set("channelId", Value::new_null(ctx.clone()))?;
    }
    let (msg_json, me_id) = if include_message {
-      let memory = context_menu::menu_message(message_id);
+      let memory = context_menu::menu_message(message_id)
+         .or_else(|| crate::rows::json(message_id).map(|json| json.to_string()));
       let (cached, me) = cached_message_and_me(channel_id, message_id);
       (memory.or(cached), me)
    } else {
