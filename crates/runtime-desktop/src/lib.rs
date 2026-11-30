@@ -20,6 +20,7 @@ mod discord_version;
 mod double_click;
 mod emoji;
 mod fetch;
+mod forward;
 mod gateway_send;
 mod gpui;
 mod gpui_font;
@@ -275,6 +276,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("user_panel", || user_panel::install(&image, &ix));
    feature("spotify", || spotify::install(&ix));
    feature("sidebar", || sidebar::install(&image, &ix));
+   feature("forward", || forward::install(&ix));
    feature("toolbar", || toolbar::install(&image, &ix));
    feature("badges", || badges::install(&image, &ix));
    feature("emoji", || emoji::install(&image, &ix));

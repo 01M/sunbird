@@ -72,6 +72,7 @@ use crate::{
    },
    double_click,
    emoji,
+   forward,
    icons,
    js::{
       Desktop,
@@ -1393,6 +1394,35 @@ fn collapse_channels<'js>(ctx: &Ctx<'js>, plugin: &str) -> rquickjs::Result<Func
    })
 }
 
+/// `phoenix.ui.stayAfterForward`: forwarding to one destination stays in the
+/// current channel while any plugin holds it.
+fn stay_after_forward<'js>(ctx: &Ctx<'js>, plugin: &str) -> rquickjs::Result<Function<'js>> {
+   static NEXT_STAY: AtomicU64 = AtomicU64::new(1);
+
+   let Some(registry) = ctx.userdata::<Desktop<'js>>() else {
+      return noop_handle(ctx);
+   };
+   if !forward::acquire() {
+      return noop_handle(ctx);
+   }
+   let hold = NEXT_STAY.fetch_add(1, Ordering::Relaxed);
+   registry
+      .forward_stays
+      .borrow_mut()
+      .push((hold, plugin.to_owned()));
+   Function::new(ctx.clone(), move |ctx: Ctx<'js>| {
+      let Some(registry) = ctx.userdata::<Desktop<'js>>() else {
+         return;
+      };
+      let mut stays = registry.forward_stays.borrow_mut();
+      let before = stays.len();
+      stays.retain(|(held, _)| *held != hold);
+      if stays.len() != before {
+         forward::release();
+      }
+   })
+}
+
 fn hold_spotify<'js>(
    ctx: &Ctx<'js>,
    plugin: &str,
@@ -2350,6 +2380,15 @@ pub fn desktop_ui_object<'js>(ctx: &Ctx<'js>, plugin: &str) -> rquickjs::Result<
          "collapseChannels",
          Function::new(ctx.clone(), move |ctx: Ctx<'js>| {
             collapse_channels(&ctx, &collapse_owner)
+         })?,
+      )?;
+   }
+   if forward::ready() {
+      let stay_owner = plugin.to_owned();
+      ui.set(
+         "stayAfterForward",
+         Function::new(ctx.clone(), move |ctx: Ctx<'js>| {
+            stay_after_forward(&ctx, &stay_owner)
          })?,
       )?;
    }

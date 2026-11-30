@@ -18,6 +18,8 @@ pub mod counts;
 #[cfg(desktop_locators)]
 pub mod dismiss_stack;
 #[cfg(desktop_locators)]
+pub mod forward;
+#[cfg(desktop_locators)]
 pub mod message;
 pub mod menu;
 #[cfg(desktop_locators)]
@@ -136,6 +138,12 @@ pub const LOCATORS: &[Locator] = &[
       name:     "composer buttons",
       families: DESKTOP,
       run:      |ix| composer::composer_buttons(ix).map(|func| format!("{func:#x}")),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "stay after forward",
+      families: DESKTOP,
+      run:      |ix| forward::stay_after_forward(ix).map(|patch| format!("{patch:x?}")),
    },
    #[cfg(desktop_locators)]
    Locator {
