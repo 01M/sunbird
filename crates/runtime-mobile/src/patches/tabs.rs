@@ -121,6 +121,11 @@ pub fn tab(template: &Node, contribution: &Contribution) -> Draft {
       contribution: contribution.id,
    });
    let mut inner = tab.kids.swap_remove(0);
+   // 358200 puts the label right under the tab: give it the inner view
+   // 356207 has, so the tab keeps one shape.
+   if inner.kind == ViewKind::Text {
+      inner = view(Vec::new(), vec![inner]);
+   }
    inner.kids.truncate(1);
    if let Some(text) = inner.kids.first_mut() {
       for key in ANIMATED {
