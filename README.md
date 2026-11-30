@@ -9,7 +9,7 @@
 
 A client modification and plugin platform for Discord Phoenix.
 
-[sunbird.tools](https://sunbird.tools/) · [Discord](https://discord.gg/jEmw3bC2m7) · [Plugin API](crates/runtime/phoenix.d.ts) · [License](LICENSE)
+[sunbird.tools](https://sunbird.tools/) · [Discord](https://discord.gg/HuJbSbZctZ) · [Plugin API](crates/runtime/phoenix.d.ts) · [License](LICENSE)
 
 </div>
 
@@ -264,7 +264,7 @@ The site itself lives in [sunbird-tools/site](https://github.com/sunbird-tools/s
 
 ## Help and contributing
 
-Questions and bug reports are welcome in [Discord](https://discord.gg/jEmw3bC2m7) and [GitHub Issues](https://github.com/sunbird-tools/sunbird/issues). For a bug report, include your platform, the Sunbird version shown in Settings, the plugin involved if there is one, and what you did before it happened. Logs help, but remove tokens, message content, and anything private first.
+Questions and bug reports are welcome in [Discord](https://discord.gg/HuJbSbZctZ) and [GitHub Issues](https://github.com/sunbird-tools/sunbird/issues). For a bug report, include your platform, the Sunbird version shown in Settings, the plugin involved if there is one, and what you did before it happened. Logs help, but remove tokens, message content, and anything private first.
 
 If you are changing code, read [AGENTS.md](AGENTS.md) first. It is the detailed map of the crates, build and debug workflows, signing and privacy rules, and code style. For Phoenix internals, start with the generated schema in [`docs/phoenix-356207.md`](docs/phoenix-356207.md) before decompiling anything again.
 
