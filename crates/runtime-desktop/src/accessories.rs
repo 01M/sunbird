@@ -20,10 +20,7 @@ use std::{
 
 use phoenix_hook::image::Image;
 use phoenix_sigs::locate::{
-   message::{
-      self,
-      BodyColors,
-   },
+   message,
    settings,
 };
 
@@ -351,13 +348,14 @@ fn install_body_tint(
          return;
       },
    };
-   let BodyColors::Block(colors_off) = body.colors else {
-      log::warn!("desktop accessories: body picks its colors one by one, skipping body tint");
-      return;
-   };
-   let (body_fn, msg_id_off) = (body.func, body.message_id);
+   let (body_fn, msg_id_off, colors_off) = (body.func, body.message_id, body.row_colors);
    BODY_MSG_ID_OFFSET.store(msg_id_off, Ordering::Release);
    ROW_COLORS_OFFSET.store(colors_off, Ordering::Release);
+   if !crate::X86_CODE {
+      #[cfg(arm64_desktop)]
+      arm64::install_body_tint(image, body_fn);
+      return;
+   }
 
    // SAFETY: runs from `prepare` before Discord threads execute;
    // `build_body_detour` matches `build_message_body`'s verified 6-argument
@@ -390,9 +388,20 @@ unsafe extern "C" fn build_body_detour(
    let Some(orig) = ORIG_BUILD_BODY.get().copied() else {
       return ptr::null_mut();
    };
+   // SAFETY: these are the body builder's own arguments, forwarded verbatim.
+   unsafe { tinting_body(msg, config, || orig(msg, config, a2, a3, s0, s1)) }
+}
+
+/// Runs `build` with the body text colors set to the tint of the message
+/// `msg` views, if it has one.
+///
+/// # Safety
+///
+/// `msg` and `config` are the live arguments `build` passes to the body
+/// builder.
+unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl FnOnce() -> R) -> R {
    if ACTIVE_COUNT.load(Ordering::Relaxed) == 0 || msg.is_null() || config.is_null() {
-      // SAFETY: forwards all arguments verbatim to the original body builder.
-      return unsafe { orig(msg, config, a2, a3, s0, s1) };
+      return build();
    }
 
    let msg_off = BODY_MSG_ID_OFFSET.load(Ordering::Relaxed);
@@ -403,8 +412,7 @@ unsafe extern "C" fn build_body_detour(
       .then(|| lookup_cached_tint(message_id))
       .flatten()
    else {
-      // SAFETY: no tint for this message; forward verbatim.
-      return unsafe { orig(msg, config, a2, a3, s0, s1) };
+      return build();
    };
 
    let rgba = argb_to_rgba(argb);
@@ -420,7 +428,7 @@ unsafe extern "C" fn build_body_detour(
       let saved_muted = muted_ptr.cast::<u32>().read_unaligned();
       default_ptr.cast::<u32>().write_unaligned(rgba);
       muted_ptr.cast::<u32>().write_unaligned(rgba);
-      let out = orig(msg, config, a2, a3, s0, s1);
+      let out = build();
       default_ptr.cast::<u32>().write_unaligned(saved_default);
       muted_ptr.cast::<u32>().write_unaligned(saved_muted);
       out
@@ -613,19 +621,18 @@ mod tests {
 /// words are read from the caller's frame and passed back unchanged.
 #[cfg(arm64_desktop)]
 mod arm64 {
-   use std::sync::{
-      OnceLock,
-      atomic::Ordering,
+   use std::{
+      ffi::c_void,
+      sync::{
+         OnceLock,
+         atomic::Ordering,
+      },
    };
 
    use phoenix_hook::image::Image;
-   use phoenix_sigs::{
-      locate::message::{
-         self,
-         BodyColors,
-         MessageBody,
-         MessageRow,
-      },
+   use phoenix_sigs::locate::message::{
+      self,
+      MessageRow,
    };
 
    use super::{
@@ -688,43 +695,19 @@ mod arm64 {
       let _ = ORIG.set(orig);
       let _ = ROW.set(row);
       log::info!("desktop accessories: hooked MessageRow render {row:x?}");
-      install_body_tint(image, ix, row.func);
+      super::install_body_tint(image, ix, row.func);
    }
 
-   type BodyFn = unsafe extern "C" fn(*const u8, *mut u8, usize, usize, usize, usize) -> Returned;
+   type BodyFn =
+      unsafe extern "C" fn(*const c_void, *mut c_void, usize, usize, usize, usize) -> Returned;
 
    /// What the builder leaves in `x0` and `x1`, passed back as is.
    #[repr(C)]
    struct Returned(usize, usize);
 
-   /// The original builder, the message id's offset in the view, and each
-   /// text color's offset in the config.
-   static BODY: OnceLock<(BodyFn, usize, Vec<usize>)> = OnceLock::new();
+   static BODY: OnceLock<BodyFn> = OnceLock::new();
 
-   fn install_body_tint(
-      image: &Image<'static>,
-      ix: &crate::located::LazyIndex<'_>,
-      render_row: usize,
-   ) {
-      let body = match crate::located::get("message::message_body", || {
-         message::message_body(ix, render_row)
-      }) {
-         Ok(body) => body,
-         Err(err) => {
-            log::warn!("desktop accessories: {err}, skipping body tint");
-            return;
-         },
-      };
-      log::info!("desktop accessories: message body {body:x?}");
-      let MessageBody {
-         func,
-         message_id,
-         colors: BodyColors::Picks(colors),
-      } = body
-      else {
-         log::warn!("desktop accessories: body takes a color block, skipping body tint");
-         return;
-      };
+   pub fn install_body_tint(image: &Image<'static>, func: usize) {
       // SAFETY: runs from `prepare` before Discord's threads; `body_detour` has
       // the builder's arm64 signature.
       let Some(orig) = (unsafe {
@@ -737,46 +720,21 @@ mod arm64 {
       }) else {
          return;
       };
+      let _ = BODY.set(orig);
       log::info!("desktop accessories: hooked message body tint @ {func:#x}");
-      let _ = BODY.set((orig, message_id, colors));
    }
 
-   /// Points every text color the body may pick at the tint for this call.
    unsafe extern "C" fn body_detour(
-      view: *const u8,
-      config: *mut u8,
+      view: *const c_void,
+      config: *mut c_void,
       a2: usize,
       a3: usize,
       a4: usize,
       a5: usize,
    ) -> Returned {
-      let (orig, message_id, colors) = BODY.get().expect("the detour only runs once BODY is set");
-      let tint = (ACTIVE_COUNT.load(Ordering::Relaxed) > 0 && !view.is_null() && !config.is_null())
-         // SAFETY: `view` is the live message view the builder reads the id from.
-         .then(|| unsafe { view.add(*message_id).cast::<u64>().read_unaligned() })
-         .filter(|&id| id != 0)
-         .and_then(super::lookup_cached_tint);
-      let Some(argb) = tint else {
-         // SAFETY: forwards every argument to the original builder.
-         return unsafe { orig(view, config, a2, a3, a4, a5) };
-      };
-      let rgba = super::argb_to_rgba(argb);
-      // SAFETY: `config` is the render's stack frame for this call, and these
-      // `u32` colors are restored before it returns.
-      unsafe {
-         let saved = colors
-            .iter()
-            .map(|&at| config.add(at).cast::<u32>().read_unaligned())
-            .collect::<Vec<_>>();
-         for &at in colors {
-            config.add(at).cast::<u32>().write_unaligned(rgba);
-         }
-         let out = orig(view, config, a2, a3, a4, a5);
-         for (&at, color) in colors.iter().zip(saved) {
-            config.add(at).cast::<u32>().write_unaligned(color);
-         }
-         out
-      }
+      let orig = *BODY.get().expect("the detour only runs once BODY is set");
+      // SAFETY: these are the body builder's own arguments, forwarded verbatim.
+      unsafe { super::tinting_body(view, config, || orig(view, config, a2, a3, a4, a5)) }
    }
 
    /// The message the row renders, `row.rc -> Rc<Message>`, and its id.
