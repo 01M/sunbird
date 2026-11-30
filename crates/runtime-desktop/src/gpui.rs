@@ -1069,14 +1069,15 @@ impl Builder {
    }
 
    /// A dropdown: a half-width picker showing `chosen` and, while `open`, a
-   /// menu of `options` (label, whether chosen) to place under it.
-   /// `clickable` makes the picker (`None`) and each option (`Some(index)`)
-   /// pressable.
+   /// menu of `options` (label, whether chosen) to place under it, with a
+   /// checkmark on chosen ones when `checks`. `clickable` makes the picker
+   /// (`None`) and each option (`Some(index)`) pressable.
    fn dropdown(
       &self,
       chosen: &str,
       open: bool,
       options: &[(&str, bool)],
+      checks: bool,
       clickable: impl Fn(RawDiv, Option<usize>) -> RawDiv,
    ) -> (RawDiv, Option<RawDiv>) {
       let pal = crate::mana_theme::sunbird_palette();
@@ -1103,18 +1104,29 @@ impl Builder {
          s.length(s.at.size[0], fraction(0.5));
       });
       let chosen_bg = crate::mana_theme::color_to_hsla(pal.accent, Some(0.18));
+      let accent = crate::mana_theme::color_to_hsla(pal.accent, None);
       for (at, &(label, chosen)) in options.iter().enumerate() {
-         if let Some(mut option) = self.text_line(label, if chosen { text } else { muted }, 14.0) {
-            self.style_div(&mut option, |s| {
-               s.lengths(&[s.at.padding[0], s.at.padding[2]], gpui_px(8.0));
-               s.lengths(&[s.at.padding[1], s.at.padding[3]], gpui_px(10.0));
-               s.lengths(&s.at.corner_radii, gpui_px(6.0));
-               if chosen {
-                  s.solid_background(chosen_bg);
-               }
-            });
-            menu = self.push_div(menu, clickable(option, Some(at)));
-         }
+         let Some(line) = self.text_line(label, if chosen { text } else { muted }, 14.0) else {
+            continue;
+         };
+         let mut option = if checks {
+            let mut row = self.push_div(self.h_row(8.0, true), line);
+            if chosen && let Some(check) = self.text_line("\u{2713}", accent, 14.0) {
+               row = self.push_div(row, check);
+            }
+            row
+         } else {
+            line
+         };
+         self.style_div(&mut option, |s| {
+            s.lengths(&[s.at.padding[0], s.at.padding[2]], gpui_px(8.0));
+            s.lengths(&[s.at.padding[1], s.at.padding[3]], gpui_px(10.0));
+            s.lengths(&s.at.corner_radii, gpui_px(6.0));
+            if chosen {
+               s.solid_background(chosen_bg);
+            }
+         });
+         menu = self.push_div(menu, clickable(option, Some(at)));
       }
       (picker, Some(menu))
    }
@@ -1260,10 +1272,11 @@ pub fn dropdown(
    chosen: &str,
    open: bool,
    options: &[(&str, bool)],
+   checks: bool,
    clickable: impl Fn(RawDiv, Option<usize>) -> RawDiv,
 ) -> Option<(RawDiv, Option<RawDiv>)> {
    let sym = SYMBOLS.get()?;
-   Some(Builder { sym }.dropdown(chosen, open, options, clickable))
+   Some(Builder { sym }.dropdown(chosen, open, options, checks, clickable))
 }
 
 /// Shows the pointing hand over `div`, as over anything pressable.
@@ -2375,7 +2388,7 @@ fn render_filters(
       .iter()
       .map(|&(label, chosen, _)| (label, chosen))
       .collect();
-   let (picker, menu) = b.dropdown(dropdown.label, dropdown.open, &labels, |div, at| {
+   let (picker, menu) = b.dropdown(dropdown.label, dropdown.open, &labels, false, |div, at| {
       let action = at.map_or_else(
          || dropdown.toggle.clone(),
          |at| dropdown.options[at].2.clone(),
@@ -2919,7 +2932,10 @@ fn setting_section(plugin: &str, setting: &phoenix_runtime::Setting) -> ModalSec
          }
       },
       Control::Select { options, chosen } => {
-         select_section(&plugin, &key, setting, options, chosen)
+         select_section(&plugin, &key, setting, options, Picked::One(chosen))
+      },
+      Control::Multi { options, chosen } => {
+         select_section(&plugin, &key, setting, options, Picked::Many(chosen))
       },
       Control::Button => {
          ModalSection::Buttons {
@@ -2991,48 +3007,94 @@ fn section_title(b: &Builder, mut root: RawDiv, title: &str) -> RawDiv {
    root
 }
 
-/// A select setting as a dropdown, open while [`OPEN_SELECT`] names it.
+/// What a select (one value) or multiselect (any number) setting holds.
+#[derive(Clone, Copy)]
+enum Picked<'a> {
+   One(&'a str),
+   Many(&'a [String]),
+}
+
+impl Picked<'_> {
+   fn has(self, value: &str) -> bool {
+      match self {
+         Self::One(chosen) => chosen == value,
+         Self::Many(chosen) => chosen.iter().any(|picked| picked == value),
+      }
+   }
+}
+
+/// A select or multiselect setting as a dropdown, open while [`OPEN_SELECT`]
+/// names it. A multiselect's menu stays open while options are ticked.
 fn select_section(
    plugin: &str,
    key: &str,
    setting: &phoenix_runtime::Setting,
    options: &[phoenix_runtime::Choice],
-   chosen: &str,
+   picked: Picked<'_>,
 ) -> ModalSection {
    let this = (plugin.to_owned(), key.to_owned());
    let (opened, open) = {
       let open = OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner);
       (open.opened, open.select.as_ref() == Some(&this))
    };
-   let shown = options
+   let labels: Vec<&str> = options
       .iter()
-      .find(|option| option.value == chosen)
-      .map_or(chosen, |option| option.label.as_str());
+      .filter(|option| picked.has(&option.value))
+      .map(|option| option.label.as_str())
+      .collect();
+   let shown = match (picked, labels.as_slice()) {
+      (Picked::One(chosen), []) => chosen.to_owned(),
+      (Picked::Many(_), []) => "None".to_owned(),
+      (_, [one]) => (*one).to_owned(),
+      (_, [first, second]) => format!("{first}, {second}"),
+      (_, [first, rest @ ..]) => format!("{first} and {} more", rest.len()),
+   };
+   let many = matches!(picked, Picked::Many(_));
    let options = options
       .iter()
       .map(|option| {
          let (plugin, key, value) = (plugin.to_owned(), key.to_owned(), option.value.clone());
+         // A second tick can land before the page rebuilds, so the press reads
+         // what the setting holds then, and finds its option by value.
          let pick: crate::modal::OnPress = Arc::new(move || {
-            let mut open = OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner);
-            if open
-               .select
-               .as_ref()
-               .is_some_and(|(owner, open_key)| *owner == plugin && *open_key == key)
-            {
-               open.select = None;
+            if !many {
+               let mut open = OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner);
+               if open
+                  .select
+                  .as_ref()
+                  .is_some_and(|(owner, open_key)| *owner == plugin && *open_key == key)
+               {
+                  open.select = None;
+               }
+               drop(open);
             }
-            drop(open);
-            phoenix_runtime::set_setting(&plugin, &key, Chosen::Text(value.clone()));
+            if let Some(next) = phoenix_runtime::plugins()
+               .into_iter()
+               .find(|info| info.name == plugin)
+               .and_then(|info| info.settings.into_iter().find(|setting| setting.key == key))
+               .and_then(|setting| {
+                  let (Control::Select { options, .. } | Control::Multi { options, .. }) =
+                     &setting.control
+                  else {
+                     return None;
+                  };
+                  let at = options.iter().position(|choice| choice.value == value)?;
+                  setting.control.pick(at)
+               })
+            {
+               phoenix_runtime::set_setting(&plugin, &key, next);
+            }
             refresh_plugin_page(&plugin);
          });
-         (option.label.clone(), option.value == chosen, pick)
+         (option.label.clone(), picked.has(&option.value), pick)
       })
       .collect();
    ModalSection::Select {
       label: setting.title.clone(),
       description: setting.description.clone(),
-      chosen: shown.to_owned(),
+      chosen: shown,
       open,
+      checks: many,
       toggle: Arc::new(move || {
          let mut open = OPEN_SELECT.lock().unwrap_or_else(PoisonError::into_inner);
          if open.opened != opened {

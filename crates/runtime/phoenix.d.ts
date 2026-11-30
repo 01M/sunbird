@@ -985,6 +985,13 @@ declare namespace Phoenix {
         default?: string;
         onChange?(value: string): void;
       })
+    /// Any number of options from a fixed list, read in the order they're listed. Defaults to none.
+    | (SpecBase & {
+        type: "multiselect";
+        options: readonly { value: string; label?: string }[];
+        default?: readonly string[];
+        onChange?(value: string[]): void;
+      })
     | (SpecBase & { type: "number"; default?: number; onChange?(value: number): void })
     | (SpecBase & { type: "button"; onPress(): void });
 
@@ -993,6 +1000,8 @@ declare namespace Phoenix {
     ? boolean
     : S extends { type: "select"; options: readonly { value: infer V }[] }
       ? V
+      : S extends { type: "multiselect"; options: readonly { value: infer V }[] }
+      ? V[]
       : S extends { type: "text" | "secret" }
       ? string
       : S extends { type: "number" }
