@@ -40,7 +40,7 @@ fn dots() -> Vec<String> {
             .iter()
             .enumerate()
             .map(|(i, cx)| {
-               let at = (frame as u64 * FRAME_MS as u64 - i as u64 * 160).rem_euclid(1440);
+               let at = (frame as i64 * i64::from(FRAME_MS) - i as i64 * 160).rem_euclid(1440);
                let pulse = if at < 576 {
                   (at as f64 / 576.0 * std::f64::consts::PI).sin()
                } else {
@@ -146,7 +146,7 @@ impl Plugin for TypingIndicator {
          let Some(channel_id) = payload.channel() else {
             return;
          };
-         let Some(user_id) = payload.author() else {
+         let Some(user_id) = payload.json().get("user_id").and_then(|id| id.unsigned()) else {
             return;
          };
          if SELF_ID.with_borrow(|self_id| *self_id) == Some(user_id) {
