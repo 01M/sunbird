@@ -39,6 +39,7 @@ pub use app::{
 };
 pub use discord::Device;
 pub use live::Live;
+pub use phoenix_runtime::HeldKeys;
 pub use probe::{
    Report,
    buttons,

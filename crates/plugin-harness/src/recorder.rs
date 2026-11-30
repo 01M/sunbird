@@ -28,6 +28,7 @@ use phoenix_runtime::{
    ChoiceSpec,
    CommandRefusal,
    Face,
+   HeldKeys,
    Here,
    Holding,
    Look,
@@ -120,6 +121,8 @@ struct State {
    picks:    VecDeque<u32>,
    /// Mounted buttons by slot, as last drawn.
    buttons:  Vec<(MountSlot, ButtonSpec, u64)>,
+   /// The keys the user holds down.
+   held:     HeldKeys,
    discord:  Discord,
 }
 
@@ -243,6 +246,7 @@ impl Recorder {
             page:     None,
             picks:    VecDeque::new(),
             buttons:  Vec::new(),
+            held:     HeldKeys::default(),
             discord:  Discord::default(),
          }
       }))
@@ -348,6 +352,10 @@ impl Recorder {
 
    pub fn pick(&self, option: u32) {
       self.with(|state| state.picks.push_back(option));
+   }
+
+   pub fn hold(&self, held: HeldKeys) {
+      self.with(|state| state.held = held);
    }
 
    pub fn toasts(&self) -> Vec<String> {
@@ -783,6 +791,16 @@ impl Platform for Recorder {
       record(format!("double_taps {on:?}"));
       self.set("double taps".to_owned(), on);
       Ok(())
+   }
+
+   fn message_clicks(&self, on: bool) -> Result<(), UiRefusal> {
+      self.asked(format!("message_clicks {on:?}"), Host::desktop_ui)?;
+      self.set("message clicks".to_owned(), on);
+      Ok(())
+   }
+
+   fn keys_held(&self) -> Option<HeldKeys> {
+      self.with(|state| matches!(state.host, Host::Linux | Host::Windows).then_some(state.held))
    }
 
    fn voice_joins(&self, on: bool) -> Result<(), UiRefusal> {

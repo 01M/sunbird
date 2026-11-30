@@ -18,6 +18,7 @@ use phoenix_runtime::{
    CommandOutcome,
    Decoration,
    Gesture,
+   HeldKeys,
    Look,
    MenuTarget,
    MountSlot,
@@ -1379,6 +1380,16 @@ impl App {
    #[must_use]
    pub fn double_tap(&self, message: &Message) -> Option<Gesture> {
       phoenix_runtime::wasm_double_tap(&message.json(), None)
+   }
+
+   /// Clicks `message` holding `held`, and whether a plugin took the click
+   /// from Discord, once what the plugin started from it has settled.
+   pub fn click(&self, message: &Message, held: HeldKeys) -> bool {
+      RECORDER.hold(held);
+      let taken = phoenix_runtime::wasm_message_click(&message.json());
+      RECORDER.hold(HeldKeys::default());
+      self.session.wait().expect("the plugin settles");
+      taken
    }
 
    /// Has the user take option `option` of the next picker the plugin

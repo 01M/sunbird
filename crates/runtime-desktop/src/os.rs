@@ -2,6 +2,7 @@
 //! Every other file in this crate is the same on all three.
 
 use phoenix_hook::image::Image;
+use phoenix_runtime::HeldKeys;
 
 /// What this crate needs from the OS it runs on, picked at build time as
 /// [`Os`].
@@ -62,6 +63,10 @@ pub trait DesktopOs {
    fn hung() -> bool {
       false
    }
+
+   /// The keys held down for a click on Discord's window, `None` where this
+   /// OS can't tell.
+   fn keys_held() -> Option<HeldKeys>;
 }
 
 #[cfg(target_os = "linux")] pub use linux::Linux as Os;
@@ -76,6 +81,7 @@ mod windows {
       image::Image,
       x86,
    };
+   use phoenix_runtime::HeldKeys;
 
    use super::DesktopOs;
 
@@ -188,6 +194,17 @@ mod windows {
          unsafe { EnumWindows(hung_window, (&raw mut found).addr().cast_signed()) };
          found.1
       }
+
+      fn keys_held() -> Option<HeldKeys> {
+         // SAFETY: no preconditions.
+         let down = |key: i32| unsafe { GetAsyncKeyState(key) } < 0;
+         Some(HeldKeys {
+            backspace: down(0x08),
+            shift:     down(0x10),
+            ctrl:      down(0x11),
+            alt:       down(0x12),
+         })
+      }
    }
 
    /// Sets the flag in `lparam`'s `(pid, hung)` when `hwnd` is one of that
@@ -283,6 +300,7 @@ mod linux {
       image::Image,
       x86,
    };
+   use phoenix_runtime::HeldKeys;
 
    use super::DesktopOs;
 
@@ -841,6 +859,10 @@ mod linux {
       fn primary_held() -> Option<bool> {
          None
       }
+
+      fn keys_held() -> Option<HeldKeys> {
+         Some(crate::shortcuts::linux::held())
+      }
    }
 }
 
@@ -858,6 +880,7 @@ mod macos {
       image::Image,
       x86,
    };
+   use phoenix_runtime::HeldKeys;
    use phoenix_sigs::locate::macos::{
       RELAUNCH_SCRIPT,
       Relaunch,
@@ -967,6 +990,10 @@ mod macos {
       }
 
       fn primary_held() -> Option<bool> {
+         None
+      }
+
+      fn keys_held() -> Option<HeldKeys> {
          None
       }
    }
