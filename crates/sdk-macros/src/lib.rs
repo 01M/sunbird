@@ -638,6 +638,9 @@ fn expand(plugin: Plugin, implemented: &[String]) -> syn::Result<proc_macro2::To
    if gateway || discord {
       errors.push(quote!(#imports::entities::EditError));
    }
+   let require_http = has(|grant| matches!(grant, Grant::Http)).then(|| {
+      quote!(#imports::http::require_grant();)
+   });
    let fetch_error = has(|grant| matches!(grant, Grant::Http)).then(|| {
       quote! {
          impl From<#imports::http::FetchError> for String {
@@ -728,6 +731,7 @@ fn expand(plugin: Plugin, implemented: &[String]) -> syn::Result<proc_macro2::To
                   #imports::log::write(#imports::log::Level::Error, &info.to_string());
                }));
             }
+            #require_http
             #define
             <#ty as Plugin>::init().await
          }

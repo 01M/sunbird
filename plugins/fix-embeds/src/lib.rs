@@ -322,7 +322,7 @@ thread_local! {
 
 struct FixEmbeds;
 
-#[sunbird_sdk::plugin(settings: Options, grants: [messages], description: "Rewrites X/Twitter, Instagram, TikTok, and custom links for working embeds", version: "1.3.0", author: "cmdr-chara")]
+#[sunbird_sdk::plugin(settings: Options, grants: [messages, http], description: "Rewrites X/Twitter, Instagram, TikTok, and custom links for working embeds", version: "1.3.0", author: "cmdr-chara")]
 impl Plugin for FixEmbeds {
    async fn init() -> Result<(), String> {
       HOOKS.set(Some(Hooks {

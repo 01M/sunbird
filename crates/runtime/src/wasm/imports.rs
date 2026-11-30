@@ -1290,6 +1290,8 @@ impl<T: Send> stores::HostWithStore<T> for HasSelf<Guest> {
 }
 
 impl http::Host for Guest {
+   fn require_grant(&mut self) {}
+
    fn open_url(&mut self, url: String) -> Result<(), ui::UiError> {
       ui::Host::open_url(self, url)
    }

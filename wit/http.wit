@@ -4,6 +4,9 @@ package sunbird:plugin@0.1.0;
 interface http {
    use ui.{ui-error};
 
+   /// Keeps this grant in the component's imports when it only rewrites links or image URLs.
+   require-grant: func();
+
    enum method { get, head, post, put, patch, delete }
 
    record request {
