@@ -105,6 +105,19 @@ case ${machine:-$(uname -m)} in
       ;;
 esac
 
+# NixOS has no /usr/lib for the AppImage's libraries (libxkbcommon and the
+# rest), so it only starts inside appimage-run's FHS environment.
+runner=
+if [ -e /etc/NIXOS ] || grep -qx 'ID=nixos' /etc/os-release 2>/dev/null; then
+   runner=$(command -v appimage-run 2>/dev/null || true)
+   if [ -z "$runner" ]; then
+      echo "On NixOS, Discord Phoenix's AppImage needs appimage-run. Add pkgs.appimage-run" >&2
+      echo "to your packages (or enable programs.appimage), then run this again." >&2
+      exit 1
+   fi
+   echo "Running it through $runner"
+fi
+
 # Single-quotes a value for the generated launcher.
 q() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
 
@@ -185,8 +198,12 @@ if [ -n "\$pids" ] && [ -z "\$sunbird" ]; then
 fi
 [ -f "\$home/libphoenix.so" ] &&
    export LD_PRELOAD="\$home/libphoenix.so\${LD_PRELOAD:+:\$LD_PRELOAD}"
-exec "\$discord" "\$@"
 EOF
+if [ -n "$runner" ]; then
+   echo "exec $(q "$runner") \"\$discord\" \"\$@\"" >>"$home/sunbird.new"
+else
+   echo 'exec "$discord" "$@"' >>"$home/sunbird.new"
+fi
 chmod +x "$home/sunbird.new"
 mv -f "$home/sunbird.new" "$home/sunbird"
 # The launcher compares this with the site's installer to know when to
