@@ -41,6 +41,7 @@ members  = [
   "unsuppress-embeds",
   "view-icons",
   "view-raw",
+  "voice-download",
 ]
 resolver = "3"
 
