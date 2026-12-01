@@ -498,8 +498,8 @@ fn add_server_tooltip<'js>(
    })?;
    remove.set(
       "update",
-      Function::new(ctx.clone(), move |ctx: Ctx<'js>, guild_id: Opt<String>| {
-         if let Some(guild) = guild_id.0.and_then(|s| s.parse::<u64>().ok()) {
+      Function::new(ctx.clone(), move |ctx: Ctx<'js>, guild_id: Opt<Option<String>>| {
+         if let Some(guild) = guild_id.0.flatten().and_then(|s| s.parse::<u64>().ok()) {
             let generation = server_tooltip::generation();
             let rows = evaluate_server_tooltips_in_ctx(&ctx, guild);
             server_tooltip::set_rendered(guild, rows, generation);
@@ -570,8 +570,8 @@ fn add_decoration<'js>(
    })?;
    remove.set(
       "update",
-      Function::new(ctx.clone(), move |ctx: Ctx<'js>, user_id: Opt<String>| {
-         if let Some(uid) = user_id.0.and_then(|s| s.parse::<u64>().ok()) {
+      Function::new(ctx.clone(), move |ctx: Ctx<'js>, user_id: Opt<Option<String>>| {
+         if let Some(uid) = user_id.0.flatten().and_then(|s| s.parse::<u64>().ok()) {
             let items = evaluate_decorations_in_ctx(&ctx, place, uid);
             decorations.set_rendered(uid, items);
          } else {
@@ -630,8 +630,8 @@ fn add_message_accessory<'js>(
    })?;
    remove.set(
       "update",
-      Function::new(ctx.clone(), |ctx: Ctx<'js>, message_id: Opt<String>| {
-         if let Some(mid) = message_id.0.and_then(|s| s.parse::<u64>().ok()) {
+      Function::new(ctx.clone(), |ctx: Ctx<'js>, message_id: Opt<Option<String>>| {
+         if let Some(mid) = message_id.0.flatten().and_then(|s| s.parse::<u64>().ok()) {
             if let Some(revision) = accessories::begin_render(mid) {
                let items = evaluate_accessories_in_ctx(&ctx, mid, revision);
                accessories::set_rendered(mid, items, revision);
@@ -1074,11 +1074,11 @@ fn add_profile_tab<'js>(
    })?;
    remove.set(
       "update",
-      Function::new(ctx.clone(), move |ctx: Ctx<'js>, user: Opt<String>| {
+      Function::new(ctx.clone(), move |ctx: Ctx<'js>, user: Opt<Option<String>>| {
          let Some(shown) = tab.shown.borrow().clone() else {
             return;
          };
-         if user.0.is_none_or(|user| user == shown.user) {
+         if user.0.flatten().is_none_or(|user| user == shown.user) {
             show_tab(&ctx, &tab, shown.user, TabShow::Refresh);
          }
       })?,
