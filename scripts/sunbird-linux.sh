@@ -206,7 +206,7 @@ Type=Application
 Name=Sunbird
 Comment=Discord with Sunbird
 Exec="$home/sunbird"$exec_args %U
-Icon=discord
+Icon=com.discord.libdiscord
 StartupWMClass=com.discord.libdiscord
 Terminal=false
 Categories=Network;InstantMessaging;
@@ -219,7 +219,7 @@ Type=Application
 Name=Sunbird (access gate only)
 Comment=Discord past the access gate, without plugins
 Exec="$home/sunbird" --no-runtime %U
-Icon=discord
+Icon=com.discord.libdiscord
 Terminal=false
 Categories=Network;InstantMessaging;
 EOF
