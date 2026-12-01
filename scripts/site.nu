@@ -21,7 +21,7 @@ def main [web: path] {
       }
       let release = $root | path join target $abi.rust release
       let probe = $release | path join libshadowhook_nothing.so
-      cp ($release | path join libphoenix.so) ($plugins | path join $"libphoenix-($abi.name).so")
+      cp ($release | path join libphoenix.so) ($plugins | path join $"libphoenix-android-($abi.name).so")
       cp $probe ($plugins | path join $"libshadowhook_nothing-($abi.name).so")
    }
 
