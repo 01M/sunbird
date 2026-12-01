@@ -38,6 +38,7 @@ members  = [
   "text-replace",
   "translate",
   "typing-indicator",
+  "unsuppress-embeds",
   "view-icons",
   "view-raw",
 ]
