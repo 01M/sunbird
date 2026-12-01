@@ -758,6 +758,16 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "settings sidebar group",
+      families: DESKTOP,
+      run:      |ix| {
+         let section = settings::settings_section(ix)?;
+         let rows = settings::settings_sidebar_rows(ix, section.page_offset)?;
+         settings::settings_sidebar_group(ix, &rows).map(|group| format!("{group:x?}"))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "settings title",
       families: DESKTOP,
       run:      |ix| {

@@ -4,8 +4,9 @@
 //! `AnyElement`, `SharedString`) and Mana (`Switch`, `Button`, `TextBlock`,
 //! `ActionRow`) builders from unique string anchors during [`crate::prepare`] —
 //! no hardcoded addresses and no webview overlay. All controls render natively
-//! inside Discord's GPUI render tree with category tabs, rounded bordered
-//! cards, collapsible plugin settings dropdowns, and native select dropdowns.
+//! inside Discord's GPUI render tree with native sidebar pages, rounded
+//! bordered cards, collapsible plugin settings dropdowns, and native select
+//! dropdowns.
 
 use std::{
    cell::Cell,
@@ -353,10 +354,41 @@ static SYMBOLS: OnceLock<GpuiSymbols> = OnceLock::new();
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Tab {
+pub enum Tab {
    Plugins,
    Catalog,
    General,
+   Updater,
+}
+
+impl Tab {
+   pub(crate) const ALL: [Self; 4] = [Self::General, Self::Plugins, Self::Catalog, Self::Updater];
+
+   pub(crate) const fn title(self) -> &'static str {
+      match self {
+         Self::General => "Sunbird",
+         Self::Plugins => "Plugins",
+         Self::Catalog => "Plugin Catalog",
+         Self::Updater => "Updater",
+      }
+   }
+
+   pub(crate) const fn id(self) -> &'static str {
+      match self {
+         Self::General => "sunbird-settings",
+         Self::Plugins => "sunbird-plugins",
+         Self::Catalog => "sunbird-catalog",
+         Self::Updater => "sunbird-updater",
+      }
+   }
+}
+
+pub fn selected_tab() -> Tab {
+   UI_STATE.lock().unwrap_or_else(PoisonError::into_inner).tab
+}
+
+pub fn select_tab(tab: Tab) {
+   UI_STATE.lock().unwrap_or_else(PoisonError::into_inner).tab = tab;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -496,8 +528,7 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
    let _ = std::panic::catch_unwind(move || {
       match action {
          Action::SetTab(tab) => {
-            let mut ui = UI_STATE.lock().unwrap_or_else(PoisonError::into_inner);
-            ui.tab = tab;
+            select_tab(tab);
          },
          Action::SetFilter(filter) => {
             let mut ui = UI_STATE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2161,43 +2192,29 @@ pub fn render_sunbird_page(
 
    let mut root = b.v_stack(16.0);
 
-   // 1. Header + Category Tab Bar
+   // Keep page navigation available when the native category cannot be decoded.
    root = b.push_div(root, render_header(&b, plugins.len(), enabled_count));
 
-   let variant_for = |t: Tab| {
-      if ui.tab == t {
-         BtnVariant::Primary
-      } else {
-         BtnVariant::Secondary
+   if !crate::settings::has_sidebar_pages() {
+      let mut tab_bar = b.h_row(8.0, false);
+      for tab in Tab::ALL {
+         let variant = if ui.tab == tab {
+            BtnVariant::Primary
+         } else {
+            BtnVariant::Secondary
+         };
+         tab_bar = b.push_button(
+            tab_bar,
+            tab.id(),
+            tab.title(),
+            variant,
+            BtnSize::Small,
+            Action::SetTab(tab),
+         );
       }
-   };
-   let mut tab_bar = b.h_row(8.0, false);
-   tab_bar = b.push_button(
-      tab_bar,
-      "sunbird-tab-general",
-      "General & Updates",
-      variant_for(Tab::General),
-      BtnSize::Small,
-      Action::SetTab(Tab::General),
-   );
-   tab_bar = b.push_button(
-      tab_bar,
-      "sunbird-tab-plugins",
-      &format!("Plugins ({})", plugins.len()),
-      variant_for(Tab::Plugins),
-      BtnSize::Small,
-      Action::SetTab(Tab::Plugins),
-   );
-   tab_bar = b.push_button(
-      tab_bar,
-      "sunbird-tab-catalog",
-      "Plugin Catalog",
-      variant_for(Tab::Catalog),
-      BtnSize::Small,
-      Action::SetTab(Tab::Catalog),
-   );
-   root = b.push_div(root, tab_bar);
-   root = b.push_div(root, b.divider());
+      root = b.push_div(root, tab_bar);
+      root = b.push_div(root, b.divider());
+   }
 
    // 2. Active Category Content
    match ui.tab {
@@ -2212,6 +2229,9 @@ pub fn render_sunbird_page(
       },
       Tab::General => {
          root = render_general_tab(&b, root);
+      },
+      Tab::Updater => {
+         root = b.push_div(root, updates_card(&b));
       },
    }
 
@@ -2563,7 +2583,7 @@ fn render_plugins_tab(
       .map(|plugin| plugin_card(b, plugin))
       .collect();
    let empty = if plugins.is_empty() {
-      "Open the Plugin Catalog tab to install plugins."
+      "Open Plugin Catalog to install plugins."
    } else {
       "No plugins match the current filters."
    };
@@ -3117,8 +3137,6 @@ fn render_general_tab(b: &Builder, mut root: RawDiv) -> RawDiv {
    root = b.push_div(root, developer_card(b));
    root = section_title(b, root, "Startup");
    root = b.push_div(root, startup_card(b));
-   root = section_title(b, root, "Updates");
-   root = b.push_div(root, updates_card(b));
    root
 }
 
