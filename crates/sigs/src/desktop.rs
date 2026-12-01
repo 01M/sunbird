@@ -4145,26 +4145,33 @@ pub(crate) fn find_animation_frame(
    one("animation_frame", &candidates)
 }
 
+/// The functions that `call` or `jmp` to `target`, directly or through a slot
+/// holding it. Only displacements after those opcodes are read, so a memchr
+/// skips most of the code.
 fn x86_callers(image: &Image<'_>, target: usize) -> Vec<usize> {
-   let mut callers: Vec<usize> = image
-      .rip_refs(target..target + 1)
-      .into_iter()
-      .filter(|&(field, _)| {
-         field
-            .checked_sub(1)
-            .and_then(|op| image.read(op, 1))
-            .is_some_and(|b| matches!(b, [0xE8 | 0xE9]))
-      })
-      .filter_map(|(field, _)| Some(image.function_bounds(field)?.0))
-      .collect();
-   for slot in image.pointers_to(target) {
-      for (field, _) in image.rip_refs(slot..slot + 1) {
-         if field
-            .checked_sub(2)
-            .and_then(|op| image.read(op, 2))
-            .is_some_and(|b| matches!(b, [0xFF, 0x15 | 0x25]))
-            && let Some((func, _)) = image.function_bounds(field)
-         {
+   let slots = image.pointers_to(target);
+   let mut callers = Vec::new();
+   for segment in image.segments.iter().filter(|segment| segment.executable) {
+      let bytes = segment.bytes.as_ref();
+      for pos in memchr::memchr3_iter(0xE8, 0xE9, 0xFF, bytes) {
+         let indirect = bytes[pos] == 0xFF;
+         if indirect && !matches!(bytes.get(pos + 1), Some(0x15 | 0x25)) {
+            continue;
+         }
+         let field = pos + if indirect { 2 } else { 1 };
+         let Some(&[a, b, c, d]) = bytes.get(field..field + 4) else {
+            continue;
+         };
+         let rel = i32::from_le_bytes([a, b, c, d]) as isize;
+         let Some(to) = (segment.addr + field + 4).checked_add_signed(rel) else {
+            continue;
+         };
+         let hit = if indirect {
+            slots.contains(&to)
+         } else {
+            to == target
+         };
+         if hit && let Some((func, _)) = image.function_bounds(segment.addr + field) {
             callers.push(func);
          }
       }

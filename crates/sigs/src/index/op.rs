@@ -312,6 +312,7 @@ fn x86(image: &Image<'_>, code: &[u8], ip: usize, limit: usize) -> Vec<Step> {
       FlowControl,
       Instruction,
       InstructionInfoFactory,
+      InstructionInfoOptions,
       Mnemonic,
       OpAccess,
       OpKind,
@@ -328,7 +329,8 @@ fn x86(image: &Image<'_>, code: &[u8], ip: usize, limit: usize) -> Vec<Step> {
    let mut decoder = Decoder::with_ip(64, code, ip as u64, DecoderOptions::NONE);
    let mut instruction = Instruction::default();
    let mut info = InstructionInfoFactory::new();
-   let mut steps = Vec::new();
+   // x86 instructions average about four bytes.
+   let mut steps = Vec::with_capacity(limit.min(code.len() / 4 + 1));
    // The immediate the previous instruction pushed: `push 1; pop rsi` is how
    // ELF builds load small constants.
    let mut pushed = None;
@@ -544,7 +546,7 @@ fn x86(image: &Image<'_>, code: &[u8], ip: usize, limit: usize) -> Vec<Step> {
          },
       };
       let writes = info
-         .info(&instruction)
+         .info_options(&instruction, InstructionInfoOptions::NO_MEMORY_USAGE)
          .used_registers()
          .iter()
          .filter(|used| {
