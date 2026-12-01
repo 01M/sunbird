@@ -395,6 +395,13 @@ pub enum Gesture {
    Edit,
 }
 
+/// Keyboard state captured before dispatching a desktop double click.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TapModifiers {
+   pub ctrl:  bool,
+   pub shift: bool,
+}
+
 /// What a phone draws in place of gg sans.
 #[derive(Clone, Copy, Debug)]
 pub enum Face {
