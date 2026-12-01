@@ -24,6 +24,10 @@ pub mod dismiss_stack;
 #[cfg(desktop_locators)]
 pub mod fields;
 #[cfg(desktop_locators)]
+pub mod favorite_media;
+#[cfg(desktop_locators)]
+pub mod serde_layout;
+#[cfg(desktop_locators)]
 pub mod forward;
 #[cfg(desktop_locators)]
 pub mod gateway;
@@ -406,6 +410,7 @@ pub enum Family {
 pub mod mobile;
 
 const DESKTOP: &[Family] = &[Family::Desktop];
+const MOBILE: &[Family] = &[Family::Mobile];
 const ALL: &[Family] = &[Family::Desktop, Family::Mobile];
 
 /// A locator, the families it reads, and what it found as text.
@@ -584,6 +589,17 @@ pub const LOCATORS: &[Locator] = &[
       name:     "staff flag",
       families: ALL,
       run:      |ix| staff::staff(ix).map(|staff| staff.to_string()),
+   },
+   Locator {
+      name:     "viewer star",
+      families: MOBILE,
+      run:      |ix| {
+         if ix.isa != crate::index::Isa::Aarch64 {
+            return Ok("arm64 only".to_owned());
+         }
+         mobile::viewer_star(ix)
+            .map(|patches| patches.map(|patch| format!("{:#x}", patch.site)).join(", "))
+      },
    },
    Locator {
       name:     "emoji check",
@@ -966,6 +982,20 @@ pub const LOCATORS: &[Locator] = &[
             .map(|tally| hookable(ix, tally))
             .collect::<Found<Vec<String>>>()
             .map(|tallies| tallies.join(", "))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "favorite media",
+      families: DESKTOP,
+      run:      |ix| {
+         if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
+            return Ok("x86-64 only".to_owned());
+         }
+         let found = favorite_media::favorite_media(ix)?;
+         hookable(ix, found.build)?;
+         hookable(ix, found.video.render)?;
+         Ok(format!("{found:x?}"))
       },
    },
    #[cfg(desktop_locators)]
