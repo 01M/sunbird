@@ -3278,11 +3278,7 @@ fn updates_card_state() -> (String, &'static str, BtnVariant, Action) {
             Some(version) => {
                let updates_loader = phoenix_runtime::platform()
                   .is_some_and(<dyn phoenix_runtime::Platform>::updates_loader);
-               #[cfg(target_os = "macos")]
-               let loader_installed = crate::macos_loader_is_installed(version);
-               #[cfg(not(target_os = "macos"))]
-               let loader_installed = false;
-               let hint = if loader_installed {
+               let hint = if crate::loader_is_installed(version) {
                   " (restart to apply)"
                } else if updates_loader {
                   ""
@@ -3304,9 +3300,8 @@ fn updates_card_state() -> (String, &'static str, BtnVariant, Action) {
          );
       }
       if let Some(version) = found.loader {
-         #[cfg(target_os = "macos")]
-         if crate::macos_loader_path().is_some() {
-            if crate::macos_loader_is_installed(&version) {
+         if crate::recovery::installs_loader() {
+            if crate::loader_is_installed(&version) {
                return (
                   "Restart Sunbird to apply the installed update.".to_owned(),
                   "Check for Updates",
