@@ -282,6 +282,18 @@ pub fn decode(image: &Image<'_>, isa: Isa, start: usize, end: usize) -> Vec<Step
    decode_head(image, isa, start, end, usize::MAX)
 }
 
+/// [`decode`] for the index, which keeps only references, so x86 steps skip
+/// the register writes that are most of a decode's cost.
+pub(crate) fn decode_refs(image: &Image<'_>, isa: Isa, start: usize, end: usize) -> Vec<Step> {
+   match isa {
+      #[cfg(desktop_locators)]
+      Isa::X86_64 { .. } => image
+         .read(start, end.saturating_sub(start))
+         .map_or_else(Vec::new, |code| x86(image, code, start, usize::MAX, false)),
+      _ => decode(image, isa, start, end),
+   }
+}
+
 /// Decodes at most `limit` instructions of `[start, end)`.
 pub fn decode_head(image: &Image<'_>, isa: Isa, start: usize, end: usize, limit: usize) -> Vec<Step> {
    let Some(code) = image.read(start, end.saturating_sub(start)) else {
@@ -289,7 +301,7 @@ pub fn decode_head(image: &Image<'_>, isa: Isa, start: usize, end: usize, limit:
    };
    let mut steps = match isa {
       #[cfg(desktop_locators)]
-      Isa::X86_64 { .. } => return x86(image, code, start, limit),
+      Isa::X86_64 { .. } => return x86(image, code, start, limit, true),
       Isa::Aarch64 => aarch64(&code[..code.len().min(limit.saturating_mul(4))], start),
       Isa::Thumb2 => crate::index::thumb::decode(image, code, start),
    };
@@ -305,7 +317,7 @@ pub fn decode_head(image: &Image<'_>, isa: Isa, start: usize, end: usize, limit:
    clippy::cast_sign_loss,
    reason = "one arm per instruction form, each value bounded by the encoding before the cast"
 )]
-fn x86(image: &Image<'_>, code: &[u8], ip: usize, limit: usize) -> Vec<Step> {
+fn x86(image: &Image<'_>, code: &[u8], ip: usize, limit: usize, registers: bool) -> Vec<Step> {
    use iced_x86::{
       Decoder,
       DecoderOptions,
@@ -545,22 +557,26 @@ fn x86(image: &Image<'_>, code: &[u8], ip: usize, limit: usize) -> Vec<Step> {
             })
          },
       };
-      let writes = info
-         .info_options(&instruction, InstructionInfoOptions::NO_MEMORY_USAGE)
-         .used_registers()
-         .iter()
-         .filter(|used| {
-            matches!(
-               used.access(),
-               OpAccess::Write
-                  | OpAccess::CondWrite
-                  | OpAccess::ReadWrite
-                  | OpAccess::ReadCondWrite
-            )
-         })
-         .filter_map(|used| gpr(used.register()))
-         .filter(|&reg| reg != SP)
-         .fold(0, |writes, reg| writes | 1 << reg);
+      let writes = if registers {
+         info
+            .info_options(&instruction, InstructionInfoOptions::NO_MEMORY_USAGE)
+            .used_registers()
+            .iter()
+            .filter(|used| {
+               matches!(
+                  used.access(),
+                  OpAccess::Write
+                     | OpAccess::CondWrite
+                     | OpAccess::ReadWrite
+                     | OpAccess::ReadCondWrite
+               )
+            })
+            .filter_map(|used| gpr(used.register()))
+            .filter(|&reg| reg != SP)
+            .fold(0, |writes, reg| writes | 1 << reg)
+      } else {
+         0
+      };
       let moves_sp = instruction.op_count() == 2
          && instruction.op0_register() == Register::RSP
          && !matches!(instruction.op1_kind(), OpKind::Register | OpKind::Memory);
