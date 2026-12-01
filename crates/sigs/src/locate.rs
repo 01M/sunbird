@@ -28,6 +28,8 @@ pub mod forward;
 #[cfg(desktop_locators)]
 pub mod header;
 #[cfg(desktop_locators)]
+pub mod http;
+#[cfg(desktop_locators)]
 pub mod image;
 #[cfg(desktop_locators)]
 pub mod media_viewer;
