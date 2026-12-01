@@ -17,6 +17,7 @@ members  = [
   "member-count",
   "message-latency",
   "message-logger",
+  "more-quick-reactions",
   "no-blocked-messages",
   "no-haptics",
   "no-pending-count",

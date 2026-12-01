@@ -22,6 +22,7 @@ use crate::{
       Count,
    },
    forward,
+   reactions,
    sidebar,
    spotify::{
       self,
@@ -38,6 +39,7 @@ pub enum Hold {
    StreamQuality,
    CollapsedChannels,
    StayAfterForward,
+   QuickReactions(u8),
    HiddenGift,
    Spotify(Tweak),
 }
@@ -56,6 +58,7 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
    let taken = match hold {
       Hold::CollapsedChannels => sidebar::collapse(true),
       Hold::StayAfterForward => forward::acquire(),
+      Hold::QuickReactions(_) => reactions::ready(),
       Hold::HiddenGift => composer::hide_gift(true),
       Hold::Spotify(tweak) => spotify::acquire(tweak),
       Hold::AvatarViewer => avatar_viewer::ready(),
@@ -67,6 +70,12 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
    }
    let id = NEXT.fetch_add(1, Ordering::Relaxed);
    let mut holds = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+   // The newest hold wins, so its count is the one to show.
+   if let Hold::QuickReactions(count) = hold
+      && !reactions::set(Some(count))
+   {
+      return None;
+   }
    holds.push(Held {
       id,
       owner: owner.to_owned(),
@@ -89,6 +98,7 @@ pub fn forget(owner: &str) {
 
 fn drop_where(gone: impl Fn(&Held) -> bool) {
    let mut holds = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+   let mut reactions_gone = false;
    holds.retain(|entry| {
       if !gone(entry) {
          return true;
@@ -102,6 +112,7 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
             composer::hide_gift(false);
          },
          Hold::Spotify(tweak) => spotify::release(tweak),
+         Hold::QuickReactions(_) => reactions_gone = true,
          Hold::AvatarViewer
          | Hold::StreamQuality
          | Hold::HiddenCount(_)
@@ -109,8 +120,17 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
       }
       false
    });
+   if reactions_gone {
+      reactions::set(quick_reactions(&holds));
+   }
    apply(&holds);
    drop(holds);
+}
+
+fn quick_reactions(held: &[Held]) -> Option<u8> {
+   held.iter().rev().find_map(|entry| {
+      if let Hold::QuickReactions(count) = entry.hold { Some(count) } else { None }
+   })
 }
 
 /// Sets the switches that take the whole set of holds at once.

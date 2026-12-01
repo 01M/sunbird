@@ -37,6 +37,8 @@ pub mod menu;
 #[cfg(desktop_locators)]
 pub mod rail;
 #[cfg(desktop_locators)]
+pub mod reactions;
+#[cfg(desktop_locators)]
 pub mod ready;
 #[cfg(desktop_locators)]
 pub mod rows;
@@ -409,6 +411,12 @@ pub const LOCATORS: &[Locator] = &[
       name:     "stay after forward",
       families: DESKTOP,
       run:      |ix| forward::stay_after_forward(ix).map(|patch| format!("{patch:x?}")),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "quick reaction take",
+      families: DESKTOP,
+      run:      |ix| reactions::quick_reaction_take(ix).map(|at| format!("{at:#x}")),
    },
    #[cfg(desktop_locators)]
    Locator {

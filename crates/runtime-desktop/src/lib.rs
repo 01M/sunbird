@@ -41,6 +41,7 @@ mod modal;
 mod notices;
 mod onboarding;
 mod os;
+mod reactions;
 mod ready;
 mod recovery;
 #[cfg(windows)]
@@ -348,6 +349,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("spotify", || spotify::install(&ix));
    feature("sidebar", || sidebar::install(&image, &ix));
    feature("forward", || forward::install(&ix));
+   feature("reactions", || reactions::install(&ix));
    feature("toolbar", || toolbar::install(&image, &ix));
    feature("badges", || badges::install(&image, &ix));
    feature("emoji", || emoji::install(&image, &ix));
@@ -802,6 +804,10 @@ impl Platform for Desktop {
          Tweak::SpotifyKeepPlayingInVoice => Hold::Spotify(spotify::Tweak::NoAutoPause),
          Tweak::SpotifyKeepActivityWhenIdle => Hold::Spotify(spotify::Tweak::IdleActivity),
          Tweak::UnlockStreamQuality => Hold::StreamQuality,
+         Tweak::QuickReactions(count) if (1..=reactions::MOST).contains(&count) => {
+            Hold::QuickReactions(count)
+         },
+         Tweak::QuickReactions(_) => return Err(UiRefusal::Failed),
          Tweak::NoHaptics => return Err(UiRefusal::NotOnThisPlatform),
       };
       holds::take(plugin, hold)
