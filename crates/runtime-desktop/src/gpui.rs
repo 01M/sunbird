@@ -588,10 +588,8 @@ pub fn locate(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) -> boo
    }
 
    let found = if crate::X86_CODE {
-      crate::located::get("locate::gpui::gpui", || locate::gpui::gpui(ix)).and_then(|gpui| {
-         let layout = crate::located::get("desktop::gpui_layouts", || {
-            desktop::gpui_layouts(image, &gpui)
-         })?;
+      crate::located::GPUI.get(ix).and_then(|gpui| {
+         let layout = crate::located::GPUI_LAYOUTS.get(ix)?;
          let raw = gpui.div_into_any;
          Ok((gpui, layout, raw))
       })

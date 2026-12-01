@@ -64,7 +64,6 @@ use phoenix_sigs::desktop::{
    ScaleFadeLayout,
    layout,
 };
-use phoenix_sigs::locate::dismiss_stack;
 
 use crate::{
    gpui::{
@@ -1228,9 +1227,7 @@ fn register_dismiss(name: &'static str, window: *mut c_void, app: *mut c_void) {
 
 /// Locates mana's dismiss stack registration for [`register_dismiss`].
 pub fn install_dismiss(ix: &crate::located::LazyIndex<'_>) {
-   let found = crate::located::get("dismiss_stack::dismiss_stack", || {
-      dismiss_stack::dismiss_stack(ix)
-   });
+   let found = crate::located::DISMISS_STACK.get(ix);
    let found = match found {
       Ok(found) => found,
       Err(err) => {
@@ -1998,7 +1995,7 @@ fn install_mouse_down_fallback(image: &Image<'static>, div: &desktop::DivLayout)
 /// Locates Discord's native `Modal`, `Div::id`, `TextInput`/`TextArea`, and
 /// window root render, then hooks `WindowRoot::render`.
 #[expect(clippy::too_many_lines, reason = "one symbol table per located group")]
-pub fn install(image: &Image<'static>) {
+pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    let (Some(div_into_any), Some(gpui_layout)) = (gpui::div_into_any_addr(), gpui::layout()) else {
       log::warn!("desktop modal: GPUI builders unavailable, skipping");
       return;
@@ -2008,9 +2005,7 @@ pub fn install(image: &Image<'static>) {
       return;
    }
    let located = if crate::X86_CODE {
-      crate::located::get("desktop::modal", || {
-         desktop::modal(image, div_into_any, &gpui_layout.div)
-      })
+      crate::located::MODAL.get(ix)
    } else {
       phoenix_sigs::macos::modal(image, div_into_any, &gpui_layout.div)
    };
@@ -2056,7 +2051,7 @@ pub fn install(image: &Image<'static>) {
    let _ = MODAL_SYM.set(modal_sym);
 
    let tf = if crate::X86_CODE {
-      crate::located::get("desktop::text_fields", || desktop::text_fields(image))
+      crate::located::TEXT_FIELDS.get(ix)
    } else {
       phoenix_sigs::macos::text_fields(image)
    };
@@ -2131,7 +2126,7 @@ pub fn install(image: &Image<'static>) {
    };
    let _ = ORIG_OVERLAY_RENDER.set(orig);
    install_settings_layer(image);
-   install_transitions(image);
+   install_transitions(image, ix);
    crate::notices::enable();
    log::info!(
       "desktop modal: hooked Workspace::render_overlays @ {:#x} (push={:#x}) {:x?}",
@@ -2171,11 +2166,9 @@ fn install_settings_layer(image: &Image<'static>) {
    }
 }
 
-fn install_transitions(image: &Image<'static>) {
+fn install_transitions(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    let anim = if crate::X86_CODE {
-      crate::located::get("desktop::animation_frame", || {
-         desktop::animation_frame(image)
-      })
+      crate::located::ANIMATION_FRAME.get(ix)
    } else {
       phoenix_sigs::macos::animation_frame(image)
    };

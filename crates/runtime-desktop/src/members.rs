@@ -310,7 +310,7 @@ static ENV_USER_ID: AtomicUsize = AtomicUsize::new(0);
 
 /// Locates the member row and hooks the calls adding its name, from
 /// `DllMain`.
-pub fn install(image: &Image<'static>) {
+pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    if !gpui::supports_accessories() {
       log::warn!("desktop members: GPUI text/push primitives unavailable, skipping");
       return;
@@ -326,7 +326,7 @@ pub fn install(image: &Image<'static>) {
       Ok(row) => install_name(image, &row.name),
       Err(err) => log::warn!("desktop members: {err}, skipping"),
    }
-   match crate::located::get("desktop::dm_row", || desktop::dm_row(image)) {
+   match crate::located::DM_ROW.get(ix) {
       Ok(row) => install_dm(image, &row),
       Err(err) => log::warn!("desktop members: {err}, skipping the DM list"),
    }

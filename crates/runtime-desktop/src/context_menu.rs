@@ -37,15 +37,11 @@ use phoenix_runtime::{
    WasmTab,
 };
 use phoenix_sigs::desktop::{
-   self,
    MenuLayout,
    icon_names,
    layout,
 };
-use phoenix_sigs::locate::menu::{
-   self,
-   SubmenuLayout,
-};
+use phoenix_sigs::locate::menu::SubmenuLayout;
 
 use crate::{
    double_click,
@@ -497,9 +493,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
       arm64::install(image, ix);
       return;
    }
-   let menu = match crate::located::get("desktop::message_context_menu", || {
-      desktop::message_context_menu(image)
-   }) {
+   let menu = match crate::located::MESSAGE_CONTEXT_MENU.get(ix) {
       Ok(menu) => menu,
       Err(err) => {
          log::warn!("desktop context menu: {err}, skipping");
@@ -811,7 +805,8 @@ fn action_item(
 
 /// The layout plugin submenus copy, with [`SUBMENU_VTBL`] set up for it.
 fn submenu(ix: &crate::located::LazyIndex<'_>) -> Option<SubmenuLayout> {
-   let layout = crate::located::get("menu::submenu", || menu::submenu(ix))
+   let layout = crate::located::SUBMENU
+      .get(ix)
       .inspect_err(|err| log::warn!("desktop context menu: {err}, submenus show inline"))
       .ok()?;
    let build = build_submenu as *const () as usize;

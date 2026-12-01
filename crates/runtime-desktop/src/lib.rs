@@ -282,6 +282,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    let image = phoenix_runtime::target()?;
    located::load(&image, home);
    let ix = located::LazyIndex::new(&image);
+   located::prefetch(&ix);
    critical("access_gate", open_access_gate(&image, &ix));
    open_gate_extras(&image, &ix);
    match config::read(home) {
@@ -310,7 +311,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("staff", || staff::prepare(&ix));
    #[cfg(windows)]
    modal::install_redraw(&ix);
-   modal::install(&image);
+   modal::install(&image, &ix);
    feature("modal_dismiss", || modal::install_dismiss(&ix));
    if X86_CODE {
       selectable::install(&ix);
@@ -326,7 +327,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    // locators check.
    let header = X86_CODE.then(|| headers::locate(&image, &ix));
    feature("accessories", || accessories::install(&image, &ix));
-   feature("members", || members::install(&image));
+   feature("members", || members::install(&image, &ix));
    feature("channels", || channels::install(&image, &ix));
    if let Some(header) = header {
       feature("headers", || headers::install(&image, header));
@@ -471,10 +472,9 @@ fn open_access_gate(
    } else {
       &phoenix_sigs::macos::NO_GATE[..]
    };
-   let access = crate::located::get("locate::access_gate", || {
-      phoenix_sigs::locate::access_gate(ix).map(|func| func.start)
-   })
-   .inspect_err(|err| log::warn!("access gate: {err}, leaving it"))?;
+   let access = located::ACCESS_GATE
+      .get(ix)
+      .inspect_err(|err| log::warn!("access gate: {err}, leaving it"))?;
    // SAFETY: Discord's own code, written from `DllMain` or the constructor
    // before it runs.
    match unsafe { image.write_code(access, allowed) } {
@@ -604,9 +604,7 @@ fn open_notification_gate(image: &Image<'static>) {
 /// past its 14-day window keeps connecting instead of dropping the gateway
 /// and blocking on "Build expired".
 fn remove_build_expiry(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
-   let found = match crate::located::get("build_expiry::state", || {
-      phoenix_sigs::locate::build_expiry::state(ix)
-   }) {
+   let found = match located::BUILD_EXPIRY.get(ix) {
       Ok(found) => found,
       Err(err) => {
          log::warn!("build expiry: {err}, leaving it");
