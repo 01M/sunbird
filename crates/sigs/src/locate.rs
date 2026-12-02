@@ -1339,16 +1339,14 @@ pub fn notification_gate(ix: &Index<'_>) -> Found<usize> {
    if !win64 {
       return Ok(enforced.start);
    }
-   let maps = enforced
-      .callers()
-      .iter()
-      .flat_map(|caller| {
-         let steps = caller.steps();
-         let mut maps = kind_maps(&steps);
-         maps.extend(kind_reads(&steps, enforced.start));
-         maps
-      })
-      .collect::<Vec<_>>();
+   let callers = enforced.callers();
+   let steps = callers.iter().map(crate::index::Func::steps).collect::<Vec<_>>();
+   let mut maps = steps.iter().flat_map(|steps| kind_maps(steps)).collect::<Vec<_>>();
+   // Builds before 2383 also hold an unmapped read in another predicate, so
+   // the read counts only where no mapping is left.
+   if maps.is_empty() {
+      maps = steps.iter().flat_map(|steps| kind_reads(steps, enforced.start)).collect();
+   }
    crate::one("notification gate", &maps)
 }
 

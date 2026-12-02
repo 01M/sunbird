@@ -127,10 +127,11 @@ pub fn text_fields(ix: &Index<'_>) -> Found<TextFields> {
       into_any(ix, b"mana_html::hosted::text_area::TextArea")?;
    let text_input_placeholder = placeholder_slot(ix, text_input_size);
    let text_area_placeholder = placeholder_slot(ix, text_area_size);
-   let placeholders = field_placeholders(slots, set_value.pending_value, [
-      text_input_placeholder,
-      text_area_placeholder,
-   ])?;
+   let (placeholders, [text_input_placeholder, text_area_placeholder]) =
+      field_placeholders(slots, set_value.pending_value, [
+         text_input_placeholder,
+         text_area_placeholder,
+      ])?;
    let hosted = hosted_news(ix, single.entity_clone);
    let hosted_new = |size: usize, name: &str| {
       let mut hits = hosted
@@ -715,17 +716,21 @@ fn into_any(ix: &Index<'_>, type_name: &[u8]) -> Found<(usize, usize)> {
    Ok((func, size))
 }
 
+/// `FieldState`'s two placeholder slots, or else `TextInput`'s and `TextArea`'s.
+type Placeholders = (Option<[usize; 2]>, [Option<usize>; 2]);
+
 /// `FieldState`'s two placeholder slots besides `pending_value` among the
 /// `slots` `FieldState::new` clears.
 ///
 /// Build 2383 moved them onto the hosted elements (`TextInput`'s and
 /// `TextArea`'s in `elements`), so `FieldState::new` clears `pending_value`
-/// alone and `slots` are a callee's. One of the two places must hold them.
+/// alone and `slots` are a callee's. One of the two places must hold them,
+/// and builds that still keep them in `FieldState` get only those, as before.
 fn field_placeholders(
    slots: [usize; 3],
    pending_value: usize,
    elements: [Option<usize>; 2],
-) -> Found<Option<[usize; 2]>> {
+) -> Found<Placeholders> {
    let field = match slots
       .into_iter()
       .filter(|&slot| slot != pending_value)
@@ -740,7 +745,7 @@ fn field_placeholders(
           {pending_value:#x}, TextInput and TextArea {elements:x?}"
       ));
    }
-   Ok(field)
+   Ok((field, if field.is_some() { [None; 2] } else { elements }))
 }
 
 /// The `Option<SharedString>` a hosted element of `size` bytes shows while
