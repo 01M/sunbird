@@ -768,11 +768,25 @@ pub fn animation_frame(ix: &Index<'_>) -> Found<usize> {
             && (3..=5).contains(&calls.len())
             && calls.contains(&notify)
             && calls.iter().all(|callee| siblings.contains(callee))
+            && passes_window(ix, caller, notify)
       })
       .into_iter()
       .map(|caller| caller.start)
       .collect::<Vec<_>>();
    one("animation_frame", &frames)
+}
+
+/// Whether `func` hands its own first argument, the window, on to `notify`.
+/// Build 2383 adds a sibling taking the entity id first and the window third.
+fn passes_window(ix: &Index<'_>, func: &Func<'_>, notify: usize) -> bool {
+   let Some(window) = ix.isa.arg(0) else {
+      return false;
+   };
+   let mut passes = false;
+   crate::index::flow::follow(ix.isa, &func.steps(), window, |step, holds| {
+      passes |= matches!(step.op, Op::Call(to) | Op::Jump(to) if to == notify) && holds(window);
+   });
+   passes
 }
 
 /// Whether `start` is `on_next_frame_notify`: it boxes a 12-byte closure
