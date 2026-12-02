@@ -165,6 +165,19 @@ static ROW_RC: AtomicUsize = AtomicUsize::new(0);
 static ROW_VALUE: AtomicUsize = AtomicUsize::new(0);
 static BODY_MSG_ID_OFFSET: AtomicUsize = AtomicUsize::new(0);
 static ROW_COLORS_OFFSET: AtomicUsize = AtomicUsize::new(0);
+/// Whether the hooked render returns an `AnyElement` that rows may be wrapped
+/// in. Wrapping any other element corrupts it ([`MessageRow::any_element`]).
+static WRAPS_ROWS: AtomicBool = AtomicBool::new(false);
+
+fn wraps_rows(row: &phoenix_sigs::locate::message::MessageRow) -> bool {
+   if !row.any_element {
+      log::warn!(
+         "desktop accessories: this build's row render returns no AnyElement, so rows get no \
+          accessories or double clicks"
+      );
+   }
+   row.any_element
+}
 /// JS plugins' `addMessageAccessory` registrations.
 static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
@@ -491,6 +504,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    MSG_ID_OFFSET.store(row.id, Ordering::Release);
    ROW_RC.store(row.rc, Ordering::Release);
    ROW_VALUE.store(row.value, Ordering::Release);
+   WRAPS_ROWS.store(wraps_rows(&row), Ordering::Release);
 
    // SAFETY: runs from `prepare` before Discord threads execute;
    // `render_row_detour` matches `MessageRow::render`'s exact 11-argument sret
@@ -674,7 +688,7 @@ unsafe extern "C" fn render_row_detour(
 /// Wraps the row `sret` rendered for `message_id` with the accessories
 /// plugins returned for it.
 fn decorate(sret: *mut RawAnyElement, message_id: u64) {
-   if message_id == 0 {
+   if message_id == 0 || !WRAPS_ROWS.load(Ordering::Acquire) {
       return;
    }
    double_click::wrap_row(sret, message_id);
@@ -884,6 +898,7 @@ mod arm64 {
       };
       let _ = ORIG.set(orig);
       let _ = ROW.set(row);
+      super::WRAPS_ROWS.store(super::wraps_rows(&row), std::sync::atomic::Ordering::Release);
       log::info!("desktop accessories: hooked MessageRow render {row:x?}");
       super::install_body_tint(image, ix, row.func);
    }
@@ -989,7 +1004,7 @@ mod arm64 {
       };
       crate::headers::arm64::clear_last_name_node();
       RENDERING.with(|slot| slot.set(prev));
-      if valid {
+      if valid && super::WRAPS_ROWS.load(std::sync::atomic::Ordering::Acquire) {
          if active() {
             decorate(&raw mut out, id);
          }
