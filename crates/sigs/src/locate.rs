@@ -1000,6 +1000,18 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "favorite poster",
+      families: DESKTOP,
+      run:      |ix| {
+         if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
+            return Ok("x86-64 only".to_owned());
+         }
+         let found = favorite_media::favorite_media(ix)?;
+         Ok(format!("{:x?}", favorite_media::poster(ix, &found)?))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "avatar viewer",
       families: DESKTOP,
       run:      |ix| {
@@ -1057,12 +1069,13 @@ pub const LOCATORS: &[Locator] = &[
       run:      |ix| {
          let found = channel::channel_sidebar(ix)?;
          Ok(format!(
-            "width {}, column {} (call {:#x}), publish {}, covered {}, rail {:#x}",
+            "width {}, column {} (call {:#x}), publish {}, covered {} (call {:#x}), rail {:#x}",
             hookable(ix, found.width)?,
             hookable(ix, found.column)?,
             found.column_site,
             hookable(ix, found.publish)?,
             hookable(ix, found.covered)?,
+            found.covered_site,
             found.rail
          ))
       },
