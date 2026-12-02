@@ -866,9 +866,11 @@ pub const LOCATORS: &[Locator] = &[
          settings::optimistic_delete_of(ix).map(|found| {
             let deletes = found.deletes.iter().map(|func| format!("{func:#x}"));
             format!(
-               "{} (sibling {:#x})",
+               "{} {:?} (sibling {:#x} {:?})",
                deletes.collect::<Vec<_>>().join(", "),
-               found.sibling
+               found.deletes_ids,
+               found.sibling,
+               found.sibling_ids
             )
          })
       },
