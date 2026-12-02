@@ -58,6 +58,7 @@ members  = [
   "valid-user",
   "view-icons",
   "view-raw",
+  "voice-indicator",
 ]
 resolver = "3"
 

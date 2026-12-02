@@ -76,6 +76,10 @@ names! {
       RelationshipRemove = "RELATIONSHIP_REMOVE",
       TypingStart = "TYPING_START",
       VoiceStateUpdate = "VOICE_STATE_UPDATE",
+      VoiceStateUpdateBatch = "VOICE_STATE_UPDATE_BATCH",
+      PassiveUpdateV2 = "PASSIVE_UPDATE_V2",
+      CallCreate = "CALL_CREATE",
+      CallDelete = "CALL_DELETE",
    }
 }
 
