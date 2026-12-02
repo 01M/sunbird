@@ -46,6 +46,10 @@ const BUTTON_TYPE: &[u8] = b"mana_gpui::components::button::Button";
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Modal {
    pub overlay_render:      usize,
+   /// How many arguments the overlay render takes, the window and its
+   /// context last: five, nine from build 2383. Zero in caches from before.
+   #[serde(default)]
+   pub overlay_args:        usize,
    pub vec_push_any:        usize,
    pub modal_new:           usize,
    pub modal_into_any:      usize,
@@ -110,8 +114,16 @@ pub fn modal(ix: &Index<'_>, div_into_any: usize, div: &DivLayout) -> Found<Moda
       .filter_map(|setter| ix.func(setter).ok())
       .filter(|func| func.size() <= 0x180 && copies(ix.isa, &func.flat_steps(), size))
       .collect::<Vec<_>>();
+   let overlay = overlay_render(ix)?;
+   let overlay_args = crate::locate::stack_arity(ix, &overlay).unwrap_or(*OVERLAY_ARGS.start());
+   if !OVERLAY_ARGS.contains(&overlay_args) {
+      return Err(format!(
+         "Workspace::render_overlays takes {overlay_args} arguments"
+      ));
+   }
    Ok(Modal {
-      overlay_render: overlay_render(ix)?.start,
+      overlay_render: overlay.start,
+      overlay_args,
       vec_push_any,
       modal_new,
       modal_into_any,
@@ -212,6 +224,10 @@ fn interactivity_dismiss(ix: &Index<'_>, div: &DivLayout) -> Found<Option<Dismis
    }
    Ok(Some(best))
 }
+
+/// How many arguments `Workspace::render_overlays` has taken, and the most its
+/// detour forwards.
+pub const OVERLAY_ARGS: std::ops::RangeInclusive<usize> = 5..=12;
 
 /// `Workspace::render_overlays`, the one loader of `nav-overlay-popout-layer`.
 fn overlay_render<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
