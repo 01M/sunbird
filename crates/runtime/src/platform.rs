@@ -302,8 +302,26 @@ pub struct WasmTab {
 /// A wasm plugin's page: its title and the node tree it built.
 #[derive(Clone, Debug)]
 pub struct PageSpec {
-   pub title: String,
-   pub root:  PageNode,
+   pub title:  String,
+   pub root:   PageNode,
+   /// Set when the plugin opened it as a dialog.
+   pub dialog: Option<DialogSpec>,
+}
+
+/// What makes a page a dialog.
+#[derive(Clone, Debug)]
+pub struct DialogSpec {
+   pub subtitle: Option<String>,
+   pub size:     DialogSize,
+   /// Its buttons go in the footer in place of Close.
+   pub footer:   Option<PageNode>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogSize {
+   Small,
+   Medium,
+   Large,
 }
 
 /// One node of a page. `key` names it in [`PageEvent`]s.
@@ -312,6 +330,13 @@ pub struct PageNode {
    pub key:      u32,
    pub kind:     PageKind,
    pub children: Vec<Self>,
+}
+
+/// One entry of a select.
+#[derive(Clone, Debug)]
+pub struct SelectEntry {
+   pub value: String,
+   pub label: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -411,6 +436,65 @@ pub enum PageKind {
       on:    bool,
    },
    Divider,
+   /// Picks report [`PageEvent::Typed`] with the entry's value.
+   Select {
+      entries:  Vec<SelectEntry>,
+      selected: Option<String>,
+   },
+   /// Discord's segmented control. Picks report [`PageEvent::Typed`] like a
+   /// select.
+   Segmented {
+      entries:  Vec<SelectEntry>,
+      selected: Option<String>,
+   },
+   /// Discord's progress bar, `value` from 0 to 1, `label` for screen readers.
+   Progress {
+      value: f32,
+      label: String,
+   },
+   /// Discord's slider over `min..=max` in `step`s, at `value`. A drag
+   /// reports [`PageEvent::Typed`] with the value as a decimal.
+   Slider {
+      min:   f32,
+      max:   f32,
+      step:  f32,
+      value: f32,
+      marks: Vec<SliderMark>,
+   },
+   /// A radio group. Picks report [`PageEvent::Typed`] like a select.
+   Radio {
+      entries:  Vec<SelectEntry>,
+      selected: Option<String>,
+   },
+   /// A checkbox and its label. Clicks report [`PageEvent::Toggled`].
+   Checkbox {
+      label:   String,
+      checked: bool,
+   },
+   /// Discord's text badge, filled with `color` (0xRRGGBB) or the theme's.
+   Badge {
+      text:  String,
+      color: Option<u32>,
+   },
+}
+
+/// A tick under a [`PageKind::Slider`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SliderMark {
+   pub value: f32,
+   pub label: Option<String>,
+}
+
+/// A page control only the client's own component draws, which a platform
+/// offers where it has that component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageControl {
+   Segmented,
+   Progress,
+   Slider,
+   Radio,
+   Checkbox,
+   Badge,
 }
 
 /// What the user did on a wasm plugin's page.
@@ -916,6 +1000,11 @@ pub trait Platform: Sync {
       _message: Option<&str>,
       _options: &[ChoiceSpec],
    ) -> Result<Option<u32>, UiRefusal> {
+      Err(UiRefusal::NotOnThisPlatform)
+   }
+
+   /// Whether pages can hold `control`, drawn by the client's own component.
+   fn page_control(&self, _control: PageControl) -> Result<(), UiRefusal> {
       Err(UiRefusal::NotOnThisPlatform)
    }
 

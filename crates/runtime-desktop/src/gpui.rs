@@ -49,6 +49,7 @@ use phoenix_sigs::{
 mod catalog;
 mod chrome;
 mod general;
+pub mod hosted;
 mod page;
 mod plugin_page;
 mod plugins;
@@ -168,6 +169,8 @@ impl<const N: usize> Scratch<N> {
 
 pub type RawDiv = Scratch<{ layout::DIV_CAP }>;
 type RawSwitch = Scratch<{ layout::SCRATCH_CAP }>;
+/// A GPUI `ElementId`, 0x28 bytes, padded to [`Scratch`]'s alignment.
+pub type ElementIdBuf = Scratch<0x30>;
 pub type RawButton = Scratch<{ layout::SCRATCH_CAP }>;
 
 #[repr(C, align(8))]

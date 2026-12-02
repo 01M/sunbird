@@ -128,7 +128,9 @@ use phoenix_runtime::{
    MountSlot,
    Notice,
    PageEvent,
+   PageControl,
    PageKind,
+   PageNode,
    PageSpec,
    PanelSpec,
    Picker,
@@ -195,10 +197,11 @@ static PAGES: LazyLock<Mutex<HashMap<u64, u64>>> = LazyLock::new(Mutex::default)
 /// Wasm page `id` as a modal page holding its tree.
 fn page_modal(id: u64, page: &PageSpec) -> modal::PageModalSpec {
    let mut root = page.root.clone();
-   let mut sections = Vec::with_capacity(2);
+   let mut sections = Vec::with_capacity(3);
    // A page's last child, when it is a primary button, is its main action:
-   // drawn in the footer as Discord's dialogs do, and run by Enter.
-   let main = root.children.last().and_then(|last| {
+   // drawn in the footer as Discord's dialogs do, and run by Enter. A dialog
+   // has a footer of its own.
+   let main = root.children.last().filter(|_| page.dialog.is_none()).and_then(|last| {
       match &last.kind {
          PageKind::Button {
             label,
@@ -220,6 +223,17 @@ fn page_modal(id: u64, page: &PageSpec) -> modal::PageModalSpec {
          }),
       }]));
    }
+   if let Some(dialog) = &page.dialog {
+      sections.push(modal::ModalSection::Dialog {
+         subtitle: dialog.subtitle.clone(),
+         size:     dialog.size,
+      });
+      let mut buttons = Vec::new();
+      if let Some(footer) = &dialog.footer {
+         footer_buttons(id, footer, &mut buttons);
+      }
+      sections.push(modal::ModalSection::Footer(buttons));
+   }
    sections.insert(0, modal::ModalSection::Tree {
       page: id,
       root,
@@ -228,6 +242,34 @@ fn page_modal(id: u64, page: &PageSpec) -> modal::PageModalSpec {
    modal::PageModalSpec {
       title: page.title.clone(),
       sections,
+   }
+}
+
+/// The buttons in a dialog's `footer` tree, in order. A disabled one draws as
+/// a secondary button and does nothing, so Enter skips it.
+fn footer_buttons(id: u64, node: &PageNode, buttons: &mut Vec<modal::ModalButton>) {
+   if let PageKind::Button {
+      label,
+      style,
+      active,
+      disabled,
+      ..
+   } = &node.kind
+   {
+      let (key, disabled) = (node.key, *disabled);
+      buttons.push(modal::ModalButton {
+         label:    label.clone(),
+         danger:   *style == ButtonStyle::Danger && !disabled,
+         primary:  (*style == ButtonStyle::Primary || *active) && !disabled,
+         on_press: Arc::new(move || {
+            if !disabled {
+               phoenix_runtime::wasm_page_event(id, PageEvent::Pressed(key));
+            }
+         }),
+      });
+   }
+   for child in &node.children {
+      footer_buttons(id, child, buttons);
    }
 }
 
@@ -930,8 +972,14 @@ impl Platform for Desktop {
       if !modal::hooked() {
          return Err(UiRefusal::NotFoundInThisBuild);
       }
-      let dismissed: Arc<dyn Fn() + Send + Sync> =
-         Arc::new(move || phoenix_runtime::wasm_page_event(id, PageEvent::Dismissed));
+      let dismissed: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+         PAGES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+         modal::recycle_sliders(id);
+         phoenix_runtime::wasm_page_event(id, PageEvent::Dismissed);
+      });
       let shown = modal::open_page_closing(page_modal(id, page), Some(dismissed));
       PAGES
          .lock()
@@ -959,6 +1007,7 @@ impl Platform for Desktop {
       if let Some(shown) = shown {
          modal::close_page(shown);
       }
+      modal::recycle_sliders(id);
    }
 
    fn take(&self, plugin: &str, tweak: Tweak) -> Result<Holding, UiRefusal> {
@@ -1566,6 +1615,22 @@ impl Platform for Desktop {
       let title = title.unwrap_or("Sunbird").to_owned();
       let picked = modal::ask(title, body, items, Duration::from_secs(600));
       Ok(u32::try_from(picked).ok())
+   }
+
+   fn page_control(&self, control: PageControl) -> Result<(), UiRefusal> {
+      let drawn = match control {
+         PageControl::Segmented => gpui::hosted::has_segmented(),
+         PageControl::Progress => gpui::hosted::has_progress(),
+         PageControl::Slider => gpui::hosted::has_slider() && modal::has_entities(),
+         PageControl::Radio => gpui::hosted::has_radio(),
+         PageControl::Checkbox => gpui::hosted::has_checkbox(),
+         PageControl::Badge => gpui::hosted::has_badge(),
+      };
+      if drawn && modal::hooked() && gpui::supports_push_any() {
+         Ok(())
+      } else {
+         Err(UiRefusal::NotFoundInThisBuild)
+      }
    }
 
    fn action_added(&self, action: &WasmAction) -> Result<(), UiRefusal> {

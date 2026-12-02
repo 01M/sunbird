@@ -8,7 +8,10 @@
 //! overlays.
 
 use std::{
-   collections::HashMap,
+   collections::{
+      BTreeSet,
+      HashMap,
+   },
    ffi::c_void,
    mem::MaybeUninit,
    ops::{
@@ -44,10 +47,13 @@ use phoenix_hook::image::Image;
 use phoenix_runtime::{
    Align,
    ButtonStyle,
+   DialogSize,
    IconSpec,
    PageEvent,
    PageKind,
    PageNode,
+   SelectEntry,
+   SliderMark,
    TextStyle,
    highlight::{
       self,
@@ -188,6 +194,12 @@ pub enum ModalSection {
    },
    /// Buttons in a page's footer, left of its Close.
    Footer(Vec<ModalButton>),
+   /// Makes the page a plugin's dialog: `subtitle` under its title, `size`
+   /// its width, and its `Footer` buttons in place of Close.
+   Dialog {
+      subtitle: Option<String>,
+      size:     DialogSize,
+   },
    Code {
       title:     Option<String>,
       text:      String,
@@ -1038,6 +1050,44 @@ struct PageFieldState {
 static PAGE_FIELDS: LazyLock<Mutex<HashMap<String, PageFieldState>>> =
    LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// A page slider's `Entity<SliderState>`, the range and value the plugin
+/// last set, and the value last seen in the state.
+struct PageSliderState {
+   entity: RawEntity,
+   set:    [f32; 4],
+   seen:   f32,
+}
+
+/// Page sliders by node id, and the states of closed pages' sliders, which
+/// the next sliders take rather than make more: the runtime has no way to
+/// drop an entity, so they live while Discord runs.
+struct PageSliders {
+   live: HashMap<String, PageSliderState>,
+   free: Vec<RawEntity>,
+}
+
+static PAGE_SLIDERS: LazyLock<Mutex<PageSliders>> = LazyLock::new(|| {
+   Mutex::new(PageSliders {
+      live: HashMap::new(),
+      free: Vec::new(),
+   })
+});
+
+/// Hands page `page`'s slider states to the sliders drawn next.
+pub fn recycle_sliders(page: u64) {
+   let prefix = format!("sunbird-tree-{page}-");
+   let mut sliders = PAGE_SLIDERS.lock().unwrap_or_else(PoisonError::into_inner);
+   let PageSliders { live, free } = &mut *sliders;
+   live.retain(|id, slider| {
+      let open = !id.starts_with(&prefix);
+      if !open {
+         free.push(slider.entity);
+      }
+      open
+   });
+   drop(sliders);
+}
+
 type PageJob = Box<dyn FnOnce() + Send>;
 
 /// Runs page text box edits and presses on one thread in the order the frames
@@ -1731,6 +1781,11 @@ fn take_on_close(id: u64) -> Option<OnClose> {
 /// GPUI modal.
 pub fn hooked() -> bool {
    ORIG_OVERLAY_RENDER.get().is_some()
+}
+
+/// Whether pages can read GPUI entities, which a slider's state is.
+pub fn has_entities() -> bool {
+   FIELD_SYM.get().is_some()
 }
 
 /// Set once `Workspace::render_overlays` runs: Discord's window is drawing.
@@ -3322,7 +3377,7 @@ fn build_page_body(
             block = gpui::push_div(block, row);
             body = gpui::push_div(body, block);
          },
-         ModalSection::Footer(_) => {},
+         ModalSection::Footer(_) | ModalSection::Dialog { .. } => {},
          ModalSection::Text { title, text } => {
             let mut block = titled_block(6.0, None, title.as_deref())?;
             for line in text.lines() {
@@ -3413,44 +3468,16 @@ fn build_page_body(
             toggle,
             options,
          } => {
-            let mut block = titled_block(6.0, Some(label), description.as_deref())?;
-            // Discord's own single select, where this build has one.
-            if !checks && gpui::supports_push_any() {
-               let labels: Vec<&str> = options.iter().map(|(label, ..)| label.as_str()).collect();
-               let picked = options.iter().position(|(_, chosen, _)| *chosen);
-               let presses = options.iter().map(|(.., press)| Arc::clone(press)).collect();
-               let action = register_modal_action(ModalAction::Select(presses));
-               if let Some(mut select) =
-                  gpui::native_select(id, &labels, picked, &raw const MODAL_SELECT_VTBL, action)
-                  && gpui::push_any(&mut block, &mut select)
-               {
-                  body = gpui::push_div(body, block);
-                  continue;
-               }
-            }
-            let labels: Vec<(&str, bool)> = options
-               .iter()
-               .map(|(label, chosen, _)| (label.as_str(), *chosen))
-               .collect();
-            let pressable = |mut div: RawDiv, at: Option<usize>| {
-               let press = at.map_or(toggle, |at| &options[at].2);
-               let action = register_modal_action(ModalAction::PageButton(Arc::clone(press)));
-               gpui::pointing(&mut div);
-               if !listen_mouse_down(&mut div, (action + 1) as *mut u8, &MODAL_PRESS_VTBL)
-                  && !SELECT_UNPRESSABLE.swap(true, Ordering::Relaxed)
-               {
-                  log::warn!("desktop modal: no mouse-down listener, selects can't be pressed");
-               }
-               div
+            let block = titled_block(6.0, Some(label), description.as_deref())?;
+            let select = Select {
+               id,
+               chosen,
+               open: *open,
+               checks: *checks,
+               toggle,
+               options,
             };
-            if let Some((picker, menu)) = gpui::dropdown(chosen, *open, &labels, *checks, pressable)
-            {
-               block = gpui::push_div(block, picker);
-               if let Some(menu) = menu {
-                  block = gpui::push_div(block, menu);
-               }
-            }
-            body = gpui::push_div(body, block);
+            body = gpui::push_div(body, select.push(block));
          },
          ModalSection::Field {
             id,
@@ -3490,6 +3517,66 @@ fn build_page_body(
    }
    Some(body)
 }
+
+/// Discord's own single select where this build has one, else Sunbird's
+/// dropdown showing `chosen`, with its menu of `options` (label, whether
+/// chosen, what picking it does) under it while `open`, checkmarks on chosen
+/// options when `checks`, and `toggle` opening and closing it.
+struct Select<'a> {
+   id:      &'a str,
+   chosen:  &'a str,
+   open:    bool,
+   checks:  bool,
+   toggle:  &'a OnPress,
+   options: &'a [(String, bool, OnPress)],
+}
+
+impl Select<'_> {
+   /// `block` with the select at its end.
+   fn push(&self, mut block: RawDiv) -> RawDiv {
+      let options = self.options;
+      if !self.checks && gpui::supports_push_any() {
+         let labels: Vec<&str> = options.iter().map(|(label, ..)| label.as_str()).collect();
+         let picked = options.iter().position(|(_, chosen, _)| *chosen);
+         let presses = options.iter().map(|(.., press)| Arc::clone(press)).collect();
+         let action = register_modal_action(ModalAction::Select(presses));
+         if let Some(mut select) =
+            gpui::native_select(self.id, &labels, picked, &raw const MODAL_SELECT_VTBL, action)
+            && gpui::push_any(&mut block, &mut select)
+         {
+            return block;
+         }
+      }
+      let labels: Vec<(&str, bool)> = options
+         .iter()
+         .map(|(label, chosen, _)| (label.as_str(), *chosen))
+         .collect();
+      let pressable = |mut div: RawDiv, at: Option<usize>| {
+         let press = at.map_or(self.toggle, |at| &options[at].2);
+         let action = register_modal_action(ModalAction::PageButton(Arc::clone(press)));
+         gpui::pointing(&mut div);
+         if !listen_mouse_down(&mut div, (action + 1) as *mut u8, &MODAL_PRESS_VTBL)
+            && !SELECT_UNPRESSABLE.swap(true, Ordering::Relaxed)
+         {
+            log::warn!("desktop modal: no mouse-down listener, selects can't be pressed");
+         }
+         div
+      };
+      if let Some((picker, menu)) =
+         gpui::dropdown(self.chosen, self.open, &labels, self.checks, pressable)
+      {
+         block = gpui::push_div(block, picker);
+         if let Some(menu) = menu {
+            block = gpui::push_div(block, menu);
+         }
+      }
+      block
+   }
+}
+
+/// The wasm page selects whose Sunbird dropdown is open, by page and node
+/// key. Discord's own select keeps its menu open itself.
+static OPEN_SELECTS: Mutex<BTreeSet<(u64, u32)>> = Mutex::new(BTreeSet::new());
 
 /// What drawing a wasm page's tree needs at every node.
 struct Tree<'a> {
@@ -3609,7 +3696,248 @@ impl Tree<'_> {
          },
          PageKind::Icon(IconSpec::Url(url)) => image_div(url, 20, 20),
          PageKind::Image { url, width, height } => image_div(url, *width, *height),
+         PageKind::Select { entries, selected } => self.select(node, entries, selected.as_deref()),
+         // Segmented controls, progress bars, radios, checkboxes and badges.
+         _ => self.discords(node),
       }
+   }
+
+   /// A control only Discord's own component draws, which the runtime only
+   /// lets a page hold where this build has it.
+   fn discords(&self, node: &PageNode) -> Option<RawDiv> {
+      match &node.kind {
+         PageKind::Segmented { entries, selected } => {
+            self.segmented(node, entries, selected.as_deref())
+         },
+         PageKind::Radio { entries, selected } => {
+            let labels: Vec<&str> = entries.iter().map(|entry| entry.label.as_str()).collect();
+            let picked = entries
+               .iter()
+               .position(|entry| selected.as_deref() == Some(entry.value.as_str()));
+            let action = register_modal_action(ModalAction::Select(self.picks(node, entries)));
+            let mut group = gpui::hosted::radio(
+               "sunbird-radio",
+               self.element_key(node),
+               &labels,
+               picked,
+               &raw const MODAL_SELECT_VTBL,
+               action,
+            )?;
+            let mut wrap = gpui::raw_div()?;
+            gpui::style_div(&mut wrap, |s| s.length(s.at.size[0], W_FULL));
+            gpui::push_any(&mut wrap, &mut group).then_some(wrap)
+         },
+         PageKind::Checkbox { label, checked } => {
+            let on_event = Arc::clone(self.on_event);
+            let key = node.key;
+            let action = register_modal_action(ModalAction::Switch(Arc::new(move |on| {
+               on_event(PageEvent::Toggled(key, on));
+            })));
+            let mut checkbox = gpui::hosted::checkbox(
+               &self.id(node),
+               label,
+               *checked,
+               &raw const MODAL_SWITCH_VTBL,
+               action,
+            )?;
+            let mut row = gpui::h_row(0.0, false)?;
+            gpui::push_any(&mut row, &mut checkbox).then_some(row)
+         },
+         PageKind::Badge { text, color } => {
+            let mut badge = gpui::hosted::badge(text, color.map(|rgb| rgb << 8 | 0xFF))?;
+            let mut row = gpui::h_row(0.0, false)?;
+            gpui::push_any(&mut row, &mut badge).then_some(row)
+         },
+         PageKind::Slider {
+            min,
+            max,
+            step,
+            value,
+            marks,
+         } => self.slider(node, [*min, *max, *step, *value], marks),
+         PageKind::Progress { value, label } => {
+            let mut bar = gpui::hosted::progress(&self.id(node), *value, label)?;
+            let mut wrap = gpui::raw_div()?;
+            gpui::style_div(&mut wrap, |s| s.length(s.at.size[0], W_FULL));
+            gpui::push_any(&mut wrap, &mut bar).then_some(wrap)
+         },
+         _ => None,
+      }
+   }
+
+   /// Discord's `Slider` over a state entity kept per node: the plugin's
+   /// range and value go into the state when they change, and a value the
+   /// user dragged to goes to the plugin as `Typed`.
+   fn slider(&self, node: &PageNode, set: [f32; 4], marks: &[SliderMark]) -> Option<RawDiv> {
+      let layout = gpui::hosted::slider_state()?;
+      let id = self.id(node);
+      let mut guard = PAGE_SLIDERS.lock().unwrap_or_else(PoisonError::into_inner);
+      let PageSliders {
+         live: sliders,
+         free,
+      } = &mut *guard;
+      if !sliders.contains_key(&id) {
+         let entity = if let Some(entity) = free.pop() {
+            entity
+         } else {
+            let mut entity = MaybeUninit::<RawEntity>::uninit();
+            // SAFETY: called while the overlay renders on the GPUI main
+            // thread, with that frame's live `app`.
+            let made = unsafe {
+               gpui::hosted::new_slider_state(entity.as_mut_ptr().cast(), self.app, set[3])
+            };
+            if !made {
+               return None;
+            }
+            // SAFETY: `new_slider_state` wrote the entity.
+            unsafe { entity.assume_init() }
+         };
+         // `NAN` never matches, so the plugin's range and value go in first.
+         sliders.insert(id.clone(), PageSliderState {
+            entity,
+            set: [f32::NAN; 4],
+            seen: set[3],
+         });
+      }
+      let slider = sliders.get_mut(&id)?;
+      // SAFETY: `app` is live and the entity came from it.
+      let state = unsafe { field_ptr(self.app, &slider.entity) }.cast::<u8>();
+      if state.is_null() || state as usize == 1 {
+         return None;
+      }
+      let [min, max, step, value] = set;
+      if slider.set.map(f32::to_bits) == set.map(f32::to_bits) {
+         // SAFETY: `state` is the live `SliderState`, whose value sits at
+         // `layout.value` behind a `u32` tag, 0 for a single value.
+         let dragged = unsafe {
+            (state.add(layout.tag).cast::<u32>().read_unaligned() == 0)
+               .then(|| state.add(layout.value).cast::<f32>().read_unaligned())
+         };
+         if let Some(dragged) =
+            dragged.filter(|&dragged| dragged.to_bits() != slider.seen.to_bits())
+         {
+            slider.seen = dragged;
+            let on_event = Arc::clone(self.on_event);
+            let key = node.key;
+            page_work(move || on_event(PageEvent::Typed(key, dragged.to_string())));
+         }
+      } else {
+         // SAFETY: as above; these are the state's `f32` fields.
+         unsafe {
+            state.add(layout.min).cast::<f32>().write_unaligned(min);
+            state.add(layout.max).cast::<f32>().write_unaligned(max);
+            state.add(layout.step).cast::<f32>().write_unaligned(step);
+            state.add(layout.tag).cast::<u32>().write_unaligned(0);
+            state.add(layout.value).cast::<f32>().write_unaligned(value);
+         }
+         slider.set = set;
+         slider.seen = value;
+      }
+      let entity = slider.entity;
+      drop(guard);
+      let marks = marks
+         .iter()
+         .map(|mark| (mark.value, mark.label.as_deref()))
+         .collect::<Vec<_>>();
+      // SAFETY: `entity` is a live `Entity<SliderState>` handle.
+      let mut element = unsafe { gpui::hosted::slider(&id, (&raw const entity).cast(), &marks) }?;
+      let mut wrap = gpui::raw_div()?;
+      gpui::style_div(&mut wrap, |s| s.length(s.at.size[0], W_FULL));
+      gpui::push_any(&mut wrap, &mut element).then_some(wrap)
+   }
+
+   /// A key no other node's `ElementId` uses: the page id's low half and the
+   /// node key.
+   fn element_key(&self, node: &PageNode) -> u64 {
+      self.page << 32 | u64::from(node.key)
+   }
+
+   /// What picking entry `at` of `entries` does.
+   fn picks(&self, node: &PageNode, entries: &[SelectEntry]) -> Vec<OnPress> {
+      entries
+         .iter()
+         .map(|entry| {
+            let on_event = Arc::clone(self.on_event);
+            let (key, value) = (node.key, entry.value.clone());
+            Arc::new(move || on_event(PageEvent::Typed(key, value.clone()))) as OnPress
+         })
+         .collect()
+   }
+
+   /// Discord's `SegmentedControl`, in a row so it keeps the width of its
+   /// options rather than its parent's.
+   fn segmented(
+      &self,
+      node: &PageNode,
+      entries: &[SelectEntry],
+      selected: Option<&str>,
+   ) -> Option<RawDiv> {
+      let labels: Vec<&str> = entries.iter().map(|entry| entry.label.as_str()).collect();
+      let picked = entries
+         .iter()
+         .position(|entry| selected == Some(entry.value.as_str()));
+      let action = register_modal_action(ModalAction::Select(self.picks(node, entries)));
+      let mut control = gpui::hosted::segmented(
+         &self.id(node),
+         &labels,
+         picked,
+         &raw const MODAL_SELECT_VTBL,
+         action,
+      )?;
+      let mut row = gpui::h_row(0.0, false)?;
+      gpui::push_any(&mut row, &mut control).then_some(row)
+   }
+
+   fn select(
+      &self,
+      node: &PageNode,
+      entries: &[SelectEntry],
+      selected: Option<&str>,
+   ) -> Option<RawDiv> {
+      let at = (self.page, node.key);
+      let set_open = move |open: bool| {
+         let mut selects = OPEN_SELECTS.lock().unwrap_or_else(PoisonError::into_inner);
+         if open {
+            selects.insert(at);
+         } else {
+            selects.remove(&at);
+         }
+         drop(selects);
+         force_redraw();
+      };
+      let options = entries
+         .iter()
+         .map(|entry| {
+            let on_event = Arc::clone(self.on_event);
+            let (key, value) = (node.key, entry.value.clone());
+            let press: OnPress = Arc::new(move || {
+               set_open(false);
+               on_event(PageEvent::Typed(key, value.clone()));
+            });
+            (entry.label.clone(), selected == Some(entry.value.as_str()), press)
+         })
+         .collect::<Vec<_>>();
+      let open = OPEN_SELECTS
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner)
+         .contains(&at);
+      let toggle: OnPress = Arc::new(move || set_open(!open));
+      let chosen = options
+         .iter()
+         .find_map(|(label, chosen, _)| chosen.then_some(label.as_str()))
+         .unwrap_or_default();
+      let mut block = gpui::v_stack(0.0)?;
+      gpui::style_div(&mut block, |s| s.length(s.at.size[0], W_FULL));
+      let id = self.id(node);
+      let select = Select {
+         id: &id,
+         chosen,
+         open,
+         checks: false,
+         toggle: &toggle,
+         options: &options,
+      };
+      Some(select.push(block))
    }
 
    fn button(
@@ -3921,9 +4249,17 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
             }
          });
          let buttons = buttons.flatten().collect::<Vec<_>>();
+         let frame = spec.sections.iter().find_map(|section| {
+            match section {
+               ModalSection::Dialog { subtitle, size } => Some((subtitle.clone(), *size)),
+               _ => None,
+            }
+         });
          // A page with a main action closes on Cancel left of it, as Discord's
-         // own dialogs do; others close on Close, rightmost.
-         let dialog = buttons.iter().any(|button| button.primary);
+         // own dialogs do; others close on Close, rightmost. A plugin's dialog
+         // has the footer it built, or Close.
+         let dialog = frame.is_none() && buttons.iter().any(|button| button.primary);
+         let close = !dialog && (frame.is_none() || buttons.is_empty());
          let mut footer = Vec::new();
          if dialog {
             footer.extend(footer_button(
@@ -3948,7 +4284,7 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
                ModalAction::PageButton(Arc::clone(&button.on_press)),
             ));
          }
-         if !dialog {
+         if close {
             footer.extend(footer_button(
                "sunbird-modal-close",
                "Close",
@@ -3956,7 +4292,16 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
                ModalAction::Close,
             ));
          }
-         (spec.title, None, 3, body, footer)
+         // Mana's `ModalSize`: Choice dialogs are medium and pages large.
+         let (subtitle, size) = frame.map_or((None, 3), |(subtitle, size)| {
+            let size = match size {
+               DialogSize::Small => 1,
+               DialogSize::Medium => 2,
+               DialogSize::Large => 3,
+            };
+            (subtitle, size)
+         });
+         (spec.title, subtitle, size, body, footer)
       },
       Snapshot::Choice(spec) => {
          // A dialog's options are its footer buttons, the first one rightmost
