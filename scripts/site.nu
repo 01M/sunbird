@@ -25,7 +25,13 @@ def main [web: path, --only: string] {
          ^cargo ndk -t $abi.android -P $API --link-builtins build --release -p phoenix-loader
       }
       let release = $root | path join target $abi.rust release
-      let probe = $release | path join libshadowhook_nothing.so
+      # sunhook-sys's build script also copies it into $release, but CI's cache restores only
+      # build/, and a cached build script never runs again to redo that copy.
+      let probe = glob $"($release)/build/sunhook-sys-*/out/libshadowhook_nothing.so"
+         | each {|path| ls $path | first }
+         | sort-by modified
+         | last
+         | get name
       cp ($release | path join libphoenix.so) ($plugins | path join $"libphoenix-android-($abi.name).so")
       cp $probe ($plugins | path join $"libshadowhook_nothing-($abi.name).so")
    }
