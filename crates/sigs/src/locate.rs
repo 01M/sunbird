@@ -148,6 +148,7 @@ impl CodePatch {
 /// # Safety
 ///
 /// A thread runs each patch whole, and every mix of old and new is safe.
+#[cfg(any(unix, windows))]
 pub unsafe fn apply_all(
    image: &Image<'static>,
    patches: &[CodePatch],
