@@ -492,6 +492,12 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "dismiss stack",
+      families: DESKTOP,
+      run:      |ix| dismiss_stack::dismiss_stack(ix).map(|found| format!("{found:x?}")),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "svg builders",
       families: DESKTOP,
       run:      |ix| svg::svg_builders(ix).map(|found| format!("{found:x?}")),
