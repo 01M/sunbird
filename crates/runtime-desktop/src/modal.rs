@@ -405,6 +405,7 @@ enum ActiveModal {
 /// dialog draws as the page it is.
 enum Snapshot {
    Page(PageModalSpec),
+   Choice(PageModalSpec),
    CodeEditor(CodeEditorModal),
    InstallUrl(InstallUrlModal),
 }
@@ -822,9 +823,8 @@ impl ModalState {
 
 fn snapshot_modal(modal: &mut ActiveModal, take_init: bool) -> Snapshot {
    match modal {
-      ActiveModal::Page { spec, .. } | ActiveModal::Choice { spec, .. } => {
-         Snapshot::Page(spec.clone())
-      },
+      ActiveModal::Page { spec, .. } => Snapshot::Page(spec.clone()),
+      ActiveModal::Choice { spec, .. } => Snapshot::Choice(spec.clone()),
       ActiveModal::CodeEditor(ed) => {
          Snapshot::CodeEditor(CodeEditorModal {
             plugin:       ed.plugin.clone(),
@@ -3697,6 +3697,48 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
             footer.push(close_btn);
          }
          (spec.title, None, 3, body, footer)
+      },
+      Snapshot::Choice(spec) => {
+         // A dialog's options are its footer buttons, the first one rightmost
+         // like Discord's own confirms. A picker keeps its list in the body.
+         // Either closes from the header's X.
+         let dialog = spec
+            .sections
+            .iter()
+            .any(|section| matches!(section, ModalSection::Text { .. }));
+         let mut sections = Vec::with_capacity(spec.sections.len());
+         let mut footer = Vec::new();
+         for section in spec.sections {
+            match section {
+               ModalSection::Buttons { buttons, .. } if dialog => {
+                  for (index, button) in buttons.into_iter().enumerate().rev() {
+                     let variant = if button.danger {
+                        BtnVariant::Critical
+                     } else if index == 0 {
+                        BtnVariant::Primary
+                     } else {
+                        BtnVariant::Secondary
+                     };
+                     if let Some(btn) = make_modal_button(
+                        &format!("sunbird-choice-{index}"),
+                        &button.label,
+                        variant,
+                        BtnSize::Medium,
+                        ModalAction::PageButton(button.on_press),
+                     ) {
+                        footer.push(btn);
+                     }
+                  }
+               },
+               other => sections.push(other),
+            }
+         }
+         let spec = PageModalSpec {
+            title: spec.title,
+            sections,
+         };
+         let body = build_page_body(msym, &spec, instance_id, window, app);
+         (spec.title, None, 2, body, footer)
       },
       Snapshot::CodeEditor(ed) => {
          let mut body = gpui::v_stack(10.0);
