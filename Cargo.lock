@@ -1200,7 +1200,6 @@ dependencies = [
  "futures",
  "libc",
  "log",
- "memchr",
  "phoenix-hook",
  "phoenix-sigs",
  "regress",
@@ -1219,7 +1218,6 @@ version = "0.6.9"
 dependencies = [
  "brotli-decompressor",
  "crc32fast",
- "flub",
  "libc",
  "log",
  "phoenix-hook",
