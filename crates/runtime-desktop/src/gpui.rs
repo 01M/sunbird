@@ -952,6 +952,7 @@ impl Builder {
 
    /// A full-width bar in the border color, filled to `done` in the
    /// accent color.
+   #[cfg(windows)]
    fn progress_bar(&self, done: f32) -> RawDiv {
       const BAR_PX: f32 = 6.0;
       let pal = crate::mana_theme::sunbird_palette();
