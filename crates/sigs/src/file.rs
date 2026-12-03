@@ -74,7 +74,7 @@ pub enum FileError {
    },
    #[error("{path}: unsupported e_machine {machine}")]
    Machine { path: String, machine: u16 },
-   #[error("{path}: Mach-O cputype {cputype:#x}, only arm64 is read")]
+   #[error("{path}: Mach-O cputype {cputype:#x}, only arm64 and x86-64 are read")]
    CpuType { path: String, cputype: u32 },
    #[error("{path}: segment or section outside the file")]
    Truncated { path: String },
@@ -241,6 +241,7 @@ impl<'a> ElfFile<'a> {
 /// for offline tools.
 pub struct MachOFile<'a> {
    pub image: Image<'a>,
+   machine:   Machine,
    /// `(vmaddr, file offset, size)` per instruction section, to map a link
    /// address back to its byte in the file.
    code:      Vec<(usize, usize, usize)>,
@@ -283,12 +284,16 @@ impl<'a> MachOFile<'a> {
       let header = MachHeader64::<Endianness>::parse(data, 0).map_err(parse)?;
       let endian = header.endian().map_err(parse)?;
       let cputype = header.cputype(endian);
-      if cputype != macho::CPU_TYPE_ARM64 {
-         return Err(FileError::CpuType {
-            path:    path.to_owned(),
-            cputype: cputype.0,
-         });
-      }
+      let machine = match cputype {
+         macho::CPU_TYPE_ARM64 => Machine::Aarch64,
+         macho::CPU_TYPE_X86_64 => Machine::X86_64,
+         _ => {
+            return Err(FileError::CpuType {
+               path:    path.to_owned(),
+               cputype: cputype.0,
+            });
+         },
+      };
       let mut image = Image {
          path:            path.to_owned(),
          format:          Format::MachO,
@@ -416,7 +421,11 @@ impl<'a> MachOFile<'a> {
             usize::try_from(text).map_err(address)?,
          ));
       }
-      Ok(Self { image, code })
+      Ok(Self {
+         image,
+         machine,
+         code,
+      })
    }
 }
 
@@ -525,9 +534,10 @@ impl<'a> BinaryFile<'a> {
             }
          };
          let arches = MachOFatFile32::parse(data).map_err(parse)?.arches();
-         let arm64 = arches
+         let arch = arches
             .iter()
             .find(|arch| arch.cputype() == macho::CPU_TYPE_ARM64)
+            .or_else(|| arches.iter().find(|arch| arch.cputype() == macho::CPU_TYPE_X86_64))
             .ok_or_else(|| {
                FileError::CpuType {
                   path:    path.to_owned(),
@@ -536,7 +546,7 @@ impl<'a> BinaryFile<'a> {
             })?;
          Ok(Self::MachO(MachOFile::parse(
             path,
-            arm64.data(data).map_err(parse)?,
+            arch.data(data).map_err(parse)?,
          )?))
       } else {
          Ok(Self::Elf(ElfFile::parse(path, data)?))
@@ -548,7 +558,7 @@ impl<'a> BinaryFile<'a> {
       match self {
          Self::Elf(file) => file.machine,
          Self::Pe(file) => file.machine,
-         Self::MachO(_) => Machine::Aarch64,
+         Self::MachO(file) => file.machine,
       }
    }
 
