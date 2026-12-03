@@ -328,7 +328,7 @@ mod observe {
       },
    };
 
-   #[cfg(target_os = "macos")]
+   #[cfg(target_arch = "aarch64")]
    use phoenix_hook::arm64::{
       Regs,
       observe,
@@ -337,7 +337,7 @@ mod observe {
       Observed,
       image::Image,
    };
-   #[cfg(any(windows, target_os = "linux"))]
+   #[cfg(target_arch = "x86_64")]
    use phoenix_hook::x86::{
       Regs,
       observe,

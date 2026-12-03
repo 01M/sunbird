@@ -935,7 +935,7 @@ impl Regs {
 
 /// The registers at a hooked function's entry, as the stub saved them. `rax`
 /// carries the vector register count into variadic functions.
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "macos")))]
 #[repr(C)]
 pub struct Regs {
    pub r9:  u64,
@@ -949,7 +949,7 @@ pub struct Regs {
    pub ret: u64,
 }
 
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "macos")))]
 impl Regs {
    /// The first four integer arguments, `rdi`, `rsi`, `rdx` and `rcx`.
    #[must_use]
@@ -1005,7 +1005,7 @@ pub unsafe fn observe(
 
 /// Saves the argument registers and `rax`, calls `observer(ctx, &regs)` on a
 /// 16-byte aligned stack and restores them.
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "macos")))]
 fn stub(observer: Observer, ctx: usize) -> Vec<u8> {
    // push rax, rdi, rsi, rdx, rcx, r8, r9; sub rsp, 0x80
    let mut code = vec![

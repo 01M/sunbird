@@ -74,7 +74,7 @@ pub(crate) fn alloc_exec(at: usize, len: usize) -> Option<usize> {
 }
 
 /// `len` fresh read-write-execute bytes, near `at` when the kernel can.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "x86_64"))]
 pub(crate) fn alloc_exec(at: usize, len: usize) -> Option<usize> {
    // SAFETY: asks for a fresh anonymous mapping that replaces nothing.
    let page = unsafe {
@@ -98,7 +98,7 @@ const fn free_exec(_: usize, _: usize) {
 
 /// Releases a mapping [`alloc_exec`] made at the wrong place: the kernel takes
 /// the address as a hint and maps elsewhere when it is taken.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "x86_64"))]
 fn free_exec(addr: usize, len: usize) {
    // SAFETY: unmaps the fresh mapping nothing else uses.
    unsafe { libc::munmap(addr as *mut c_void, len) };

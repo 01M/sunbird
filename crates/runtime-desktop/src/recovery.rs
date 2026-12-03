@@ -381,8 +381,10 @@ const ASSET: &str = "libphoenix-linux-aarch64.so";
 #[cfg(target_os = "linux")]
 const MAGIC: &[u8] = b"\x7fELF";
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const ASSET: &str = "libphoenix-macos-arm64.dylib";
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+const ASSET: &str = "libphoenix-macos-x86_64.dylib";
 /// A 64-bit Mach-O.
 #[cfg(target_os = "macos")]
 const MAGIC: &[u8] = &[0xCF, 0xFA, 0xED, 0xFE];
