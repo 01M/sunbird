@@ -79,6 +79,10 @@ mod windows {
    } else {
       "sunbird-windows-x86_64.exe"
    };
+   const SITE: &str = "https://assets.sunbird.tools";
+   /// The released launchers. Google Safe Browsing flagged the whole site for
+   /// serving them unsigned, so GitHub serves them until they are signed.
+   const RELEASES: &str = "https://github.com/sunbird-tools/sunbird/releases/latest/download";
    const LOADER_ASSET: &str = if cfg!(target_arch = "aarch64") {
       "phoenix-windows-aarch64.dll"
    } else {
@@ -152,8 +156,7 @@ mod windows {
    /// points it at a local server for testing; anything else must be https,
    /// since what it serves is loaded into Discord.
    fn site() -> misstep::Result<String> {
-      let site =
-         env::var("SUNBIRD_SITE").unwrap_or_else(|_| "https://assets.sunbird.tools".to_owned());
+      let site = env::var("SUNBIRD_SITE").unwrap_or_else(|_| SITE.to_owned());
       if !site_allowed(&site) {
          misstep::bail!("SUNBIRD_SITE must be https:// or a localhost server, not {site}");
       }
@@ -666,7 +669,12 @@ mod windows {
          return Ok(false);
       }
       let fresh = launcher.with_file_name(format!("sunbird.exe.{}.new", std::process::id()));
-      let url = format!("{site}/plugins/{LAUNCHER_ASSET}");
+      // A local test site serves its own launcher.
+      let url = if site == SITE {
+         format!("{RELEASES}/{LAUNCHER_ASSET}")
+      } else {
+         format!("{site}/plugins/{LAUNCHER_ASSET}")
+      };
       let installed = crate::http::download(&url, &fresh, Duration::from_secs(60)).and_then(|()| {
          if !is_launcher(&fs::read(&fresh)?, expected) {
             misstep::bail!("the downloaded sunbird.exe is not the one version.json lists");
