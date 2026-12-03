@@ -2099,6 +2099,18 @@ impl ui::HostNode for Guest {
       pages::redraw(&tree);
    }
 
+   fn set_code_highlight(&mut self, node: Resource<Node>, enabled: bool) -> Result<(), ui::UiError> {
+      let tree = self.tree(&node)?;
+      let mut data = lock(&tree);
+      if !matches!(&data.component, ui::Component::Text(text) if text.style == ui::TextStyle::Code) {
+         return Err(ui::UiError::WrongKind);
+      }
+      data.highlight = enabled;
+      drop(data);
+      pages::redraw(&tree);
+      Ok(())
+   }
+
    fn drop(&mut self, node: Resource<Node>) -> wasmtime::Result<()> {
       self.table.delete(node)?;
       Ok(())

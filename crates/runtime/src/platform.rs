@@ -321,7 +321,7 @@ pub enum TextStyle {
    Muted,
    Heading,
    Label,
-   Code,
+   Code { highlight: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
