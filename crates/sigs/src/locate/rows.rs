@@ -228,10 +228,16 @@ fn name_calls(ix: &Index<'_>, closure: usize, win64: bool) -> Found<MemberName> 
    let calls = (0..code.steps.len())
       .filter_map(|at| Some((at, callee(&code.steps[at])?, code.stack(at, env_arg, 0)?)))
       .filter(|&(at, _, slot)| {
+         // macOS copies each half as two 8-byte stores.
          let copied = |half: isize| {
             (at.saturating_sub(NEAR)..at).any(|copy| {
-               matches!(vector(ix, &code.steps[copy]), Some((false, _, base, offset))
-                  if code.stack(copy, base, offset) == Some(slot + half))
+               let stored = match (vector(ix, &code.steps[copy]), store(&code.steps[copy])) {
+                  (Some((false, _, base, offset)), _) | (_, Some((_, base, offset))) => {
+                     code.stack(copy, base, offset)
+                  },
+                  _ => None,
+               };
+               stored == Some(slot + half)
             })
          };
          copied(0) && copied(16)
@@ -518,7 +524,7 @@ fn tested(steps: &[Step], from: usize, reg: Reg) -> bool {
 
 /// The call from `from` on whose return slot holds what is at the stack
 /// address `slot` at `steps[at]`, directly or copied through a vector
-/// register once.
+/// register once, or on macOS through a general register.
 fn returned_into(
    ix: &Index<'_>,
    code: &Code,
@@ -549,10 +555,29 @@ fn returned_into(
          })?;
          return returned_into(ix, code, from, load, source, true);
       }
-      if let Op::Store { base, offset, .. } = step.op
+      if let Op::Store {
+         value,
+         base,
+         offset,
+         ..
+      } = step.op
          && code.stack(index, base, offset) == Some(slot)
       {
-         return None;
+         let Value::Reg(held) = value else {
+            return None;
+         };
+         if copied || store(step).is_none() {
+            return None;
+         }
+         let (copy, source) = (from..index).rev().find_map(|earlier| {
+            match load(&code.steps[earlier])? {
+               (loaded, base, offset) if loaded == held => {
+                  Some((earlier, code.stack(earlier, base, offset)?))
+               },
+               _ => None,
+            }
+         })?;
+         return returned_into(ix, code, from, copy, source, true);
       }
    }
    None

@@ -134,17 +134,28 @@ fn locate_global<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
    one("App::global::<ManaTheme>", &candidates)
 }
 
+/// Where `App::global::<ManaTheme>` reads `TypeId::of::<ManaTheme>()` from.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum TypeIdAt {
+   Data(usize),
+   /// macOS x86-64 moves each half in as a 64-bit immediate.
+   Imm(u64),
+}
+
 /// Collects all distinct non-code data addresses loaded near the start of
-/// `App::global::<ManaTheme>` as candidate `TypeId::of::<ManaTheme>()` slots.
-fn candidate_type_ids(ix: &Index<'_>, global: Func<'_>) -> Vec<usize> {
+/// `App::global::<ManaTheme>`, and the 64-bit immediates it moves, as
+/// candidate `TypeId::of::<ManaTheme>()` slots.
+fn candidate_type_ids(ix: &Index<'_>, global: Func<'_>) -> Vec<TypeIdAt> {
    const HEAD: usize = 32;
 
    let steps = global.steps();
    let head = &steps[..steps.len().min(HEAD)];
    let mut ids = Vec::new();
+   let mut halves = Vec::new();
    let mut pending_addr: Option<(u8, usize)> = None;
    for step in head {
       match step.op {
+         Op::Imm { value, .. } if value > u64::from(u32::MAX) => halves.push(TypeIdAt::Imm(value)),
          Op::Global {
             target,
             store: false,
@@ -174,6 +185,11 @@ fn candidate_type_ids(ix: &Index<'_>, global: Func<'_>) -> Vec<usize> {
    if let Some((_, target)) = pending_addr {
       ids.push(target);
    }
+   let mut ids = ids
+      .into_iter()
+      .map(TypeIdAt::Data)
+      .chain(halves)
+      .collect::<Vec<_>>();
    ids.sort_unstable();
    ids.dedup();
    ids
@@ -262,10 +278,29 @@ fn allocates_and_captures_arg1(ix: &Index<'_>, steps: &[crate::index::Step], siz
 /// candidate `TypeId`, verifying that it allocates `size_of::<ManaTheme>()`
 /// bytes (`align == 8`), copies `size` bytes from arg 1 into the allocation,
 /// notifies global observers (tag 3), and stores the `dyn Any` vtable.
-fn locate_set_global(ix: &Index<'_>, type_ids: &[usize]) -> Found<(usize, usize, usize)> {
+fn locate_set_global(ix: &Index<'_>, type_ids: &[TypeIdAt]) -> Found<(usize, usize, usize)> {
    let mut found = Vec::new();
    for &type_id in type_ids {
-      for func in ix.loaders(type_id..type_id + 1) {
+      let users = match type_id {
+         TypeIdAt::Data(slot) => ix.loaders(slot..slot + 1).into_iter().collect::<Vec<_>>(),
+         TypeIdAt::Imm(half) => {
+            let mut users = ix
+               .image
+               .find_bytes(&half.to_le_bytes())
+               .into_iter()
+               .filter_map(|hit| ix.function(hit))
+               .filter(|func| {
+                  func
+                     .steps()
+                     .iter()
+                     .any(|step| matches!(step.op, Op::Imm { value, .. } if value == half))
+               })
+               .collect::<Vec<_>>();
+            users.dedup_by_key(|func| func.start);
+            users
+         },
+      };
+      for func in users {
          let steps = func.steps();
          let notifies = steps.iter().any(|step| {
             matches!(

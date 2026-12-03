@@ -23,6 +23,7 @@ use crate::{
       Func,
       Index,
       Isa,
+      Native,
       Op,
       Reg,
       Step,
@@ -234,12 +235,38 @@ pub(super) fn accesses(ix: &Index<'_>, step: &Step) -> Vec<Access> {
 fn extent(ix: &Index<'_>, func: &Func<'_>, entry: Reg, write: bool) -> usize {
    let steps = func.steps();
    let masks = holders(ix.isa, &steps, entry);
+   // macOS copies with `rep movs`, `rcx` elements from `[rsi]` to `[rdi]`.
+   let mut copies = vec![None; steps.len()];
+   flow::walk(ix.isa, &steps, |index, step, regs| {
+      let width = match step.native {
+         Native::X86(Mnemonic::Movsb) => 1,
+         Native::X86(Mnemonic::Movsw) => 2,
+         Native::X86(Mnemonic::Movsd) => 4,
+         Native::X86(Mnemonic::Movsq) => 8,
+         _ => return,
+      };
+      if ix.image.read(step.at, 1) == Some(&[0xF3][..])
+         && let Val::Imm(count) = regs[1]
+      {
+         copies[index] = usize::try_from(count).ok().map(|count| count * width);
+      }
+   });
    steps
       .iter()
       .zip(masks)
-      .flat_map(|(step, mask)| {
+      .zip(copies)
+      .flat_map(|((step, mask), copied)| {
+         let copy = copied.map(|size| {
+            Access {
+               base: if write { 7 } else { 6 },
+               offset: 0,
+               size,
+               write,
+            }
+         });
          accesses(ix, step)
             .into_iter()
+            .chain(copy)
             .filter(move |access| access.write == write && mask & 1 << access.base != 0)
       })
       .filter_map(|access| {

@@ -262,6 +262,25 @@ impl Op {
          _ => None,
       }
    }
+
+   /// This op with accesses through `from` made through `to` instead, `by`
+   /// bytes further on.
+   #[cfg(desktop_locators)]
+   const fn rebased(mut self, from: Reg, to: Reg, by: isize) -> Self {
+      if let Self::Offset { base, offset, .. }
+      | Self::Load { base, offset, .. }
+      | Self::LoadIndexed { base, offset, .. }
+      | Self::Store { base, offset, .. }
+      | Self::CmpMem { base, offset, .. }
+      | Self::TestMem { base, offset, .. }
+      | Self::Atomic { base, offset } = &mut self
+         && *base == from
+      {
+         *base = to;
+         *offset += by;
+      }
+      self
+   }
 }
 
 /// What a store writes.
@@ -375,6 +394,7 @@ fn x86(
    };
 
    const SP: Reg = 4;
+   const RBP: Reg = 5;
 
    let gpr = |register: Register| -> Option<Reg> {
       let full = register.full_register();
@@ -392,6 +412,11 @@ fn x86(
    // The frame size a Win64 prologue over a page loads for `__chkstk`, `mov
    // eax, size; call __chkstk; sub rsp, rax`.
    let mut probe = None;
+   // macOS keeps `push rbp; mov rbp, rsp` frames and addresses locals off
+   // `rbp`, which Linux and Windows address off `rsp`. While the frame holds,
+   // `(rbp - rsp, rbp - rsp once the prologue ends)` turns each `rbp` access
+   // into the `rsp` one the other builds lower to.
+   let mut frame = None::<(isize, Option<isize>)>;
    while steps.len() < limit && decoder.can_decode() {
       decoder.decode_out(&mut instruction);
       if instruction.is_invalid() {
@@ -671,6 +696,45 @@ fn x86(
             OpKind::Immediate8to64 | OpKind::Immediate32to64
          ))
       .then(|| instruction.immediate(0));
+      let opens = op == (Op::Move { dst: RBP, src: SP })
+         && steps.len() == 1
+         && image.read(steps[0].at, 1) == Some(&[0x55][..]);
+      let lowered = op;
+      let op = frame.map_or(op, |(depth, _)| op.rebased(RBP, SP, depth));
+      frame = match (opens, frame) {
+         (true, _) => Some((0, None)),
+         (false, None) => None,
+         (false, Some((depth, body))) => {
+            // A frame over a page probes it between two `sub rsp`s.
+            let body = match (instruction.mnemonic(), writeback) {
+               (Mnemonic::Sub, Some((SP, by))) => Some(depth - by),
+               (Mnemonic::Push, _) => body,
+               _ => body.or(Some(depth)),
+            };
+            let depth = match (writeback, lowered) {
+               (Some((SP, by)), _) => Some(depth - by),
+               (
+                  _,
+                  Op::Offset {
+                     reg: SP,
+                     base: RBP,
+                     offset,
+                  },
+               ) => Some(-offset),
+               (_, Op::Move { dst: SP, src: RBP }) => Some(0),
+               _ if instruction.op0_kind() == OpKind::Register
+                  && instruction.op0_register() == Register::RSP =>
+               {
+                  None
+               },
+               _ => Some(depth),
+            };
+            match (op, depth) {
+               (Op::Ret | Op::Jump(_), Some(depth)) => Some((body.unwrap_or(depth), body)),
+               (_, depth) => depth.map(|depth| (depth, body)),
+            }
+         },
+      };
       steps.push(Step {
          at,
          len: instruction.len() as u8,

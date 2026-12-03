@@ -19,6 +19,7 @@ use crate::{
          Val,
       },
    },
+   locate::x86_frame,
    one,
    only,
 };
@@ -101,6 +102,8 @@ pub fn settings_visibility(ix: &Index<'_>) -> Found<Vec<VisibilityGuard>> {
    const HEAD: usize = 12;
    const OPENS: usize = 4;
    const TABLE: usize = 8;
+   // macOS's `push rbp; mov rbp, rsp`.
+   const FRAME: usize = 2;
 
    let guard = |head: &[Step]| {
       (1..OPENS.min(head.len().saturating_sub(1))).find_map(|at| {
@@ -121,14 +124,18 @@ pub fn settings_visibility(ix: &Index<'_>) -> Found<Vec<VisibilityGuard>> {
    };
    // A compare with 15 among the first instructions rejects nearly every function cheaply.
    let found = ix
-      .heads(OPENS, |head| {
-         head
+      .heads(FRAME + OPENS, |head| {
+         head[x86_frame(ix, head)..]
             .iter()
+            .take(OPENS)
             .skip(1)
             .any(|step| matches!(step.op, Op::Cmp { value: 15, .. }))
       })
       .into_iter()
-      .filter_map(|func| guard(&func.head(HEAD)))
+      .filter_map(|func| {
+         let head = func.head(FRAME + HEAD);
+         guard(&head[x86_frame(ix, &head)..])
+      })
       .collect::<Vec<_>>();
    match found.len() {
       1..=4 => Ok(found),

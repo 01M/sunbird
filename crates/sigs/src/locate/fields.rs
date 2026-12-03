@@ -206,7 +206,8 @@ pub fn text_fields(ix: &Index<'_>) -> Found<TextFields> {
 /// `inner(out, multiline, a, b)`, that inner function, and the three
 /// `Option<SharedString>` slots it (or a callee holding its tail) last clears.
 fn field_state_new(ix: &Index<'_>) -> Found<(usize, usize, usize, [usize; 3])> {
-   const THUNK: usize = 8;
+   // macOS opens with `push rbp; mov rbp, rsp; push rbx; push rax`.
+   const THUNK: usize = 10;
    let isa = ix.isa;
    let (Some(flag), Some(a), Some(b), Some(from_a), Some(from_b)) = (
       isa.arg(1),

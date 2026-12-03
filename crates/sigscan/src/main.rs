@@ -339,7 +339,7 @@ fn check(
             },
          );
          report("notification gate", locate::notification_gate(ix).map(at));
-         if abi == x86::Abi::SysV {
+         if abi == x86::Abi::SysV && !macho {
             report(
                "va scaler lookup",
                locate::video::va_scaler(ix).map(|skip| at(skip.site)),

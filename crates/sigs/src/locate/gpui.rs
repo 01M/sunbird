@@ -99,12 +99,16 @@ pub fn hover_style(
       .iter()
       .flat_map(|func| {
          // Build 2383 schedules a spill reload between the test and its
-         // branch; loads from the frame never set flags.
+         // branch; loads from the frame never set flags. macOS schedules a
+         // register move there, which never sets them either.
          let steps = func.steps();
          let frame = super::message::frame(ix, &steps);
          steps
             .into_iter()
-            .filter(|step| !matches!(step.op, Op::Load { base, .. } if frame.contains(&base)))
+            .filter(|step| {
+               !matches!(step.op, Op::Load { base, .. } if frame.contains(&base))
+                  && !matches!(step.op, Op::Move { .. })
+            })
             .collect::<Vec<_>>()
             .windows(6)
             .filter_map(|steps| hover_cursor_test(ix, steps, base, cursor))

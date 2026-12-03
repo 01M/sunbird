@@ -106,6 +106,7 @@ use crate::{
    index::{
       Func,
       Index,
+      Isa,
       Native,
       Op,
       Reg,
@@ -1413,20 +1414,30 @@ fn enforced_shape(ix: &Index<'_>, steps: &[Step], this: Reg) -> bool {
 #[cfg(desktop_locators)]
 pub fn notification_gate(ix: &Index<'_>) -> Found<usize> {
    const ENFORCED: usize = 9;
+   // Linux and Windows open with `push rax`, macOS with `push rbp; mov rbp,
+   // rsp`. The `mov eax, state` after that keeps the scan of every function
+   // to three decodes.
+   fn body<'st>(ix: &Index<'_>, head: &'st [Step]) -> &'st [Step] {
+      match x86_frame(ix, head) {
+         0 => head.get(1..).unwrap_or_default(),
+         frame => &head[frame..],
+      }
+   }
    let crate::index::Isa::X86_64 { win64 } = ix.isa else {
       return Err("the notification gate is x86-64 code".to_owned());
    };
    let this = ix.isa.arg(0).ok_or("no first argument register")?;
-   // The `mov eax, state` second keeps the scan of every function to two
-   // decodes.
    let enforced = ix
-      .heads(2, |head| {
-         matches!(head, [_, Step {
-            op: Op::Imm { reg: 0, .. },
+      .heads(3, |head| {
+         matches!(body(ix, head), [
+            Step {
+               op: Op::Imm { reg: 0, .. },
+               ..
+            },
             ..
-         }])
+         ])
       })
-      .filter(|func| x86_enforced_shape(ix, &func.head(ENFORCED + 1), this))
+      .filter(|func| x86_enforced_shape(ix, body(ix, &func.head(ENFORCED + 2)), this))
       .one("client_access::enforced")?;
    if !win64 {
       return Ok(enforced.start);
@@ -1442,10 +1453,30 @@ pub fn notification_gate(ix: &Index<'_>) -> Found<usize> {
    crate::one("notification gate", &maps)
 }
 
-/// Whether `head` is x86 `enforced`: `mov eax, state; add rax, [this];
-/// mov this, rax; call read; mov al, [rax + flag]; xor al, 1; ret` in a frame.
+/// The length of an x86 `push rbp; mov rbp, rsp` opening `head`, or 0.
+pub(crate) fn x86_frame(ix: &Index<'_>, head: &[Step]) -> usize {
+   match head {
+      [
+         push,
+         Step {
+            op: Op::Move { dst: 5, src: 4 },
+            ..
+         },
+         ..,
+      ] if !matches!(ix.isa, Isa::Aarch64 | Isa::Thumb2)
+         && ix.image.read(push.at, 1) == Some(&[0x55][..]) =>
+      {
+         2
+      },
+      _ => 0,
+   }
+}
+
+/// Whether `body` is x86 `enforced` past its opening push: `mov eax, state;
+/// add rax, [this]; mov this, rax; call read; mov al, [rax + flag]; xor al, 1;
+/// pop; ret`.
 #[cfg(desktop_locators)]
-fn x86_enforced_shape(ix: &Index<'_>, head: &[Step], this: Reg) -> bool {
+fn x86_enforced_shape(ix: &Index<'_>, body: &[Step], this: Reg) -> bool {
    use iced_x86::{
       Decoder,
       DecoderOptions,
@@ -1454,7 +1485,7 @@ fn x86_enforced_shape(ix: &Index<'_>, head: &[Step], this: Reg) -> bool {
       OpKind,
       Register,
    };
-   let [_, state, add, arg, call, flag, xor, _, ret] = head else {
+   let [state, add, arg, call, flag, xor, _, ret] = body else {
       return false;
    };
    let decode = |step: &Step| -> Option<Instruction> {
@@ -1943,21 +1974,32 @@ pub struct EmojiCheck {
 /// branch and a return of 3 within 8 instructions.
 pub fn emoji_check(ix: &Index<'_>) -> Found<EmojiCheck> {
    const HEAD: usize = 8;
+   // macOS x86-64's `push rbp; mov rbp, rsp`.
+   const FRAME: usize = 2;
    let context = ix.isa.arg(1).ok_or("no second argument register")?;
    let opens = |step: &Step| matches!(step.op, Op::Load { base, size: 1, .. } if base == context);
-   // Rejecting on the first instruction keeps the scan of every function to one decode each.
+   // Rejecting on the first instruction past the frame keeps the scan of every
+   // function to three decodes each.
    let checks = ix
-      .heads(1, |head| head.first().is_some_and(opens))
+      .heads(FRAME + 1, |head| {
+         head.get(x86_frame(ix, head)).is_some_and(opens)
+      })
       .filter(|func| {
-         let head = func.head(HEAD);
-         let ops = head.iter().skip(1).map(|step| step.op);
-         ops.clone().any(|op| matches!(op, Op::Cmp { value: 14, .. }))
+         let head = func.head(FRAME + HEAD);
+         let ops = head[x86_frame(ix, &head)..]
+            .iter()
+            .take(HEAD)
+            .skip(1)
+            .map(|step| step.op);
+         ops.clone()
+            .any(|op| matches!(op, Op::Cmp { value: 14, .. }))
             && ops.clone().any(|op| matches!(op, Op::Imm { value: 3, .. }))
             && ops.clone().any(|op| op == Op::Ret)
             && ops.clone().any(|op| matches!(op, Op::Branch(_)))
       });
    let func = checks.one("emoji check")?;
-   let Some(Op::Load { offset, .. }) = func.steps().first().map(|step| step.op) else {
+   let head = func.head(FRAME + 1);
+   let Some(Op::Load { offset, .. }) = head.get(x86_frame(ix, &head)).map(|step| step.op) else {
       return Err(format!("emoji check at {func:?} reads no context byte"));
    };
    Ok(EmojiCheck {
