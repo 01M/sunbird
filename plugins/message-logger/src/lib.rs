@@ -49,6 +49,10 @@ use sunbird::plugin::{
       SwitchSpec,
    },
    storage,
+   stores::{
+      Cell,
+      sql,
+   },
    types::{
       Platform,
       Snowflake,
@@ -191,7 +195,7 @@ struct Entry {
    guild:       Option<u64>,
    author:      Option<u64>,
    #[json(default)]
-   bot:         bool,
+   bot:         Option<bool>,
    message:     Option<String>,
 }
 
@@ -206,7 +210,7 @@ struct SavedRow {
    guild:       Option<u64>,
    author:      Option<u64>,
    #[json(default)]
-   bot:         bool,
+   bot:         Option<bool>,
    message:     Option<String>,
 }
 
@@ -255,9 +259,9 @@ fn excluded(
    author: Option<u64>,
    channel: Option<u64>,
    guild: Option<u64>,
-   bot: bool,
+   bot: Option<bool>,
 ) -> bool {
-   (options.ignore_bots && bot)
+   (options.ignore_bots && bot != Some(false))
       || excluded_id(&options.ignore_users, author)
       || excluded_id(&options.ignore_channels, channel)
       || excluded_id(&options.ignore_guilds, guild)
@@ -280,7 +284,7 @@ fn ignored(options: &Options, message: &Message) -> bool {
          author.as_ref().and_then(|author| author.id()),
          message.channel(),
          message.guild(),
-         author.is_some_and(|author| author.bot()),
+         Some(author.is_some_and(|author| author.bot())),
       )
 }
 
@@ -289,6 +293,23 @@ fn ignored(options: &Options, message: &Message) -> bool {
 fn own(options: &Options, author: Option<u64>, account: Option<u64>) -> bool {
    options.ignore_self
       && !matches!((author, account), (Some(author), Some(account)) if author != account)
+}
+
+/// The cached channel key has a zero guild prefix for DMs.
+async fn channel_guild(channel: u64) -> Option<Option<u64>> {
+   let rows = sql(
+      "SELECT k FROM channels WHERE k LIKE ? LIMIT 1".to_owned(),
+      vec![format!("%:{channel:020}")],
+   )
+   .await
+   .inspect_err(|err| write(Level::Warn, &format!("reading channel {channel}: {err:?}")))
+   .ok()?;
+   let Cell::Text(key) = rows.rows.first()?.first()? else {
+      return None;
+   };
+   let (guild, _) = key.split_once(':')?;
+   let guild = guild.parse().ok()?;
+   Some((guild != 0).then_some(guild))
 }
 
 const UNUSED_FIELDS: [&str; 14] = [
@@ -333,6 +354,7 @@ fn slim_json(message: &Message, previous: Option<&str>) -> Option<String> {
    };
    copy.get("timestamp")?.text()?;
    let author = copy.get("author")?;
+   author.get("id")?.unsigned()?;
    for key in UNUSED_FIELDS {
       copy.remove(key);
    }
@@ -387,7 +409,7 @@ fn remember(message: &Message) -> bool {
       entry.guild = message.guild().or(entry.guild);
       entry.author = author.or(entry.author);
       if let Some(user) = user {
-         entry.bot = user.bot();
+         entry.bot = Some(user.bot());
       }
       entry.message = Some(snapshot);
       has_history(entry)
@@ -438,8 +460,7 @@ fn save() {
             }
          })
          .collect::<Vec<_>>();
-      // Deleted messages need their saved copies to stay visible after restarting.
-      rows.sort_by_key(|row| (row.deleted_at.is_some(), last_at_row(row)));
+      rows.sort_by_key(last_at_row);
       if rows.len() > SAVED_LIMIT {
          rows = rows.split_off(rows.len() - SAVED_LIMIT);
       }
@@ -526,14 +547,23 @@ fn bind(id: Option<u64>) {
             continue;
          }
          let snapshot = row.message.as_deref().and_then(sunbird::plugin::json::Value::parse);
-         let bot = row.bot || snapshot.as_ref()
-            .and_then(|value| value.get("author")?.get("bot")?.boolean())
-            .unwrap_or(false);
-         if excluded(&options, row.author, row.channel, row.guild, bot) {
+         let bot = row.bot.or_else(|| {
+            let author = snapshot.as_ref()?.get("author")?;
+            author.get("id")?.unsigned()?;
+            Some(author.get("bot").and_then(|flag| flag.boolean()).unwrap_or(false))
+         });
+         // Keep legacy rows in memory so a later fetch can establish the author type.
+         if excluded(&options, row.author, row.channel, row.guild, bot.or(Some(false))) {
             continue;
          }
          let message = row.message.filter(|_| {
-            snapshot.is_some_and(|value| value.get("id").and_then(|id| id.unsigned()) == Some(row.id))
+            snapshot.is_some_and(|value| {
+               value.get("id").and_then(|id| id.unsigned()) == Some(row.id)
+                  && value.get("timestamp").and_then(|value| value.text()).is_some()
+                  && value.get("author").and_then(|author| author.get("id"))
+                     .and_then(|id| id.unsigned()) == row.author
+                  && row.author.is_some()
+            })
          });
          state.seen.insert(row.id, Entry {
             content: row.content,
@@ -600,8 +630,9 @@ fn mark_deleted(id: u64, channel: Option<u64>, guild: Option<u64>) -> bool {
       Platform::Windows | Platform::Linux | Platform::Macos
    );
    let history = STATE.with_borrow_mut(|state| {
+      // Mobile shows the saved copy, so an entry without one lets the delete through.
       let (author, bot, channel, guild) = match state.seen.get(&id) {
-         Some(entry) => {
+         Some(entry) if desktop || (entry.message.is_some() && entry.author.is_some()) => {
             (
                entry.author,
                entry.bot,
@@ -609,8 +640,8 @@ fn mark_deleted(id: u64, channel: Option<u64>, guild: Option<u64>) -> bool {
                guild.or(entry.guild),
             )
          },
-         None if desktop => (None, false, channel, guild),
-         None => return None,
+         None if desktop => (None, Some(false), channel, guild),
+         _ => return None,
       };
       if own(&options, author, state.account) || excluded(&options, author, channel, guild, bot) {
          return None;
@@ -773,7 +804,7 @@ struct MessageLogger;
 #[sunbird_sdk::plugin(
    grants: [rewrite, discord_write],
    description: "Keeps deleted messages and edit history",
-   version: "0.4.5",
+   version: "0.4.6",
    author: "amaanq",
    tags: Hook,
    settings: Options,
@@ -946,7 +977,7 @@ impl Plugin for MessageLogger {
                entry.guild = message.guild().or(entry.guild);
                entry.author = author;
                if let Some(author) = message.author() {
-                  entry.bot = author.bot();
+                  entry.bot = Some(entry.bot.unwrap_or(false) || author.bot());
                }
                entry.message = slim_json(&message, entry.message.as_deref());
                entry.changes = changes.clone();
@@ -1121,7 +1152,8 @@ impl Plugin for MessageLogger {
             })
          },
          Hook::DeleteConfirm => {
-            if !(200..300).contains(&status) || !Options::load().keep_deleted {
+            let options = Options::load();
+            if !(200..300).contains(&status) || !options.keep_deleted {
                return None;
             }
             let path = request.path.split('?').next().unwrap_or("");
@@ -1132,10 +1164,21 @@ impl Plugin for MessageLogger {
                return None;
             }
             let message = STATE.with_borrow(|state| state.seen.get(&message_id).cloned())?;
-            if message.channel != Some(channel_id)
-               || message.message.is_none()
-               || !mark_deleted(message_id, Some(channel_id), message.guild)
-            {
+            if message.channel != Some(channel_id) || message.message.is_none() {
+               return None;
+            }
+            let guild = if message.guild.is_none() && !options.ignore_guilds.trim().is_empty() {
+               let account = STATE.with_borrow(|state| state.account);
+               let guild = channel_guild(channel_id).await?;
+               read_account();
+               if !STATE.with_borrow(|state| state.account == account) {
+                  return None;
+               }
+               guild
+            } else {
+               message.guild
+            };
+            if !Options::load().keep_deleted || !mark_deleted(message_id, Some(channel_id), guild) {
                return None;
             }
             save();
@@ -1159,7 +1202,7 @@ impl Plugin for MessageLogger {
       }
       let Some(restored) = STATE
          .with_borrow(|state| {
-            let entry = state.seen.get(&id)?;
+            let entry = state.seen.get(&id).filter(|entry| entry.deleted_at.is_some())?;
             (!excluded_entry(&options, entry, state.account))
                .then(|| entry.message.clone())
                .flatten()
