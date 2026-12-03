@@ -1,5 +1,6 @@
 //! Locators for the Android and iOS hosts, one Rust tree.
 
+use memchr::memmem;
 use phoenix_hook::arm64::Insn;
 
 use crate::{
@@ -63,6 +64,49 @@ pub fn access_gate(ix: &Index<'_>) -> Found<[usize; 2]> {
             evaluators.len()
          ))
       },
+   }
+}
+
+/// The host's client-access evaluator.
+///
+/// It is the one function that loads the `{ptr, len}` slice naming the
+/// `2026-11-phoenix-app-access` experiment. The patcher rewrites it to return
+/// `Some(true)` on disk, and the Android runtime hooks it in memory, so this
+/// reads the same function on both. A second copy of the string sits in the
+/// image with no code referencing it, so the slot that backs a code load
+/// names the one evaluator.
+pub fn access_evaluator(ix: &Index<'_>) -> Found<usize> {
+   const EXPERIMENT: &[u8] = b"2026-11-phoenix-app-access";
+   let width = ix.image.pointer_width;
+   let mut funcs = Vec::new();
+   for string in ix.image.find_data(EXPERIMENT) {
+      let target = (string as u64).to_le_bytes();
+      let slots = ix
+         .image
+         .segments
+         .iter()
+         .filter(|segment| !segment.executable)
+         .flat_map(|segment| {
+            memmem::find_iter(&segment.bytes, &target[..width])
+               .map(|at| segment.addr + at)
+               .collect::<Vec<usize>>()
+         })
+         .filter(|slot| {
+            slot % width == 0 && ix.image.read_usize(slot + width) == Some(EXPERIMENT.len())
+         });
+      for slot in slots {
+         for (site, _) in ix.loads_of(slot..slot + 1) {
+            if let Some(func) = ix.image.function_containing(site) {
+               funcs.push(func);
+            }
+         }
+      }
+   }
+   funcs.sort_unstable();
+   funcs.dedup();
+   match funcs[..] {
+      [func] => Ok(func),
+      _ => Err(format!("access evaluator matched {} functions", funcs.len())),
    }
 }
 

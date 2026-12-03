@@ -493,6 +493,11 @@ pub const LOCATORS: &[Locator] = &[
       families: DESKTOP,
       run:      |ix| access_gate(ix).map(|func| format!("{func:?}")),
    },
+   Locator {
+      name:     "access evaluator",
+      families: MOBILE,
+      run:      |ix| mobile::access_evaluator(ix).map(|func| format!("{func:#x}")),
+   },
    #[cfg(desktop_locators)]
    Locator {
       name:     "build expiry",
