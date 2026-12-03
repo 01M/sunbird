@@ -202,8 +202,10 @@ pub fn update_launcher(crcs: &BTreeMap<String, u32>) -> Result<bool, String> {
    replace_launcher(home, &launcher, expected)
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64"))]
 const LAUNCHER: &str = "sunbird-windows-x86_64.exe";
+#[cfg(all(windows, target_arch = "aarch64"))]
+const LAUNCHER: &str = "sunbird-windows-aarch64.exe";
 #[cfg(target_os = "linux")]
 const LAUNCHER: &str = "sunbird-linux.sh";
 #[cfg(target_os = "macos")]
@@ -366,8 +368,10 @@ pub fn installs_loader() -> bool {
    *INSTALLS.get_or_init(|| loaded_path().is_ok_and(|path| path.with_file_name(STAMP).is_file()))
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64"))]
 const ASSET: &str = "phoenix-windows-x86_64.dll";
+#[cfg(all(windows, target_arch = "aarch64"))]
+const ASSET: &str = "phoenix-windows-aarch64.dll";
 #[cfg(windows)]
 const MAGIC: &[u8] = b"MZ";
 /// `crates/inject` keeps the installed loader's version here.

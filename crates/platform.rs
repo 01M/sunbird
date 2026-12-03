@@ -9,7 +9,7 @@ pub fn aliases() {
    let arch = env::var("CARGO_CFG_TARGET_ARCH").expect("set by cargo");
    let os = env::var("CARGO_CFG_TARGET_OS").expect("set by cargo");
    let x86_desktop = arch == "x86_64" && matches!(os.as_str(), "windows" | "linux" | "macos");
-   let arm64_desktop = arch == "aarch64" && matches!(os.as_str(), "macos" | "linux");
+   let arm64_desktop = arch == "aarch64" && matches!(os.as_str(), "macos" | "linux" | "windows");
    let desktop_locators = arch == "x86_64" || os == "macos" || arm64_desktop;
    for (name, on) in [
       ("x86_desktop", x86_desktop),
