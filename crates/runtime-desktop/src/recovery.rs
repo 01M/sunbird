@@ -159,6 +159,8 @@ fn spawn_after_exit(launcher: &Path, pid: u32) -> std::io::Result<()> {
       .args(["-c", script, "_"])
       .arg(pid.to_string())
       .arg(launcher)
+      .env_remove("LD_PRELOAD")
+      .env_remove("DYLD_INSERT_LIBRARIES")
       .stdin(Stdio::null())
       .stdout(Stdio::null())
       .stderr(Stdio::null())
@@ -407,6 +409,7 @@ fn swap(dest: &Path, bytes: &[u8]) -> Result<(), String> {
 fn swap(dest: &Path, bytes: &[u8]) -> Result<(), String> {
    swap_in(dest, bytes, |tmp| {
       let signed = std::process::Command::new("/usr/bin/codesign")
+         .env_remove("DYLD_INSERT_LIBRARIES")
          .args(["--force", "--sign", "-"])
          .arg(tmp)
          .status()
