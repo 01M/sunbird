@@ -25,6 +25,11 @@ jobs:
             files: |
               target/release/phoenix.dll
               target/release/phoenix-inject.exe
+          - os: windows-11-arm
+            toolchain: stable-aarch64-pc-windows-msvc
+            files: |
+              target/release/phoenix.dll
+              target/release/phoenix-inject.exe
           - os: ubuntu-22.04
             toolchain: stable
             files: target/release/libphoenix.so
@@ -129,6 +134,8 @@ jobs:
       - run: |
           mv desktop/desktop-Windows-X64/phoenix.dll web/plugins/phoenix-windows-x86_64.dll
           mv desktop/desktop-Windows-X64/phoenix-inject.exe web/plugins/sunbird-windows-x86_64.exe
+          mv desktop/desktop-Windows-ARM64/phoenix.dll web/plugins/phoenix-windows-aarch64.dll
+          mv desktop/desktop-Windows-ARM64/phoenix-inject.exe web/plugins/sunbird-windows-aarch64.exe
           mv desktop/desktop-Linux-X64/libphoenix.so web/plugins/libphoenix-linux-x86_64.so
           mv desktop/desktop-Linux-ARM64/libphoenix.so web/plugins/libphoenix-linux-aarch64.so
           mv desktop/desktop-macOS-ARM64/release/libphoenix.dylib web/plugins/libphoenix-macos-arm64.dylib
