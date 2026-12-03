@@ -180,6 +180,8 @@ pub enum ModalSection {
       title: Option<String>,
       text:  String,
    },
+   /// Buttons in a page's footer, left of its Close.
+   Footer(Vec<ModalButton>),
    Code {
       title:     Option<String>,
       text:      String,
@@ -3048,6 +3050,7 @@ fn build_page_body(
             block = gpui::push_div(block, row);
             body = gpui::push_div(body, block);
          },
+         ModalSection::Footer(_) => {},
          ModalSection::Text { title, text } => {
             let mut block = titled_block(6.0, None, title.as_deref())?;
             for line in text.lines() {
@@ -3587,13 +3590,35 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
    ) = match modal_snapshot {
       Snapshot::Page(spec) => {
          let body = build_page_body(msym, &spec, instance_id, window, app);
-         let close = footer_button(
+         let buttons = spec.sections.iter().filter_map(|section| {
+            match section {
+               ModalSection::Footer(buttons) => Some(buttons),
+               _ => None,
+            }
+         });
+         let mut footer = Vec::new();
+         for (index, button) in buttons.flatten().enumerate() {
+            let variant = if button.danger {
+               BtnVariant::Critical
+            } else if button.primary {
+               BtnVariant::Primary
+            } else {
+               BtnVariant::Secondary
+            };
+            footer.extend(footer_button(
+               &format!("sunbird-page-footer-{index}"),
+               &button.label,
+               variant,
+               ModalAction::PageButton(Arc::clone(&button.on_press)),
+            ));
+         }
+         footer.extend(footer_button(
             "sunbird-modal-close",
             "Close",
             BtnVariant::Secondary,
             ModalAction::Close,
-         );
-         (spec.title, None, 3, body, Vec::from_iter(close))
+         ));
+         (spec.title, None, 3, body, footer)
       },
       Snapshot::Choice(spec) => {
          // A dialog's options are its footer buttons, the first one rightmost

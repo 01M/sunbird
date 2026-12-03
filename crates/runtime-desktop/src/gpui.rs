@@ -2397,11 +2397,17 @@ impl CatalogGroup {
    }
 }
 
-/// Whether `name` or `description` holds `query`, ignoring case.
+/// Whether every word of `query` is in `name` or `description`, ignoring case
+/// and the dashes in plugin names, so "message logger" and "messagelogger"
+/// both find `message-logger`.
 fn matches_query(name: &str, description: Option<&str>, query: &str) -> bool {
-   let query = query.trim().to_lowercase();
-   name.to_lowercase().contains(&query)
-      || description.is_some_and(|desc| desc.to_lowercase().contains(&query))
+   let fold = |text: &str| text.to_lowercase().replace(['-', '_'], " ");
+   let name = fold(name);
+   let compact = name.replace(' ', "");
+   let text = format!("{name} {}", description.map_or_else(String::new, fold));
+   fold(query)
+      .split_whitespace()
+      .all(|word| text.contains(word) || compact.contains(word))
 }
 
 /// "Filters", the search box and the dropdown with `actions` beside it, and
@@ -2922,10 +2928,7 @@ fn plugin_page(name: &str) -> Option<PageModalSpec> {
       });
    }
 
-   sections.push(ModalSection::Buttons {
-      title:   None,
-      buttons: actions,
-   });
+   sections.push(ModalSection::Footer(actions));
 
    if plugin.settings.is_empty() {
       return Some(PageModalSpec {
@@ -3378,4 +3381,25 @@ fn updates_card_state() -> (String, &'static str, BtnVariant, Action) {
       BtnVariant::Secondary,
       Action::CheckUpdates,
    )
+}
+
+#[cfg(test)]
+mod tests {
+   use super::matches_query;
+
+   #[test]
+   fn search_ignores_dashes_and_word_order() {
+      let desc = Some("Keeps deleted messages and edit history");
+      for query in [
+         "message logger",
+         "messagelogger",
+         "Message-Logger",
+         "logger",
+         "edit deleted",
+         "messagelogger history",
+      ] {
+         assert!(matches_query("message-logger", desc, query), "{query}");
+      }
+      assert!(!matches_query("message-logger", desc, "typing"));
+   }
 }
