@@ -263,12 +263,24 @@ pub fn write(entries: Vec<Entry<'_>>) -> Result<Archive<'_>, Error> {
 /// a caller can hand each entry's bytes on as soon as it has them.
 #[derive(Default)]
 pub struct Writer {
-   central: Vec<u8>,
-   offset:  usize,
-   count:   usize,
+   central:   Vec<u8>,
+   offset:    usize,
+   count:     usize,
+   unaligned: bool,
 }
 
 impl Writer {
+   /// A writer that omits Android's 4-byte / 16 KiB `extra_field` zero
+   /// padding, so strict ZIP parsers (such as `AltStore` on iOS) never see
+   /// 1-3 byte extra fields.
+   #[must_use]
+   pub fn unaligned() -> Self {
+      Self {
+         unaligned: true,
+         ..Self::default()
+      }
+   }
+
    /// The local header of an entry whose `raw` bytes, compressed by `method`,
    /// come right after it.
    pub fn local(
@@ -280,10 +292,14 @@ impl Writer {
       raw: usize,
    ) -> Result<Vec<u8>, Error> {
       let too_big = || Error::Zip("zip64 is not supported".into());
-      let align = match method {
-         Method::Deflated => 1,
-         Method::Stored if name.as_bytes().ends_with(b".so") => 16384,
-         Method::Stored => 4,
+      let align = if self.unaligned {
+         1
+      } else {
+         match method {
+            Method::Deflated => 1,
+            Method::Stored if name.as_bytes().ends_with(b".so") => 16384,
+            Method::Stored => 4,
+         }
       };
       let pad = (align - (self.offset + 30 + name.len()) % align) % align;
       let compressed = u32::try_from(raw).map_err(|_| too_big())?;

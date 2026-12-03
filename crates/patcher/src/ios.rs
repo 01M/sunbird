@@ -125,7 +125,7 @@ pub fn build_patched_ipa<'a, S: Source + ?Sized>(
       .unwrap_or_default();
    let shared = String::from_utf8_lossy(&shared);
 
-   let mut writer = Writer::default();
+   let mut writer = Writer::unaligned();
    for record in records
       .iter()
       .filter(|record| !added.contains(&record.name))
