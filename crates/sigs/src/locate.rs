@@ -420,6 +420,15 @@ pub(crate) fn copies(ix: &Index<'_>, steps: &[Step], regs: &[Regs]) -> Vec<Copie
       .iter()
       .enumerate()
       .filter_map(|(at, step)| {
+         // PE arm64 links `memcpy` in, and its frames keep a -2 in `x2` for
+         // the unwinder's state slot across calls.
+         if ix.image.format == phoenix_hook::image::Format::Pe
+            && matches!(step.native, Native::Arm64(_))
+            && let Op::Call(target) | Op::Jump(target) = step.op
+            && !ix.is_block_copy(target)
+         {
+            return None;
+         }
          let (to, bytes) = match step.native {
             Native::X86(iced_x86::Mnemonic::Movsb) if repeats(step) => (RDI, RCX),
             Native::Arm64(Insn::Br { .. }) => (dest, len),

@@ -7,7 +7,10 @@ use std::collections::{
 };
 
 use iced_x86::Mnemonic;
-use phoenix_hook::arm64::Insn;
+use phoenix_hook::{
+   arm64::Insn,
+   image::Format,
+};
 
 use crate::{
    Found,
@@ -340,8 +343,13 @@ fn none_stores(ix: &Index<'_>, steps: &[Step]) -> Vec<(Reg, usize)> {
 fn cx_new(ix: &Index<'_>, ctor: usize, inner: usize, name: &str) -> Found<CxNew> {
    const HEAD: usize = 24;
    // x86 builders run to 0x211 bytes before their first `ret`, arm64 ones are
-   // measured whole.
-   let most = if ix.isa == Isa::Aarch64 { 0x160 } else { 0x260 };
+   // measured whole. Windows arm64 ones run 0x1a0 bytes, addressing their
+   // locals through a copy of `sp`.
+   let most = match ix.isa {
+      Isa::Aarch64 if ix.image.format == Format::Pe => 0x200,
+      Isa::Aarch64 => 0x160,
+      _ => 0x260,
+   };
    let (Some(app), Some(window), Some(third)) =
       (ix.isa.slot_arg(0), ix.isa.slot_arg(1), ix.isa.slot_arg(2))
    else {

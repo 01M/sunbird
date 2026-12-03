@@ -31,7 +31,10 @@ use misstep::{
 };
 use phoenix_hook::{
    arm64,
-   image::Image,
+   image::{
+      Format,
+      Image,
+   },
    pattern::Pattern,
    x86,
 };
@@ -579,7 +582,7 @@ fn check(
                "relaunch script",
                locate::macos::relaunch_script(ix).map(at),
             );
-         } else {
+         } else if image.format != Format::Pe {
             report(
                "va scaler",
                locate::video::va_scaler(ix).map(|skip| at(skip.site)),

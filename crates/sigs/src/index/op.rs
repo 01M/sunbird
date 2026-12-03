@@ -7,7 +7,10 @@ use phoenix_hook::{
       self,
       Insn,
    },
-   image::Image,
+   image::{
+      Format,
+      Image,
+   },
 };
 
 /// The instruction set of an image's code.
@@ -358,6 +361,17 @@ pub(crate) fn decode_into(
             start,
             steps,
          );
+         // PE calls reach many callees through a linker thunk, so steps name
+         // the thunk's target.
+         if image.format == Format::Pe {
+            for step in steps.iter_mut() {
+               if let Op::Call(target) | Op::Jump(target) = &mut step.op
+                  && let Some(behind) = arm64::thunk_target(image, *target)
+               {
+                  *target = behind;
+               }
+            }
+         }
       },
       Isa::Thumb2 => crate::index::thumb::decode(image, code, start, steps),
    }
@@ -894,6 +908,15 @@ fn aarch64(code: &[u8], pc: usize, steps: &mut Vec<Step>) {
                offset: 0,
             }
          },
+         // Windows' frames over a page: `mov x15, size / 16; bl __chkstk;
+         // sub sp, sp, x15, uxtx #4`.
+         Insn::Other(0xCB2F_73FF) if held[15].is_some() => {
+            writeback = held[15]
+               .and_then(|units| isize::try_from(units).ok())
+               .and_then(|units| units.checked_mul(-16))
+               .map(|by| (31, by));
+            Op::Other
+         },
          Insn::Other(word) => {
             let (op, moved) = arm64_other(word);
             writeback = moved;
@@ -998,7 +1021,7 @@ fn arm64_other(word: u32) -> (Op, Option<(Reg, isize)>) {
       let imm = signed((word >> 15) & 0x7F, 7) * (4 << opc);
       return (Op::Other, Some((rn, imm)));
    }
-   if word & 0x3A00_0000 == 0x2800_0000
+   if word & 0x3E00_0000 == 0x2800_0000
       && matches!(mode, 1..=3)
       && (opc == 0 || opc == 2 || (opc == 1 && load))
    {

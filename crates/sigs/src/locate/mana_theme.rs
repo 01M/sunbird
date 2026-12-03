@@ -954,7 +954,8 @@ fn scene_draw_formatted(ix: &Index<'_>) -> Found<SceneDraw> {
          return false;
       };
       if ix.isa == Isa::Aarch64 {
-         return find_arm64_quads_offset(ix, func) == Some(quads);
+         return dx_quad_upload(ix, &func, quads)
+            || find_arm64_quads_offset(ix, func) == Some(quads);
       }
       ix.image
          .read(func.start, func.end - func.start)
@@ -1341,6 +1342,42 @@ fn quads_end_offset(func: Func<'_>) -> Option<usize> {
          .then(|| usize::try_from(offset).ok()?.checked_sub(8))
          .flatten()
    })
+}
+
+/// Whether `func` is the DirectX renderer's quad upload on Windows arm64: it
+/// tests the quads' length, `ldr len, [scene, #quads + 0x10]`, takes their
+/// `Vec`'s address, `add vec, scene, #quads`, nearby, and sizes the buffer
+/// with `mov w, #160`, `size_of::<Quad>()`.
+fn dx_quad_upload(ix: &Index<'_>, func: &Func<'_>, quads: usize) -> bool {
+   const NEAR: usize = 8;
+   const QUAD: u32 = 160;
+   if ix.image.format != Format::Pe {
+      return false;
+   }
+   let Some(bytes) = ix.image.read(func.start, func.end - func.start) else {
+      return false;
+   };
+   let words = bytes
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .map(|&chunk| u32::from_le_bytes(chunk))
+      .collect::<Vec<_>>();
+   let imm12 = |word: u32| ((word >> 10) & 0xFFF) as usize;
+   let base = |word: u32| (word >> 5) & 0x1F;
+   let sized = words
+      .iter()
+      .any(|&word| word & 0x7FFF_FFE0 == (0x5280_0000 | QUAD << 5));
+   sized
+      && words.iter().enumerate().any(|(at, &len)| {
+         len & 0xFFC0_0000 == 0xF940_0000
+            && imm12(len) * 8 == quads + 0x10
+            && words[at.saturating_sub(NEAR)..(at + NEAR).min(words.len())]
+               .iter()
+               .any(|&add| {
+                  add & 0xFFC0_0000 == 0x9100_0000 && base(add) == base(len) && imm12(add) == quads
+               })
+      })
 }
 
 /// Decodes `Scene::quads` from `upload_scene_buffers` (or inlined `draw_scene`)

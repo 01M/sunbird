@@ -255,8 +255,10 @@ fn placement(isa: Isa, func: &Func<'_>) -> Option<(usize, usize, Value)> {
                   _ => None,
                }
             })?;
-      // arm64 stores a constant through a register it set just before.
+      // arm64 stores a constant through a register it set just before, or
+      // the zero register.
       let stored = match stored {
+         _ if isa.is_zero(stored) => Value::Imm(0),
          Value::Reg(held) => {
             steps[at + 1..store]
                .iter()

@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+use phoenix_hook::image::Format;
+
 use crate::{
    Found,
    index::{
@@ -392,8 +394,10 @@ pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<Sideba
       .steps()
       .iter()
       .find_map(|step| {
+         // Windows arm64 prologues first store -2 into the frame's UnwindHelp
+         // slot.
          match step.op {
-            Op::Imm { value, .. } => usize::try_from(value).ok(),
+            Op::Imm { value, .. } if value != u64::MAX - 1 => usize::try_from(value).ok(),
             _ => None,
          }
       })
@@ -434,6 +438,12 @@ pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<Sideba
    // Linux may widen the load to the page's whole dword, straight into the
    // first argument.
    let first = ix.isa.arg(0);
+   // Windows arm64 addresses the drop flag in its large frame with two adds.
+   let gap = if ix.isa == crate::index::Isa::Aarch64 && ix.image.format == Format::Pe {
+      5
+   } else {
+      3
+   };
    let selected = steps
       .iter()
       .enumerate()
@@ -447,7 +457,7 @@ pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<Sideba
          )
       })
       .filter_map(|(at, _)| {
-         steps.get(at + 1..at + 3)?.iter().find_map(|step| {
+         steps.get(at + 1..at + gap)?.iter().find_map(|step| {
             match step.op {
                Op::Call(target) => Some((target, call_slot(ix, step), step.at)),
                _ => None,
@@ -503,7 +513,6 @@ pub fn settings_title(ix: &Index<'_>, page_offset: usize) -> Found<SettingsTitle
    // macOS opens the header with outlined saves, and Windows arm64 with a
    // stack probe, before the page read.
    const STATE_HEAD: usize = 64;
-   const HEAD: usize = 40;
 
    let name = ix.func(settings_label(ix)?.func)?;
    let hash = ix.isa.slot_arg(2).ok_or("no hash register")?;
@@ -525,6 +534,12 @@ pub fn settings_title(ix: &Index<'_>, page_offset: usize) -> Found<SettingsTitle
 
    let sidebar = ix.literal(b"us-logout").one("us-logout load")?.start;
    let page = isize::try_from(page_offset).map_err(|err| err.to_string())?;
+   // Windows arm64 spills more registers before the read.
+   let head = if ix.isa == crate::index::Isa::Aarch64 && ix.image.format == Format::Pe {
+      64
+   } else {
+      40
+   };
    // ELF builds call it through a pointer slot.
    let through = ix
       .image
@@ -540,7 +555,7 @@ pub fn settings_title(ix: &Index<'_>, page_offset: usize) -> Found<SettingsTitle
       .filter(|func| func.start != sidebar)
       .filter(|func| {
          func
-            .head(HEAD)
+            .head(head)
             .iter()
             .any(|step| matches!(step.op, Op::Load { offset, size: 1, .. } if offset == page))
       })
@@ -791,7 +806,7 @@ fn delete_ids(ix: &Index<'_>, func: &Func<'_>) -> DeleteIds {
 
 /// `Store::delete_message` and its sibling, from the `MESSAGE_DELETE` handler.
 ///
-/// A sibling shares at least 4 callees with the handler, one of them called
+/// A sibling shares at least 3 callees with the handler, one of them called
 /// by nothing else. The delete takes the sibling's lock, its first call, and
 /// then removes through the handler's map delete, the shared callee with the
 /// fewest callers beyond two, some time after the call the sibling makes
@@ -799,7 +814,7 @@ fn delete_ids(ix: &Index<'_>, func: &Func<'_>) -> DeleteIds {
 /// only the store's has such a delete. A copy makes the same calls but one,
 /// its map's removal (every build seen has one).
 pub fn optimistic_delete<'ix>(ix: &'ix Index<'ix>, handler: Func<'ix>) -> Found<OptimisticDelete> {
-   const SHARED: usize = 4;
+   const SHARED: usize = 3;
    // The map deletes have under 10 call sites on every build seen, allocators
    // and drops hundreds of thousands, whose caller sets cost 110 ms on macOS.
    const MANY: usize = 64;

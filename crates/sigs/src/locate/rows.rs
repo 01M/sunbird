@@ -392,15 +392,24 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
 }
 
 /// Whether `target` can be `Div::child::<AnyElement>`, which on arm64 keeps
-/// `x0` and `x8` and converts the child.
+/// `x0` and `x8` and converts the child. Windows spills `x0` to the frame.
 fn is_child(ix: &Index<'_>, target: usize) -> bool {
    ix.isa != Isa::Aarch64
       || ix.func(target).is_ok_and(|child| {
          let head = child.head(10);
          let keeps = |reg| {
-            head
-               .iter()
-               .any(|step| matches!(step.op, Op::Move { src, .. } if src == reg))
+            head.iter().any(|step| {
+               match step.op {
+                  Op::Move { src, .. } => src == reg,
+                  Op::Store {
+                     value: Value::Reg(value),
+                     base: 29,
+                     size: 8,
+                     ..
+                  } => value == reg,
+                  _ => false,
+               }
+            })
          };
          child.size() / 4 <= 64 && keeps(0) && keeps(8)
       })
@@ -477,7 +486,8 @@ fn dm_props(isa: Isa, steps: &[Step]) -> Option<(usize, usize)> {
 
 /// Whether `reg` is tested as an `Option` tag within 4 steps of `from`, or
 /// of its reload after a spill to the stack while it lives (macOS keeps it in a
-/// callee-saved register and spills it long after).
+/// callee-saved register and spills it long after, Windows spills it below
+/// `x29`).
 fn tested(steps: &[Step], from: usize, reg: Reg) -> bool {
    let within = |from: usize, reg: Reg| {
       for step in steps.iter().skip(from).take(4) {
@@ -495,9 +505,12 @@ fn tested(steps: &[Step], from: usize, reg: Reg) -> bool {
       step.writes & 1 << reg == 0
          && !(flow::calls(step) && Isa::Aarch64.caller_saved() & 1 << reg != 0)
    };
+   let frame = |base: Reg| base == 31 || base == 29;
    let spill = steps.iter().skip(from).take_while(live).find_map(|step| {
       match (store(step), step.op) {
-         (Some((value, 31, offset)), _) if value == reg => Some(offset),
+         (Some((value, base, offset)), _) if value == reg && frame(base) => {
+            Some((base, offset))
+         },
          (
             _,
             Op::StorePair {
@@ -508,8 +521,8 @@ fn tested(steps: &[Step], from: usize, reg: Reg) -> bool {
             },
          ) => {
             (first == reg)
-               .then_some(offset)
-               .or_else(|| (second == reg).then_some(offset + 8))
+               .then_some((31, offset))
+               .or_else(|| (second == reg).then_some((31, offset + 8)))
          },
          _ => None,
       }
@@ -517,7 +530,8 @@ fn tested(steps: &[Step], from: usize, reg: Reg) -> bool {
    within(from, reg)
       || spill.is_some_and(|spill| {
          steps.iter().enumerate().skip(from).any(|(at, step)| {
-            matches!(load(step), Some((loaded, 31, offset)) if offset == spill && within(at + 1, loaded))
+            matches!(load(step), Some((loaded, base, offset))
+               if (base, offset) == spill && within(at + 1, loaded))
          })
       })
 }

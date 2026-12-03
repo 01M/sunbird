@@ -168,12 +168,22 @@ fn interactivity_dismiss(ix: &Index<'_>, div: &DivLayout) -> Found<Option<Dismis
    const ARENA_PANIC: &[u8] = b"attempted to dereference an ArenaRef after its Arena was cleared";
    const AFTER: usize = 5;
    let first = ix.isa.arg(0).ok_or("no argument registers")?;
-   let reads = |pair: &[Step]| {
-      matches!(pair[0].op, Op::Load { reg, base, offset, size: 8 }
+   // PE arm64 keeps a frame record here, restored between the load and `ret`.
+   let reads = |steps: &[Step]| {
+      matches!(steps[0].op, Op::Load { reg, base, offset, size: 8 }
          if reg == ix.isa.ret()
             && base == first
             && usize::try_from(offset) == Ok(div.interactivity))
-         && pair[1].op == Op::Ret
+         && steps[1..]
+            .iter()
+            .find(|step| {
+               !matches!(step.op, Op::LoadPair {
+                  regs: [29, 30],
+                  base: 31,
+                  ..
+               })
+            })
+            .is_some_and(|step| step.op == Op::Ret)
    };
    let accessors = ix
       .text(ARENA_PANIC)
@@ -181,7 +191,7 @@ fn interactivity_dismiss(ix: &Index<'_>, div: &DivLayout) -> Found<Option<Dismis
       .flat_map(|hit| ix.loaders(hit..hit + 1))
       .filter(|func| {
          let steps = func.steps();
-         steps.len() <= 24 && steps.windows(2).any(reads)
+         steps.len() <= 24 && (0..steps.len()).any(|at| reads(&steps[at..]))
       })
       .map(|func| func.start)
       .collect::<BTreeSet<_>>();
