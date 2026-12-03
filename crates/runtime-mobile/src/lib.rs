@@ -12,6 +12,7 @@ mod discord;
 mod favorite_media;
 #[cfg(target_os = "android")] mod fetch;
 #[cfg(target_os = "android")] mod fonts;
+#[cfg(target_os = "android")] mod gate;
 #[cfg(target_os = "ios")] mod foundation;
 mod host;
 #[cfg(target_os = "android")] mod install;
@@ -92,7 +93,11 @@ struct Mobile;
 
 /// Starts phoenix inside Phoenix's mobile client.
 pub fn start(home: PathBuf, bundled: Vec<Plugin>) -> Result<Started, Error> {
-   phoenix_runtime::start(&Mobile, home, bundled)
+   let image = phoenix_runtime::target()?;
+   #[cfg(target_os = "android")]
+   gate::open(&image, &home);
+   let registry = phoenix_runtime::hook(&image)?;
+   phoenix_runtime::start_hooked(&Mobile, image, registry, home, bundled)
 }
 
 /// Phoenix Unlock's green, for update banners.
