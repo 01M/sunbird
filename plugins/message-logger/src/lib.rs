@@ -94,6 +94,13 @@ struct Options {
    )]
    ignore_bots:          bool,
    #[setting(
+      key = "ignoreSelf",
+      title = "Ignore my messages",
+      description = "Skip edits and deletes of messages you sent",
+      default = false
+   )]
+   ignore_self:          bool,
+   #[setting(
       key = "ignoreUsers",
       title = "Ignored users",
       description = "User IDs separated by commas or spaces",
@@ -252,8 +259,13 @@ fn excluded(
       || excluded_id(&options.ignore_guilds, guild)
 }
 
-fn excluded_entry(options: &Options, entry: &Entry) -> bool {
-   excluded(options, entry.author, entry.channel, entry.guild, entry.bot)
+/// Whether the ignore settings hide a kept entry, checked each time one is
+/// shown, restored or saved so turning a setting on applies to what is already
+/// kept. Under `ignoreSelf` an entry with no author stays, since it may be
+/// someone else's.
+fn excluded_entry(options: &Options, entry: &Entry, account: Option<u64>) -> bool {
+   (options.ignore_self && (account.is_none() || entry.author == account))
+      || excluded(options, entry.author, entry.channel, entry.guild, entry.bot)
 }
 
 fn ignored(options: &Options, message: &Message) -> bool {
@@ -266,6 +278,13 @@ fn ignored(options: &Options, message: &Message) -> bool {
          message.guild(),
          author.is_some_and(|author| author.bot()),
       )
+}
+
+/// Whether `ignoreSelf` skips `author`'s message. Until the account is known
+/// it skips every message rather than guess.
+fn own(options: &Options, author: Option<u64>, account: Option<u64>) -> bool {
+   options.ignore_self
+      && !matches!((author, account), (Some(author), Some(account)) if author != account)
 }
 
 const UNUSED_FIELDS: [&str; 14] = [
@@ -338,7 +357,11 @@ fn remember(message: &Message) -> bool {
    };
    let user = message.author();
    let author = user.as_ref().and_then(|author| author.id());
+   let options = Options::load();
    STATE.with_borrow_mut(|state| {
+      if own(&options, author, state.account) {
+         return false;
+      }
       let entry = state.slot(id);
       if let Some(existing) = entry.message.as_deref()
          && (existing == snapshot || edited_timestamp(existing) > edited_timestamp(&snapshot))
@@ -394,7 +417,7 @@ fn save() {
          .seen
          .iter()
          .filter(|(_, entry)| {
-            has_history(entry) && last_at(entry) >= oldest_kept && !excluded_entry(&options, entry)
+            has_history(entry) && last_at(entry) >= oldest_kept && !excluded_entry(&options, entry, state.account)
          })
          .map(|(id, entry)| {
             SavedRow {
@@ -527,6 +550,12 @@ fn read_account() {
    bind(current_user());
 }
 
+fn ensure_account() {
+   if STATE.with_borrow(|state| state.account.is_none()) {
+      read_account();
+   }
+}
+
 fn clock(at: u64) -> String {
    let secs = at / 1000;
    let hour = (secs / 3600) % 24;
@@ -564,6 +593,7 @@ fn mark_deleted(id: u64, channel: Option<u64>, guild: Option<u64>) -> bool {
       let channel = channel.or(entry.channel);
       let guild = guild.or(entry.guild);
       if entry.author.is_none()
+         || own(&options, entry.author, state.account)
          || excluded(&options, entry.author, channel, guild, entry.bot)
       {
          return None;
@@ -692,7 +722,7 @@ fn deleted_in(
             if entry.deleted_at.is_none() {
                return false;
             }
-            if entry.channel != Some(channel_id) || excluded_entry(&options, entry) {
+            if entry.channel != Some(channel_id) || excluded_entry(&options, entry, state.account) {
                return false;
             }
             if shown.contains(id) {
@@ -725,7 +755,7 @@ struct MessageLogger;
 #[sunbird_sdk::plugin(
    grants: [rewrite, discord_write],
    description: "Keeps deleted messages and edit history",
-   version: "0.4.4",
+   version: "0.4.5",
    author: "amaanq",
    tags: Hook,
    settings: Options,
@@ -775,6 +805,7 @@ impl Plugin for MessageLogger {
 
    fn rewrite(tag: Hook, payload: &Payload) -> exports::sunbird::plugin::rewrite_handler::Verdict {
       use exports::sunbird::plugin::rewrite_handler::Verdict;
+      ensure_account();
       match tag {
          Hook::Create => {
             let Some(message) = payload.message() else {
@@ -802,8 +833,18 @@ impl Plugin for MessageLogger {
             if ignored(&options, &message) {
                return Verdict::Keep;
             }
-            let old = STATE.with_borrow(|state| state.seen.get(&id).cloned());
-            if old.as_ref().is_some_and(|entry| excluded_entry(&options, entry)) {
+            let author = message.author().and_then(|author| author.id());
+            let Some((old, author)) = STATE.with_borrow(|state| {
+               let old = state.seen.get(&id);
+               let author = author.or_else(|| old.and_then(|entry| entry.author));
+               (!own(&options, author, state.account)).then(|| (old.cloned(), author))
+            }) else {
+               return Verdict::Keep;
+            };
+            // `own` already passed above.
+            if old.as_ref().is_some_and(|entry| {
+               excluded(&options, entry.author, entry.channel, entry.guild, entry.bot)
+            }) {
                return Verdict::Keep;
             }
             let at = now();
@@ -885,10 +926,7 @@ impl Plugin for MessageLogger {
                   .collect();
                entry.channel = Some(channel);
                entry.guild = message.guild().or(entry.guild);
-               entry.author = message
-                  .author()
-                  .and_then(|author| author.id())
-                  .or(entry.author);
+               entry.author = author;
                if let Some(author) = message.author() {
                   entry.bot = author.bot();
                }
@@ -970,7 +1008,11 @@ impl Plugin for MessageLogger {
       bind(current_user());
       let options = Options::load();
       let entry = STATE.with_borrow(|state| {
-         state.seen.get(&id).filter(|entry| !excluded_entry(&options, entry)).cloned()
+         state
+            .seen
+            .get(&id)
+            .filter(|entry| !excluded_entry(&options, entry, state.account))
+            .cloned()
       })?;
       match tag {
          Hook::History => {
@@ -1012,6 +1054,7 @@ impl Plugin for MessageLogger {
       status: u16,
       body: &Body,
    ) -> Option<Response> {
+      ensure_account();
       match tag {
          Hook::MessagesGet => {
             if !(200..300).contains(&status) {
@@ -1099,7 +1142,9 @@ impl Plugin for MessageLogger {
       let Some(restored) = STATE
          .with_borrow(|state| {
             let entry = state.seen.get(&id)?;
-            (!excluded_entry(&options, entry)).then(|| entry.message.clone()).flatten()
+            (!excluded_entry(&options, entry, state.account))
+               .then(|| entry.message.clone())
+               .flatten()
          })
          .and_then(|message| sunbird::plugin::json::Value::parse(&message))
       else {
@@ -1181,6 +1226,15 @@ fn define_settings() {
          description: Some("Skip messages sent by bots".to_owned()),
          kind:        Kind::Switch(SwitchSpec {
             default: true,
+            holds:   None,
+         }),
+      },
+      Spec {
+         key:         "ignoreSelf".to_owned(),
+         title:       "Ignore my messages".to_owned(),
+         description: Some("Skip edits and deletes of messages you sent".to_owned()),
+         kind:        Kind::Switch(SwitchSpec {
+            default: false,
             holds:   None,
          }),
       },
