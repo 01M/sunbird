@@ -2504,8 +2504,8 @@ fn render_grid(
    b.push_div(root, grid)
 }
 
-/// A half-width card: `title` and `desc` (with `badge` under them) on the
-/// left, `controls` on the right.
+/// A half-width card: `title` with `badge` and `controls` at its right, and
+/// `desc` under them across the whole card.
 fn grid_card(
    b: &Builder,
    title: &str,
@@ -2513,17 +2513,13 @@ fn grid_card(
    badge: Option<RawDiv>,
    controls: RawDiv,
 ) -> RawDiv {
-   const ALIGN_START: u8 = 2;
-   const JUSTIFY_SPACE_BETWEEN: u8 = 6;
    let pal = crate::mana_theme::sunbird_palette();
-   let mut card = chain(b.sym.div_flex, b.raw_div());
+   let mut card = b.v_stack(4.0);
    b.style_div(&mut card, |s| {
-      s.lengths(&s.at.gap, gpui_px(12.0));
-      s.set(s.at.align_items, ALIGN_START);
-      s.set(s.at.justify_content, JUSTIFY_SPACE_BETWEEN);
       s.lengths(&s.at.border_widths, gpui_px(1.0));
       s.lengths(&s.at.corner_radii, gpui_px(8.0));
       s.lengths(&s.at.padding, gpui_px(12.0));
+      s.length(s.at.padding[0], gpui_px(8.0));
       s.hsla(
          s.at.border_color,
          crate::mana_theme::color_to_hsla(pal.border, Some(0.24)),
@@ -2536,19 +2532,32 @@ fn grid_card(
       // pushed the pair past the page and the text past the controls.
       s.length(s.at.min_size[0], gpui_px(0.0));
    });
-   let mut text = b.v_stack(6.0);
-   b.style_div(&mut text, |s| {
+   let text = crate::mana_theme::color_to_hsla(pal.text, None);
+   let muted = crate::mana_theme::color_to_hsla(pal.text_muted, None);
+   // Without text elements the title and description stay one Mana block
+   // beside the controls.
+   let (mut head, body) = match (
+      b.text_line_weighted(title, text, 16.0, Some(600.0)),
+      b.text_line(desc, muted, 14.0).filter(|_| !desc.is_empty()),
+   ) {
+      (Some(head), body) => (head, body),
+      (None, _) => (b.text_block(title, desc), None),
+   };
+   b.style_div(&mut head, |s| {
       s.length(s.at.min_size[0], gpui_px(0.0));
       s.float(s.at.flex_shrink, 1.0);
    });
-   text = b.push_div(text, b.text_block(title, desc));
+   let mut corner = b.h_row(8.0, false);
+   b.style_div(&mut corner, |s| s.float(s.at.flex_shrink, 0.0));
    if let Some(badge) = badge {
-      text = b.push_div(text, badge);
+      corner = b.push_div(corner, badge);
    }
-   card = b.push_div(card, text);
-   let mut controls = controls;
-   b.style_div(&mut controls, |s| s.float(s.at.flex_shrink, 0.0));
-   b.push_div(card, controls)
+   let row = b.push_div(b.h_row(12.0, true), head);
+   card = b.push_div(card, b.push_div(row, b.push_div(corner, controls)));
+   match body {
+      Some(body) => b.push_div(card, body),
+      None => card,
+   }
 }
 
 /// The filters, then the plugins as a grid of cards. A card's gear or info
@@ -2753,20 +2762,15 @@ fn render_catalog_tab(
 }
 
 /// A site plugin's card: its name, description and note, and its install
-/// button over its desktop support.
+/// button after its desktop support tag.
 fn catalog_card(b: &Builder, item: &Listed, installed: bool) -> RawDiv {
-   const ALIGN_END: u8 = 3;
    let mut desc = item.description.clone();
    if let Some(note) = item.warning.as_deref().filter(|note| !note.is_empty()) {
       desc.push_str(" · Note: ");
       desc.push_str(note);
    }
-   // The button sits in the space the description leaves; the support tag
-   // goes under the description, in the text column.
-   let mut column = b.v_stack(8.0);
-   b.style_div(&mut column, |s| s.set(s.at.align_items, ALIGN_END));
    let controls = b.push_button(
-      column,
+      b.h_row(0.0, false),
       &format!("sunbird-cat-{}", item.name),
       if installed { "Reinstall" } else { "Install" },
       if installed {
