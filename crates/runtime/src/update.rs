@@ -39,6 +39,8 @@ use crate::{
 pub const VERSION: &str = env!("PHOENIX_VERSION");
 pub const SITE: &str = "https://sunbird.tools/";
 pub const ASSETS: &str = "https://assets.sunbird.tools/";
+/// The worker serves `web/discord.json` from main between site releases.
+pub const DISCORD_BUILDS: &str = "https://update.sunbird.tools/discord.json";
 
 /// Where `bundle-plugins.ts` reads the version from the loader the site ships.
 #[used]

@@ -38,6 +38,7 @@ use patcher::{
 use phoenix_runtime::{
    Code,
    fetch,
+   update::DISCORD_BUILDS,
 };
 use phoenix_sigs::PLUGIN_BUNDLE;
 use sha2::{
@@ -45,10 +46,6 @@ use sha2::{
    Sha256,
 };
 
-/// `web/discord.json` on main, where CI publishes the builds that passed, so a
-/// ready build needs no site release. A Cloudflare worker serves it, sparing
-/// phones raw.githubusercontent.com's rate limits.
-const BUILDS: &str = "https://update.sunbird.tools/discord.json";
 /// Under [`fetch::LIMIT`], which caps one response.
 const CHUNK: usize = 4 << 20;
 /// Mobile networks stall for longer than the read timeout mid-split, and a
@@ -299,7 +296,7 @@ fn newer() -> Result<Option<Build>, String> {
    if cfg!(target_arch = "x86_64") {
       return Ok(None);
    }
-   let body = fetch::get(BUILDS).map_err(|err| err.to_string())?;
+   let body = fetch::get(DISCORD_BUILDS).map_err(|err| err.to_string())?;
    let builds =
       serde_json::from_slice::<Builds>(&body).map_err(|err| format!("discord.json: {err}"))?;
    let Some(build) = builds.android else {
