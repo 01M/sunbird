@@ -100,6 +100,8 @@ names! {
       ExpandProfileRoles = "expand-profile-roles",
       /// Forwarding to one destination keeps the current channel open.
       StayAfterForward = "stay-after-forward",
+      /// Stops F1 from opening Discord's help page.
+      NoF1 = "no-f1",
       NoHaptics = "no-haptics",
       SpotifyKeepPlayingInVoice = "spotify-keep-playing-in-voice",
       SpotifyKeepActivityWhenIdle = "spotify-keep-activity-when-idle",

@@ -18,6 +18,10 @@ use std::{
    sync::{
       Arc,
       OnceLock,
+      atomic::{
+         AtomicBool,
+         Ordering,
+      },
    },
 };
 
@@ -242,6 +246,18 @@ fn take_shortcut(shortcut: Shortcut) -> bool {
    SHORTCUT_HANDLER
       .get()
       .is_some_and(|handler| handler(shortcut))
+}
+
+static TAKE_F1: AtomicBool = AtomicBool::new(false);
+
+/// Has the platform key hooks drop F1 before Discord sees it while `on`.
+pub fn take_f1(on: bool) {
+   TAKE_F1.store(on, Ordering::Relaxed);
+}
+
+#[must_use]
+pub fn f1_taken() -> bool {
+   TAKE_F1.load(Ordering::Relaxed)
 }
 
 /// Opens the Sunbird `DevTools` / Runtime Console in the default browser

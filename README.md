@@ -102,6 +102,7 @@ The bundled plugins live in [`plugins/`](plugins/). CI bundles them with esbuild
 | [`no-accidental-calls`](plugins/no-accidental-calls) | Hides the call buttons at the top of a DM, so a stray tap can't ring someone |
 | [`no-animations`](plugins/no-animations) | Turns off various Discord animations (Desktop) |
 | [`no-blocked-messages`](plugins/no-blocked-messages) | Hides messages from blocked (and optionally ignored) users completely |
+| [`no-f1`](plugins/no-f1) | Stops F1 from opening Discord's help page (Desktop) |
 | [`no-haptics`](plugins/no-haptics) | Disables haptic feedback and vibration across the app |
 | [`no-pending-count`](plugins/no-pending-count) | Hides the badge counts of incoming friend requests and message requests (Desktop) |
 | [`no-profile-themes`](plugins/no-profile-themes) | Strips profile themes, effects, avatar decorations, and name styles |

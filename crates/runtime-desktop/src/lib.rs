@@ -900,6 +900,7 @@ impl Platform for Desktop {
          Tweak::NoHaptics | Tweak::WheelLineHeight | Tweak::NoAnimationMessageFade => {
             return Err(UiRefusal::NotOnThisPlatform);
          },
+         Tweak::NoF1 => Hold::NoF1,
       };
       holds::take(plugin, hold)
          .map(Holding::Tweak)
