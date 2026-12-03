@@ -121,7 +121,7 @@ mod windows {
       }
 
       fn image_base(image: &Image<'_>) -> usize {
-         image.pdata.map_or(0, |(base, ..)| base)
+         image.pdata.map_or(0, |pdata| pdata.image_base)
       }
 
       fn read_memory(addr: usize, len: usize) -> Option<Vec<u8>> {

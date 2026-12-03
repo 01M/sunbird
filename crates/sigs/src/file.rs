@@ -22,6 +22,7 @@ use object::{
       self,
       IMAGE_DIRECTORY_ENTRY_EXCEPTION,
       IMAGE_FILE_MACHINE_AMD64,
+      IMAGE_FILE_MACHINE_ARM64,
       IMAGE_SCN_MEM_EXECUTE,
       IMAGE_SCN_MEM_READ,
       IMAGE_SCN_MEM_WRITE,
@@ -55,6 +56,7 @@ use phoenix_hook::image::{
    Format,
    FunctionStarts,
    Image,
+   Pdata,
    Segment,
 };
 
@@ -451,8 +453,10 @@ impl<'a> PeFile<'a> {
       };
 
       let pe = PeFile64::parse(data).map_err(parse)?;
-      let machine = match pe.nt_headers().file_header().machine.get(LittleEndian) {
+      let raw_machine = pe.nt_headers().file_header().machine.get(LittleEndian);
+      let machine = match raw_machine {
          IMAGE_FILE_MACHINE_AMD64 => Machine::X86_64,
+         IMAGE_FILE_MACHINE_ARM64 => Machine::Aarch64,
          other => {
             return Err(FileError::Machine {
                path:    path.to_owned(),
@@ -467,7 +471,7 @@ impl<'a> PeFile<'a> {
          .and_then(|dir| {
             let rva = usize::try_from(dir.virtual_address.get(LittleEndian)).ok()?;
             let len = usize::try_from(dir.size.get(LittleEndian)).ok()?;
-            (rva != 0 && len >= 12).then_some((image_base, image_base + rva, len))
+            Pdata::new(raw_machine.0, image_base, image_base + rva, len)
          });
 
       let mut segments = Vec::new();

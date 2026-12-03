@@ -73,7 +73,7 @@ fn main() -> misstep::Result<()> {
    }
    let parsed = BinaryFile::parse(path, &data)?;
    let image = parsed.image();
-   let base = image.pdata.map_or(0, |(base, ..)| base);
+   let base = image.pdata.map_or(0, |pdata| pdata.image_base);
    let addr = |at: usize| -> misstep::Result<usize> {
       let text = args.get(at).context(USAGE)?;
       let value = usize::from_str_radix(text.trim_start_matches("0x"), 16)
