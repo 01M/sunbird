@@ -461,6 +461,8 @@ enum Action {
    JoinServer,
    CheckUpdates,
    ApplyUpdates,
+   #[cfg(windows)]
+   DiscordUpdate(DiscordStep),
    RefreshCatalog,
    TogglePlugin(String),
    EditPluginCode(String),
@@ -468,6 +470,16 @@ enum Action {
    InstallFromFile,
    UninstallPlugin(String),
    InstallCatalog(String),
+}
+
+/// What the Discord row's button does.
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+enum DiscordStep {
+   Check,
+   Download,
+   Cancel,
+   Restart,
 }
 
 static ACTIONS: LazyLock<Mutex<Vec<Action>>> = LazyLock::new(|| Mutex::new(Vec::new()));
@@ -575,6 +587,16 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
          },
          Action::CheckUpdates => update::check_now(),
          Action::ApplyUpdates => update::apply(),
+         #[cfg(windows)]
+         Action::DiscordUpdate(step) => {
+            use crate::discord_update as discord;
+            match step {
+               DiscordStep::Check => discord::check(),
+               DiscordStep::Download => discord::download(),
+               DiscordStep::Cancel => discord::cancel(),
+               DiscordStep::Restart => discord::restart(),
+            }
+         },
          Action::RefreshCatalog => update::fetch_catalog(),
          Action::EditPluginCode(name) => {
             let Some(source) = phoenix_runtime::source(&name) else {
@@ -926,6 +948,30 @@ impl Builder {
          s.pad_xy(9.0, 3.0);
       });
       Some(pill)
+   }
+
+   /// A full-width bar in the border color, filled to `done` in the
+   /// accent color.
+   fn progress_bar(&self, done: f32) -> RawDiv {
+      const BAR_PX: f32 = 6.0;
+      let pal = crate::mana_theme::sunbird_palette();
+      let track = crate::mana_theme::color_to_hsla(pal.border, Some(0.35));
+      let fill = crate::mana_theme::color_to_hsla(pal.accent, None);
+      let mut bar = self.raw_div();
+      self.style_div(&mut bar, |s| {
+         s.length(s.at.size[0], W_FULL);
+         s.length(s.at.size[1], gpui_px(BAR_PX));
+         s.lengths(&s.at.corner_radii, gpui_px(BAR_PX / 2.0));
+         s.solid_background(track);
+      });
+      let mut filled = self.raw_div();
+      self.style_div(&mut filled, |s| {
+         s.length(s.at.size[0], fraction(done.clamp(0.0, 1.0)));
+         s.length(s.at.size[1], gpui_px(BAR_PX));
+         s.lengths(&s.at.corner_radii, gpui_px(BAR_PX / 2.0));
+         s.solid_background(fill);
+      });
+      self.push_div(bar, filled)
    }
 
    /// Subtle 1px horizontal divider line between sections or rows.
@@ -3299,8 +3345,53 @@ fn updates_card(b: &Builder) -> RawDiv {
          upd_act,
       ),
    );
+   #[cfg(windows)]
+   {
+      upd_card = b.push_div(b.push_div(upd_card, b.divider()), discord_row(b));
+   }
    upd_card = b.push_div(b.push_div(upd_card, b.divider()), server_row(b));
    upd_card
+}
+
+/// Discord's own update: the pinned build, downloaded only on a press, with
+/// a bar while it downloads.
+#[cfg(windows)]
+fn discord_row(b: &Builder) -> RawDiv {
+   use crate::discord_update::{
+      self as discord,
+      State,
+   };
+   let state = discord::state();
+   if matches!(state, State::Unchecked) {
+      discord::check();
+   }
+   let (line, fraction) = discord::describe(&state);
+   let (label, variant, step) = match state {
+      State::Unchecked | State::Checking => {
+         ("Checking...", BtnVariant::Secondary, DiscordStep::Check)
+      },
+      State::Current => ("Check Again", BtnVariant::Secondary, DiscordStep::Check),
+      State::Available(_) => ("Download", BtnVariant::Primary, DiscordStep::Download),
+      State::Downloading { .. } => ("Cancel", BtnVariant::Secondary, DiscordStep::Cancel),
+      State::Unpacking(_) => ("Working...", BtnVariant::Secondary, DiscordStep::Check),
+      State::Ready(_) => ("Restart Discord", BtnVariant::Primary, DiscordStep::Restart),
+      State::Failed(_) => ("Try Again", BtnVariant::Secondary, DiscordStep::Check),
+   };
+   let row = b.action_row(
+      "sunbird-discord-update",
+      "Discord",
+      &line,
+      label,
+      variant,
+      BtnSize::Medium,
+      Action::DiscordUpdate(step),
+   );
+   let Some(fraction) = fraction else {
+      return row;
+   };
+   let mut stack = b.v_stack(8.0);
+   stack = b.push_div(stack, row);
+   b.push_div(stack, b.progress_bar(fraction))
 }
 
 const SERVER_INVITE: &str = "https://discord.gg/qbgpUg4ZFj";

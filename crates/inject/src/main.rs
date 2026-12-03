@@ -16,6 +16,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(windows)] mod discord;
 #[cfg(windows)] mod http;
 #[cfg(windows)] mod shortcuts;
 
@@ -400,13 +401,12 @@ mod windows {
          no_runtime = true;
       }
       let app = local.join("DiscordPhoenix").join("app");
-      let exe = app.join("Discord.exe");
-      if !exe.is_file() {
+      let Some(exe) = crate::discord::client(&app) else {
          misstep::bail!(
-            "Discord Phoenix is not installed at {}. Install it first, then open Sunbird again.",
-            exe.display()
+            "Discord Phoenix is not installed in {}. Install it first, then open Sunbird again.",
+            app.display()
          );
-      }
+      };
       let explicit = args.next_if(|arg| {
          Path::new(arg)
             .extension()
@@ -477,6 +477,9 @@ mod windows {
          }
       }
 
+      let _ = crate::discord::apply(&home, &app);
+      // An update may have renamed the executable.
+      let exe = crate::discord::client(&app).unwrap_or(exe);
       set_restart_env(&launcher, explicit.as_ref().map(|_| dll.as_path()), no_runtime);
       launch(&exe, &app, &dll, &args).context(
          "Sunbird couldn't start Discord. If an antivirus blocked it, allow Sunbird and open it \
