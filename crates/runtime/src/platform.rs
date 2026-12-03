@@ -120,6 +120,9 @@ pub enum Tweak {
    SpotifyKeepPlayingInVoice,
    SpotifyKeepActivityWhenIdle,
    UnlockStreamQuality,
+   /// Wheel scrolling in the message and DM lists goes GPUI's line height per
+   /// line, as Settings does, in place of a fixed 53/3 px. Linux only.
+   WheelLineHeight,
    /// The message hover bar shows this many quick reactions.
    QuickReactions(u8),
 }
@@ -147,6 +150,7 @@ impl FromStr for Tweak {
          "spotify-keep-playing-in-voice" => Self::SpotifyKeepPlayingInVoice,
          "spotify-keep-activity-when-idle" => Self::SpotifyKeepActivityWhenIdle,
          "unlock-stream-quality" => Self::UnlockStreamQuality,
+         "wheel-line-height" => Self::WheelLineHeight,
          _ => {
             let count = name.strip_prefix(QUICK_REACTIONS).ok_or(())?;
             return count.parse().map(Self::QuickReactions).map_err(drop);

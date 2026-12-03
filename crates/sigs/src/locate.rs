@@ -82,6 +82,8 @@ pub mod user_panel;
 pub mod video;
 #[cfg(desktop_locators)]
 pub mod views;
+#[cfg(desktop_locators)]
+pub mod wheel;
 
 #[cfg(desktop_locators)]
 pub mod gpui;
@@ -740,6 +742,18 @@ pub const LOCATORS: &[Locator] = &[
             Ok("arm64 not supported yet".to_owned())
          } else {
             scroll::scroll_handle(ix).map(|found| format!("{found:x?}"))
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "wheel line height",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.image.format == phoenix_hook::image::Format::Elf {
+            wheel::wheel(ix).map(|found| format!("{found:x?}"))
+         } else {
+            Ok(wheel::LINUX_ONLY.to_owned())
          }
       },
    },
