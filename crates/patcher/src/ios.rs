@@ -25,6 +25,7 @@ use crate::{
    icon_aliases,
    zip::{
       self,
+      Attributes,
       Entry,
       Source,
       Writer,
@@ -131,12 +132,13 @@ pub fn build_patched_ipa<'a, S: Source + ?Sized>(
       .filter(|record| !added.contains(&record.name))
    {
       let Some(target) = Target::of(&record.name) else {
-         let local = writer.local(
+         let local = writer.local_with_attrs(
             &record.name,
             record.method,
             record.crc,
             record.size,
             record.data.len(),
+            record.attrs,
          )?;
          emit(Part::Bytes(Cow::Owned(local)))?;
          emit(Part::Copy(record.data.clone()))?;
@@ -157,15 +159,23 @@ pub fn build_patched_ipa<'a, S: Source + ?Sized>(
       }
       stored(
          &mut writer,
-         Entry::stored(record.name.clone(), data)?,
+         Entry::stored(record.name.clone(), data)?.with_attrs(record.attrs),
          &mut emit,
       )?;
    }
 
    let bundle = crate::bundle(plugins)?;
    let [loader_name, bundle_name] = added;
-   stored(&mut writer, Entry::stored(loader_name, loader)?, &mut emit)?;
-   stored(&mut writer, Entry::stored(bundle_name, bundle)?, &mut emit)?;
+   stored(
+      &mut writer,
+      Entry::stored(loader_name, loader)?.with_attrs(Attributes::unix(0o100_755)),
+      &mut emit,
+   )?;
+   stored(
+      &mut writer,
+      Entry::stored(bundle_name, bundle)?.with_attrs(Attributes::unix(0o100_644)),
+      &mut emit,
+   )?;
 
    for part in writer.finish()? {
       emit(Part::Bytes(Cow::Owned(part)))?;
@@ -178,12 +188,13 @@ fn stored<'a>(
    entry: Entry<'a>,
    emit: &mut impl FnMut(Part<'a>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-   let local = writer.local(
+   let local = writer.local_with_attrs(
       &entry.name,
       entry.method,
       entry.crc,
       entry.size,
       entry.raw.len(),
+      entry.attrs,
    )?;
    emit(Part::Bytes(Cow::Owned(local)))?;
    emit(Part::Bytes(entry.raw))
