@@ -356,10 +356,12 @@ impl Platform for Mobile {
                   )
                },
                |version| {
-                  if cfg!(target_os = "ios") {
+                  if self.updates_loader() {
+                     format!("Build {version}, tap to update in-app")
+                  } else if cfg!(target_os = "ios") {
                      format!("Build {version}, patch a new IPA on the site")
                   } else {
-                     format!("Build {version}, tap to update in-app")
+                     format!("Build {version}, {}", self.loader_update_hint())
                   }
                },
             );
@@ -387,7 +389,12 @@ impl Platform for Mobile {
 
    #[cfg(target_os = "android")]
    fn updates_loader(&self) -> bool {
-      true
+      loader::sunbird_signed()
+   }
+
+   #[cfg(target_os = "android")]
+   fn loader_update_hint(&self) -> &'static str {
+      loader::REPATCH
    }
 
    #[cfg(target_os = "ios")]
@@ -433,6 +440,10 @@ impl Platform for Mobile {
             (
                "Discord",
                discord_update::running().unwrap_or_else(|| "unknown".to_owned()),
+            ),
+            (
+               "Signed",
+               if loader::sunbird_signed() { "Sunbird" } else { "another key" }.to_owned(),
             ),
          ]
       }
