@@ -75,6 +75,7 @@ pub use platform::{
    IconSpec,
    Look,
    LookError,
+   MenuEntry,
    MountSlot,
    Notice,
    PageEvent,

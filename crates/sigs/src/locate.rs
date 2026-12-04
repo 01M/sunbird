@@ -34,6 +34,8 @@ pub mod forward;
 #[cfg(desktop_locators)]
 pub mod gateway;
 #[cfg(desktop_locators)]
+pub mod gif_picker;
+#[cfg(desktop_locators)]
 pub mod header;
 #[cfg(desktop_locators)]
 pub mod http;
@@ -584,6 +586,12 @@ pub const LOCATORS: &[Locator] = &[
       name:     "asset loader",
       families: DESKTOP,
       run:      |ix| svg::asset_load(ix).map(|func| format!("{func:#x}")),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "gif picker",
+      families: DESKTOP,
+      run:      |ix| gif_picker::gif_picker(ix).map(|found| format!("{found:x?}")),
    },
    #[cfg(desktop_locators)]
    Locator {

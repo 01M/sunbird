@@ -29,6 +29,7 @@ mod fetch;
 mod folder_icons;
 mod forward;
 mod gateway_send;
+mod gif_picker;
 mod gpui;
 mod gpui_font;
 mod gpui_theme;
@@ -384,6 +385,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("icons", || icons::install(&image, &ix));
    feature("composer", || composer::install(&ix));
    feature("composer_buttons", || composer::buttons::install(&image, &ix));
+   feature("gif_picker", || gif_picker::install(&image, &ix));
    feature("user_panel", || user_panel::install(&image, &ix));
    if X86_CODE {
       views::install(&ix);
@@ -689,6 +691,7 @@ impl Platform for Desktop {
          MountSlot::AccountActions => buttons::account_hooked(),
          MountSlot::HeaderActions => toolbar::ready(),
          MountSlot::ServerList => server_list::ready(),
+         MountSlot::GifPicker => gif_picker::buttons_ready(),
       };
       if !drawn {
          return Err(UiRefusal::NotFoundInThisBuild);
@@ -738,6 +741,15 @@ impl Platform for Desktop {
             }
          },
          Some(MountSlot::ServerList) => server_list::set(server_list::Button { id, label }),
+         Some(MountSlot::GifPicker) => gif_picker::set_button(
+            buttons::Button {
+               id,
+               label,
+               tint: button.active.then_some(ACCENT),
+               icon: button.icon.as_ref().and_then(icons::path),
+            },
+            button.menu.clone(),
+         ),
          None => {},
       }
    }
@@ -751,6 +763,7 @@ impl Platform for Desktop {
          Some(MountSlot::ComposerActions | MountSlot::AccountActions) => buttons::remove(&[id]),
          Some(MountSlot::HeaderActions) => toolbar::remove(id),
          Some(MountSlot::ServerList) => server_list::remove(&[id]),
+         Some(MountSlot::GifPicker) => gif_picker::remove(id),
          None => folder_icons::remove(id),
       }
    }

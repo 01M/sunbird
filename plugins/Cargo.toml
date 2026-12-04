@@ -15,6 +15,7 @@ members  = [
   "favorite-anything",
   "fix-embeds",
   "font-changer",
+  "gif-provider-switcher",
   "global-badges",
   "hide-composer-buttons",
   "keyword-notify",
