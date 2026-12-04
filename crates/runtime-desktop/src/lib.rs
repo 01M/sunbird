@@ -44,6 +44,7 @@ mod members;
 mod message;
 mod modal;
 mod notices;
+mod observers;
 mod onboarding;
 mod os;
 mod reactions;
@@ -433,9 +434,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
          require(discord::hooked(), "the HTTP transport is not hooked"),
       );
       feature("gateway_send", || gateway_send::install(&image, &ix));
-      feature("dispatch_observers", || {
-         gateway_send::install_observers(&image, &ix);
-      });
+      feature("dispatch_observers", || observers::install(&image, &ix));
       feature("optimistic_delete", || {
          accessories::install_optimistic_delete(&image, &ix);
       });
@@ -489,7 +488,7 @@ pub fn start(home: PathBuf, bundled: Vec<Plugin>) -> Result<Started, Error> {
       let ix = located::LazyIndex::new(&image);
       discord::install(&image, &ix);
       gateway_send::install(&image, &ix);
-      gateway_send::install_observers(&image, &ix);
+      observers::install(&image, &ix);
       phoenix_runtime::start_hooked(&Desktop, image, registry, home, bundled)
    })();
    // Without a runtime `started` never runs, so the offer to update is made

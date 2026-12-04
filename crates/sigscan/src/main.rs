@@ -324,7 +324,7 @@ fn check(
          report(
             "dispatch observers",
             locate::gateway::dispatch_observers(ix)
-               .map(|obs| format!("{} ({} args)", at(obs.func), obs.arity)),
+               .map(|obs| format!("register {}, lock {:#x}", at(obs.register), obs.lock)),
          );
          report(
             "host allocator",
@@ -513,7 +513,7 @@ fn check(
          report(
             "dispatch observers",
             locate::gateway::dispatch_observers(ix)
-               .map(|obs| format!("{} ({} args)", at(obs.func), obs.arity)),
+               .map(|obs| format!("register {}, lock {:#x}", at(obs.register), obs.lock)),
          );
          let gpui = locate::gpui::gpui(ix);
          report(

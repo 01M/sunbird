@@ -21,6 +21,11 @@ use std::{
       },
    },
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::{
+   cell::RefCell,
+   rc::Rc,
+};
 
 use phoenix_hook::image::Image;
 use phoenix_sigs::{
@@ -127,36 +132,50 @@ pub enum SendAction {
    Replace(String),
 }
 
-/// How the last gateway reducer rewrite on this thread resolved.
-///
-/// Platforms hooking `libdiscord`'s downstream dispatch observers consume this
-/// to mirror `Drop` and `Replace` to notifications, sounds, and other
-/// subscribers.
-#[derive(Debug, PartialEq, Eq)]
+/// What the gateway hooks did to an event, for the observers `libdiscord`
+/// notifies after its reducer.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub enum ObserverAction {
    Pass,
    Drop,
-   Replace(String),
+   Replace(Rc<str>),
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+struct Rewrite {
+   name:   String,
+   data:   usize,
+   action: ObserverAction,
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 thread_local! {
-   static LAST_OBSERVER_ACTION: std::cell::RefCell<Option<(String, ObserverAction)>> =
-      const { std::cell::RefCell::new(None) };
+   static REWRITE: RefCell<Option<Rewrite>> = const { RefCell::new(None) };
 }
 
-/// Consumes the rewrite outcome recorded by [`run_detour`] on this thread when
-/// it matches `event`.
+/// What [`run_detour`] did on this thread to the event `name` whose payload
+/// Discord holds at `data`.
 #[must_use]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub fn take_observer_action(event: &str) -> ObserverAction {
-   LAST_OBSERVER_ACTION.with_borrow_mut(|slot| {
-      match slot.take() {
-         Some((recorded, action)) if recorded == event => action,
+pub fn observer_action(name: &[u8], data: *const u8) -> ObserverAction {
+   REWRITE.with_borrow(|rewrite| {
+      match rewrite {
+         Some(rewrite) if rewrite.data == data as usize && rewrite.name.as_bytes() == name => {
+            rewrite.action.clone()
+         },
          _ => ObserverAction::Pass,
       }
    })
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn record_rewrite(name: &str, event: &GatewayEvent, action: ObserverAction) {
+   REWRITE.set(Some(Rewrite {
+      name: name.to_owned(),
+      data: event.data.ptr as usize,
+      action,
+   }));
 }
 
 struct SendHook {
@@ -537,7 +556,7 @@ unsafe fn run_detour(
    fallback: Option<GatewayHandler>,
 ) -> HandlerResult {
    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-   LAST_OBSERVER_ACTION.with_borrow_mut(|slot| *slot = None);
+   REWRITE.set(None);
    let gateway = GATEWAY
       .get()
       .expect("slots point here only after GATEWAY is set");
@@ -589,17 +608,14 @@ unsafe fn run_detour(
    let (result, data) = match &before {
       Before::Drop => {
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
-         LAST_OBSERVER_ACTION
-            .with_borrow_mut(|slot| *slot = Some((name.to_owned(), ObserverAction::Drop)));
+         record_rewrite(name, event, ObserverAction::Drop);
          HANDLING.set(None);
          return HandlerResult::ok(gateway.ok);
       },
       Before::Keep => (call(event), data),
       Before::Replace(json) => {
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
-         LAST_OBSERVER_ACTION.with_borrow_mut(|slot| {
-            *slot = Some((name.to_owned(), ObserverAction::Replace(json.clone())));
-         });
+         record_rewrite(name, event, ObserverAction::Replace(json.as_str().into()));
          let replaced = GatewayEvent {
             data: RawStr {
                ptr: json.as_ptr(),
