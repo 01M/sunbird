@@ -83,6 +83,8 @@ pub struct Listed {
    pub description: String,
    #[serde(default)]
    pub warning:     Option<String>,
+   #[serde(default, skip_serializing_if = "crate::PluginPlatform::unrestricted")]
+   pub platform:    crate::PluginPlatform,
    #[serde(default)]
    pub format:      Format,
 }

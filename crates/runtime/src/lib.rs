@@ -52,6 +52,7 @@ pub mod js;
 pub mod local;
 pub mod permissions;
 mod platform;
+mod plugin_platform;
 pub mod remote;
 pub mod store;
 pub mod traffic;
@@ -97,6 +98,8 @@ pub use platform::{
    WasmDecorator,
    WasmTab,
 };
+
+pub use plugin_platform::PluginPlatform;
 
 #[derive(Debug, flub::Error)]
 pub enum Error {
@@ -226,6 +229,8 @@ pub const WASM_MAGIC: &[u8] = b"\0asm";
 
 #[derive(Clone, Debug)]
 pub enum PluginState {
+   /// Preserve the user's switch if an update makes this plugin compatible again.
+   Unsupported { requested: bool },
    Off,
    On,
    /// On, and its last load threw.
@@ -233,20 +238,28 @@ pub enum PluginState {
 }
 
 impl PluginState {
-   const fn from_switch(on: bool) -> Self {
-      if on { Self::On } else { Self::Off }
+   const fn requested(&self) -> bool {
+      match self {
+         Self::Unsupported { requested } => *requested,
+         state => state.is_on(),
+      }
+   }
+
+   #[must_use]
+   pub const fn supported(&self) -> bool {
+      !matches!(self, Self::Unsupported { .. })
    }
 
    #[must_use]
    pub const fn is_on(&self) -> bool {
-      !matches!(self, Self::Off)
+      matches!(self, Self::On | Self::Failed(_))
    }
 
    #[must_use]
    pub fn error(&self) -> Option<&str> {
       match self {
          Self::Failed(error) => Some(error),
-         Self::Off | Self::On => None,
+         Self::Off | Self::On | Self::Unsupported { .. } => None,
       }
    }
 }
@@ -267,6 +280,7 @@ pub struct PluginInfo {
 /// The `// @key value` lines a bundle starts with.
 #[derive(Clone, Debug, Default)]
 pub struct Header {
+   pub platform:    PluginPlatform,
    pub description: Option<String>,
    pub version:     Option<String>,
    pub author:      Option<String>,
@@ -278,6 +292,18 @@ pub struct Header {
    pub min_sunbird: Option<String>,
 }
 
+impl Header {
+   fn initial_state(&self, requested: bool) -> PluginState {
+      if !self.platform.supported() {
+         PluginState::Unsupported { requested }
+      } else if requested {
+         PluginState::On
+      } else {
+         PluginState::Off
+      }
+   }
+}
+
 impl From<&str> for Header {
    fn from(source: &str) -> Self {
       let mut header = Self::default();
@@ -286,6 +312,10 @@ impl From<&str> for Header {
             "description" => header.description = Some(value.to_owned()),
             "version" => header.version = Some(value.to_owned()),
             "author" => header.author = Some(value.to_owned()),
+            "platform" => {
+               let targets = value.split(',').map(|target| target.trim().to_owned()).collect();
+               header.platform = PluginPlatform::AnyOf(targets);
+            },
             "enabled" => header.default_off = value == "false",
             "min-sunbird" => header.min_sunbird = Some(value.to_owned()),
             _ => {},
@@ -678,14 +708,24 @@ pub fn evaluate_capture(code: &str) -> Result<String, String> {
 
 /// Turns a plugin on or off and remembers the choice across restarts.
 pub fn set_enabled(name: &str, enabled: bool) {
+   let _ = try_set_enabled(name, enabled);
+}
+
+#[derive(Debug, flub::Error)]
+pub enum ToggleError {
+   #[error("plugin not found")]
+   Missing,
+   #[error("Unsupported on this platform")]
+   Unsupported,
+}
+
+fn try_set_enabled(name: &str, enabled: bool) -> Result<(), ToggleError> {
    if let Some(host) = wasm_owner(name) {
-      host.set_enabled(name, enabled);
+      host.set_enabled(name, enabled)?;
       save_choices();
-      return;
+      return Ok(());
    }
-   if let Some(mut engine) = engine() {
-      engine.set_enabled(name, enabled);
-   }
+   engine().ok_or(ToggleError::Missing)?.set_enabled(name, enabled)
 }
 
 /// Sets one of a plugin's settings and remembers it across restarts.
@@ -786,7 +826,7 @@ pub fn save_wasm(name: &str, bytes: Vec<u8>) -> Result<(), Error> {
    let file = dir.join(format!("{name}.wasm"));
    let pending = dir.join(format!(".{name}.pending"));
    // A copy this host can't run leaves the running one in place.
-   host.check(name, &bytes).map_err(Error::Wasm)?;
+   let checked = host.check(name, &bytes).map_err(Error::Wasm)?;
    let choices = wasm::choices(&state.choices_path(), name).map_err(Error::Wasm)?;
    std::fs::create_dir_all(&dir).map_err(io_error(&dir))?;
    atomic_file::replace(&pending, &bytes).map_err(io_error(&pending))?;
@@ -795,10 +835,7 @@ pub fn save_wasm(name: &str, bytes: Vec<u8>) -> Result<(), Error> {
    if let Some(mut engine) = engine() {
       engine.hand_over(name);
    }
-   if let Err(err) = host.load(name, bytes, choices) {
-      let _ = std::fs::remove_file(&pending);
-      return Err(Error::Wasm(err));
-   }
+   host.load_checked(name, bytes, choices, checked, state.storage_path(name));
    std::fs::rename(&pending, &file).map_err(io_error(&file))?;
    let js = dir.join(format!("{name}.js"));
    if js.exists() {

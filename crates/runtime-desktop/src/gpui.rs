@@ -2368,24 +2368,23 @@ const DESKTOP_FULL: &[&str] = &[
 
 const DESKTOP_PARTIAL: &[&str] = &["hide-composer-buttons", "reviewdb"];
 
-const MOBILE_ONLY: &[&str] = &["taptap", "example"];
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DesktopCompat {
    Full,
    Partial,
-   MobileOnly,
+   Unsupported,
    Unverified,
 }
 
 impl DesktopCompat {
-   fn of(name: &str) -> Self {
-      if DESKTOP_FULL.contains(&name) {
+   fn of(name: &str, platform: &phoenix_runtime::PluginPlatform) -> Self {
+      if !platform.supported() {
+         Self::Unsupported
+      } else if !matches!(platform, phoenix_runtime::PluginPlatform::All) || DESKTOP_FULL.contains(&name)
+      {
          Self::Full
       } else if DESKTOP_PARTIAL.contains(&name) {
          Self::Partial
-      } else if MOBILE_ONLY.contains(&name) {
-         Self::MobileOnly
       } else {
          Self::Unverified
       }
@@ -2395,7 +2394,7 @@ impl DesktopCompat {
       match self {
          Self::Full => None,
          Self::Partial => Some("Partial Desktop"),
-         Self::MobileOnly => Some("Mobile Only"),
+         Self::Unsupported => Some("Unsupported"),
          Self::Unverified => Some("Unverified"),
       }
    }
@@ -2407,7 +2406,7 @@ impl DesktopCompat {
          // Warm amber
          Self::Partial => Some(([0.10, 0.85, 0.52, 0.14], [0.11, 0.92, 0.72, 1.0])),
          // Soft violet/purple — distinct from neutral buttons and red Remove
-         Self::MobileOnly => Some(([0.76, 0.72, 0.62, 0.18], [0.76, 0.86, 0.82, 1.0])),
+         Self::Unsupported => Some(([0.76, 0.72, 0.62, 0.18], [0.76, 0.86, 0.82, 1.0])),
          // Soft sky blue
          Self::Unverified => Some(([0.58, 0.78, 0.60, 0.14], [0.58, 0.88, 0.80, 1.0])),
       }
@@ -2606,15 +2605,15 @@ impl CatalogGroup {
          None => "Show All",
          Some(Self::Desktop) => "Desktop Ready",
          Some(Self::Partial) => "Partial Desktop Support",
-         Some(Self::Other) => "Mobile Only & Unverified",
+         Some(Self::Other) => "Unsupported & Unverified",
       }
    }
 
-   fn of(name: &str) -> Self {
-      match DesktopCompat::of(name) {
+   fn of(item: &Listed) -> Self {
+      match DesktopCompat::of(&item.name, &item.platform) {
          DesktopCompat::Full => Self::Desktop,
          DesktopCompat::Partial => Self::Partial,
-         DesktopCompat::MobileOnly | DesktopCompat::Unverified => Self::Other,
+         DesktopCompat::Unsupported | DesktopCompat::Unverified => Self::Other,
       }
    }
 }
@@ -2896,17 +2895,19 @@ fn plugin_card(b: &Builder, plugin: &phoenix_runtime::PluginInfo) -> RawDiv {
    if let Some(icon) = b.icon_button(svg, fallback, Action::OpenPlugin(plugin.name.clone())) {
       controls = b.push_div(controls, icon);
    }
-   controls = b.push_div(
-      controls,
-      b.switch_row(
-         &format!("sunbird-plugin-{}", plugin.name),
-         "",
-         None,
-         plugin.state.is_on(),
-         Action::TogglePlugin(plugin.name.clone()),
-      ),
-   );
-   let badge = b.compat_badge(DesktopCompat::of(&plugin.name));
+   if plugin.state.supported() {
+      controls = b.push_div(
+         controls,
+         b.switch_row(
+            &format!("sunbird-plugin-{}", plugin.name),
+            "",
+            None,
+            plugin.state.is_on(),
+            Action::TogglePlugin(plugin.name.clone()),
+         ),
+      );
+   }
+   let badge = b.compat_badge(DesktopCompat::of(&plugin.name, &plugin.header.platform));
    grid_card(b, &plugin.name, &desc, badge, controls)
 }
 
@@ -2990,7 +2991,7 @@ fn render_catalog_tab(
       .iter()
       .filter(|item| {
          ui.catalog_filter
-            .is_none_or(|group| CatalogGroup::of(&item.name) == group)
+            .is_none_or(|group| CatalogGroup::of(item) == group)
             && matches_query(&item.name, Some(&item.description), &query)
       })
       .map(|item| catalog_card(b, item, installed.contains(&item.name)))
@@ -3012,19 +3013,22 @@ fn catalog_card(b: &Builder, item: &Listed, installed: bool) -> RawDiv {
       desc.push_str(" · Note: ");
       desc.push_str(note);
    }
-   let controls = b.push_button(
-      b.h_row(0.0, false),
-      &format!("sunbird-cat-{}", item.name),
-      if installed { "Reinstall" } else { "Install" },
-      if installed {
-         BtnVariant::Secondary
-      } else {
-         BtnVariant::Primary
-      },
-      BtnSize::Small,
-      Action::InstallCatalog(item.name.clone()),
-   );
-   let badge = b.compat_badge(DesktopCompat::of(&item.name));
+   let mut controls = b.h_row(0.0, false);
+   if item.platform.supported() {
+      controls = b.push_button(
+         controls,
+         &format!("sunbird-cat-{}", item.name),
+         if installed { "Reinstall" } else { "Install" },
+         if installed {
+            BtnVariant::Secondary
+         } else {
+            BtnVariant::Primary
+         },
+         BtnSize::Small,
+         Action::InstallCatalog(item.name.clone()),
+      );
+   }
+   let badge = b.compat_badge(DesktopCompat::of(&item.name, &item.platform));
    grid_card(b, &item.name, &desc, badge, controls)
 }
 
@@ -3125,12 +3129,10 @@ fn plugin_page(name: &str) -> Option<PageModalSpec> {
          .map(|permission| permission.label());
       about.push(format!("Reaches {}", labels.collect::<Vec<_>>().join(", ")));
    }
-   match DesktopCompat::of(&plugin.name) {
+   match DesktopCompat::of(&plugin.name, &plugin.header.platform) {
       DesktopCompat::Full => {},
       DesktopCompat::Partial => about.push("Partial desktop support".to_owned()),
-      DesktopCompat::MobileOnly => {
-         about.push("Targets mobile UI; may not work on desktop".to_owned());
-      },
+      DesktopCompat::Unsupported => about.push("Unsupported on this platform".to_owned()),
       DesktopCompat::Unverified => about.push("Unverified on desktop".to_owned()),
    }
    if let Some(err) = plugin.state.error() {

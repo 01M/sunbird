@@ -1127,6 +1127,8 @@ declare namespace Phoenix {
     description: string;
     version: string;
     author: string;
+    /// Runs on any listed host. Omit to run everywhere. CPU suffixes describe the client process.
+    platform?: PluginPlatform | readonly PluginPlatform[];
     /// Stays off until the user turns it on.
     enabled?: false;
     /// Shown on the site before the user installs it.
@@ -1149,6 +1151,8 @@ declare namespace Phoenix {
   type Permission = "gateway" | "discord" | "http" | "messages" | "hooks";
 
   type Platform = "android" | "ios" | "windows" | "linux" | "macos";
+  type PluginPlatform = "mobile" | "desktop" | Platform
+    | `${Platform}-${"x86" | "arm" | "i686" | "x86_64" | "armv7" | "arm64" | "aarch64"}`;
 
   interface Bridge {
     /// Invokes a native Phoenix host module method by its `hh.jb` numeric IDs (see
