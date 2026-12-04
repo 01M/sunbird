@@ -149,3 +149,12 @@ v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-c
 
 - [x] v12 both call-site hooks working on build 2383; direct 4x setter inputs observed; subjective first increase, repeated tests confounded by timer/stock writes.
 - [ ] Verify v13 build and repeated stock/boost A/B (199 -> 200 per mode switch). Compare consistent quiet source, inspect full journal and replay. No timers in minimal mode. If unclear, measure loopback RMS; if negative despite verified updates, inspect effective coefficient fields/consumers. No additional caps.
+
+## Current milestone — audible boost demonstrated (v13)
+
+- [x] Minimal v13 Windows build and hooks ready.
+- [x] Stock -> boost A/B: developer explicitly heard louder sound, three 1.9953 -> 4.0 setter substitutions. No cap patches.
+- [ ] Verify B -> A restoration, repeat and optionally quantify quiet-source loopback RMS; compare other participant unchanged. Do not require further clamp searches unless new evidence contradicts the working mechanism.
+- [ ] Design stable participant/connection identity and lifecycle-safe mapping to the setter, including replay/reconnect/mute; no retained raw pointers as durable keys.
+- [ ] Verify user vs stream routes, extended UI mapping and independent local state, sync/persistence semantics.
+- [ ] Clean minimal native implementation with fail-closed locators, rollback/disable, tests, cross-build checks and appropriate SDK/WASM surface. Keep experimental branch checkpoint intact; no production completion claim.
