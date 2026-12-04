@@ -35,7 +35,9 @@
 - [x] Validate v5 pass-through command values: 184-event journal; stock-range values preserved, above-cap user values arrive at handoff as 200.
 - [x] Controlled v5 one-shot probe: 200 -> 400 at #0189, followed by two stock 200 commands; actual gain unverified.
 - [x] Build/start v6; all three observed duplicate commands modified 200 -> 400, expected burst timeout, no later stock command in supplied journal.
-- [ ] Establish actual audible/objective gain against stock command with unchanged source; verify restoration. Final engine receipt remains unverified.
+- [x] Record v6 subjective listening outcome: no audible increase above UI 200 despite modified handoff commands.
+- [ ] Inspect actual downstream command receiver/transport, starting from 0xaf943aa; distinguish delivery from disposal and identify float consumer. Check whether state is reread.
+- [ ] Establish objective gain and verify restoration. Final engine receipt remains unverified.
 - [ ] Complete insertion/audio-command trace; characterize receiver before permanent native-store extension.
 - [x] Inspect state-update wrapper 0x58139b0; identify descriptor dispatch call 0x62476f0.
 - [x] Inspect A/B callback metadata headers and state dispatch: first methods 0x59cc910 / 0x59cc200; actual indirect call appears to use slot +0x20.

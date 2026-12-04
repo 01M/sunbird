@@ -147,3 +147,7 @@ audio command probe: true (done; modified 3; burst timeout)
 ```
 
 All three observed duplicate commands were modified at the handoff; no later stock command is present in the supplied journal. The burst terminated with the expected timeout and count. This confirms v6 runtime behavior and successful build/installation, but not final engine receipt, durable gain or actual acoustic amplification. No subjective listening outcome or manual stock restoration was reported. The expiry does not send a restoration command. Next establish actual output change using the same source, comparing with stock 200 internal units, then explicitly restore the previous volume. No new code change or claim of unit-test execution.
+
+## v6 subjective listening outcome
+
+Developer reports no increase in audible volume above UI 200, despite the previously observed v6 three-command burst substituting internal 200 -> 400 with no later stock command in the supplied journal. This is a negative subjective result, not a calibrated measurement. It does not prove a second clamp: the command receiver, possible state reread, later commands and actual audio processing remain unresolved. Do not treat command mutation as effective amplification. No new code change.
