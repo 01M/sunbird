@@ -1609,3 +1609,7 @@ Rare displacement scans (not capped) suggest complementary queue functions near 
 ## Fourth clamp (SetParticipantGain execution)
 
 0xfae7210 nested tag 0x0b -> index 7 of 0x1705c378 -> 0xfae818c, XMM6=[R8+0x20] at 0xfae81b6. Matching participant lookup jumps from 0xfae825c to 0xfae985c. Clamp [0,2] at 0xfae985f..0xfae986f, old constant 0x13020074=2.0f32, store 0xfae9873 to [RSI-0x1bc], optional associated object lookup and call 0xfc827b0 with scalar in XMM1. v11 redirects only local MOVSS disp32 to immutable 4.0f32; lower clamp, store and other cases unchanged. No global literal modification. The cap remains raised for this experimental process even if disabled; restart stock to restore. No final PCM proof, downstream callee ABI not verified and not hooked. Signature bytes inferred from disassembly, not checked against binary yet.
+
+## After fourth cap
+
+The participant branch stores clamped gain at [rsi-0x1bc]. Calls 0xfc827b0 only if [rsi-0x140] nonzero and lookup at 0xfae988e returns nonnull. XMM1 carries gain; RCX=[returned object]+0x40. v11 trace has no visibility at this call; static patch success is not a dynamic observation. Verify the live MOVSS operand at 0xfae9867 (patched 4.0 expected), inspect 0xfc827b0 and direct callees for ABI and scalar propagation. No inference of fifth clamp from negative listening alone.

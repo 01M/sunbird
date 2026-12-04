@@ -167,3 +167,7 @@ Run `pwsh -NoProfile -File .\scripts\volume-participant-dispatch-capture.ps1` in
 ## v11 participant cap experiment
 
 Close client, back up v10 DLL, build and launch same GNU environment and original injector. Enable test and require participant cap 4x true along with prior flags. Set 100 then 200, clear inactive trace, arm, click 400 once within 15s, listen and report volumeBoostTest(true) output. Expect gain command 4; cap patch verification only, not a dynamic post-clamp trace. Cancel, restore 100, disable or restart stock. Cap patch stays installed in experimental process. Windows build/locator unverified; stop if false or unstable. Downstream call ABI not yet inspected, so no additional typed hook.
+
+## Post-v11 participant gain capture
+
+Use existing v11 (no rebuild), cancel probe and restore ordinary 100%. Run `pwsh -NoProfile -File .\scripts\volume-participant-gain-capture.ps1`. Verifies original executable and known method slot, reads live cap operand and f32 value from the actual patched instruction, validates downstream call target, disassembles 0xfc827b0 and bounded related direct calls. Output volume-participant-gain-capture.json. No hooks or gain mutations. Static capture cannot confirm dynamic call execution or scalar XMM1. Source reviewed, not Windows-tested.

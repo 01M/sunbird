@@ -124,3 +124,9 @@ v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-c
 
 - [x] Fourth clamp located in exact nested SetParticipantGain case; upper coefficient 2.0.
 - [ ] Verify v11 locator/build and compare 200 vs bounded 400 token (gain command 4), restore stock manually. If no audible difference, inspect 0xfc827b0 and use an objective quiet-source comparison; no higher gain.
+
+## v11 result
+
+- [x] Windows build and localized fourth-cap patch reported ready.
+- [x] Valid bounded 4x command test: subjective no increase.
+- [ ] Verify live cap operand and actual post-clamp application; inspect downstream method and possible absent active object/overwrite. Prefer objective quiet-source level comparison to further blind patches.
