@@ -1316,9 +1316,112 @@ Bounds: [0xaf8a65b, 0xaf8a6ee).
 
 Copies 88-byte input unchanged, appends an 8-byte helper result, passes the temporary record in R8 with adjusted context in RDX to 0xaf90686. Copies a 96-byte output into outer state and appends the second helper return. This is still a transport/construction boundary, not a confirmed engine receiver. No numeric clamp in the supplied method.
 
+## Fifteenth downstream inspection: native map update record
+
+Developer-supplied DevTools output on build 2383, 2026-12-04.
+
+### Shared mutation helper
+
+Bounds: [0x6067f70, 0x60681c1). The previously inferred R9 argument is now confirmed to be a pointer to the incoming f32. RCX is the map-like state, RDX the key-like word, XMM2 the stock default, and fifth argument an additional captured/helper word (meaning unresolved). Initial register moves preserve those arguments.
+
+```asm
++0x6067fa2 mov rbx,r9
++0x6067fa5 movaps xmm6,xmm2
++0x6067fa8 mov rdi,rdx
++0x6067fab mov rsi,rcx
++0x6067fae mov [rsp+40h],rdx
++0x6067fb3 cmp qword ptr [rcx+18h],0
+...
++0x6067fbe lea rcx,[rsi+20h]
++0x6067fc2 lea r14,[rsp+40h]
++0x6067fc7 mov rdx,r14
++0x6067fca call +0xe932538
++0x6067fcf mov rcx,rax
++0x6067fd2 shr rcx,39h
++0x6067fd6 mov r12,[rsi]
++0x6067fd9 mov rdx,[rsi+8]
+...
++0x6068011 mov [rsp+28h],rbx
+...
++0x6068043 call +0xcfef90
+...
++0x60680a8 lea rax,[r12+r14*8]
++0x60680ac movss xmm0,[rax-8]
++0x60680b1 movzx edx,byte ptr [rax-3]
+...
++0x60680e7 mov rbx,[rsp+28h]
++0x60680ec movss xmm1,[rbx]
++0x60680f0 ucomiss xmm6,xmm1
++0x60680f3 setp al
++0x60680f6 setne r11b
++0x60680fa or r11b,al
++0x60680fd mov eax,r10d
++0x6068100 or al,dl
++0x6068102 or al,r11b
++0x6068105 test al,1
++0x6068107 je +0x606812d
++0x6068109 ucomiss xmm0,xmm1
++0x606810c setnp al
++0x606810f sete r11b
++0x6068113 and r11b,al
+...
++0x606812d lea rcx,[rsp+30h]
++0x6068132 lea r8,[rsp+40h]
++0x6068137 mov rdx,rsi
++0x606813a call +0x688fc90
+...
++0x6068152 mov rax,[rsp+110h]
++0x606815a mov [rsp+30h],rax
++0x606815f movss [rsp+38h],xmm1
++0x6068165 mov [rsp+3Ch],r10b
++0x606816a mov [rsp+3Dh],dl
++0x606816e mov [rsp+3Eh],r8w
++0x6068174 lea rcx,[rsp+50h]
++0x6068179 lea r9,[rsp+30h]
++0x606817e mov rdx,rsi
++0x6068181 mov r8,rdi
++0x6068184 call +0x68c41b0
++0x6068189 mov rcx,rsi
++0x606818c call +0x60e9c30
+```
+
+This function matches the read-side map layout: control pointer +0, mask +8, count-like field +0x18, hash context +0x20, 24-byte record stride, stored f32 at record+0x10. It reads a matching entry's value and metadata, then reads incoming f32 via R9. It performs default and existing-value equality checks (including unordered comparisons) rather than upper-bound arithmetic. The default/equality paths may skip insertion or remove an entry via 0x688fc90; exact flag semantics are unclassified. Preserve them.
+
+On the update branch it forms a 16-byte record: fifth argument word at +0, unmodified incoming f32 at +8, bytes at +0xc/+0xd and word at +0xe. Passes record pointer in R9, map in RDX, key in R8 and output pointer in RCX to 0x68c41b0. Entry RSP+0x28 corresponds to current RSP+0x110 after eight pushes and allocation 0xa8. This is strong static evidence that the actual insertion/update candidate receives the new float unchanged. The final bucket write has not yet been inspected.
+
+The comparisons with 0x12c (300) and 0x12d (301) are against map+0x18, not a time or a float. They suggest a collection-size maintenance threshold (exact meaning and 0x60e9c30's role not verified); do not conflate with the independent 300-ms telemetry debounce. The entire shown body has no explicit upper-volume clamp. This does not prove that the eventual commit or insertion helper has no cap or that boosted values persist.
+
+### Shared audio transport
+
+Bounds: [0xaf90686, 0xaf906e4).
+
+```asm
++0xaf9069b mov [rbp-10h],r8
++0xaf9069f mov rsi,rdx
++0xaf906a2 mov rbx,rcx
+...
++0xaf906a9 mov rcx,rdx
++0xaf906ac call +0x48674e0
++0xaf906b2 test al,al
++0xaf906b4 je +0xaf906cc
++0xaf906b6 mov byte ptr [rbp-1],0
++0xaf906ba mov rcx,rsi
++0xaf906bd mov rdx,[rbp-10h]
++0xaf906c1 call +0xaf90f43
++0xaf906c7 mov byte ptr [rbx],0FFh
+...
++0xaf906cc push 60h
++0xaf906ce pop rcx
++0xaf906cf mov rdi,rbx
++0xaf906d2 mov rsi,[rbp-10h]
++0xaf906d6 rep movsb [rdi],[rsi]
+```
+
+Checks a context predicate, then either calls 0xaf90f43 with the command record in RDX and writes output tag 0xff, or copies 96 bytes unchanged into the output. This looks like transport readiness/ownership handling, not a proven audio-engine setter. No float arithmetic on this edge. The predicate and called helper semantics are unknown.
+
 ## Next inspection
 
-- Inspect shared state mutation helper 0x6067f70; follow R9 and f32 writes or default comparison. Establish whether the clamped setter value reaches the native map unchanged.
-- Inspect shared command transport 0xaf90686, focusing on consumption of the copied tag/float object rather than unrelated scheduling.
-- Once the write boundary is understood, prioritize a bounded, reversible local diagnostic experiment over unbounded traversal of generic wrappers. Do not change global shared constants or claim engine acceptance before measurement.
-- Runtime code unchanged; no new dynamic test or acoustic measurement.
+- Inspect insertion/update candidate 0x68c41b0, focusing on the 16-byte R9 record and the actual stored f32. Check the commit path if necessary.
+- Inspect transport target 0xaf90f43, with command record in RDX, to distinguish send/queue/drop/receiver behavior.
+- Prioritize a bounded post-clamp diagnostic experiment over following generic helpers indefinitely. Candidate numeric observation points: 0x6067f70 R9+0, 0x68c41b0 R9+8, 0xaf8a65b R8+4 when tag 0x27. These are entry argument observations, not proof of final write or actual gain. Use validated call sites, keep numeric-only logs, verify dynamic route before changing values.
+- No new dynamic test, runtime code change or audio measurement in this step.

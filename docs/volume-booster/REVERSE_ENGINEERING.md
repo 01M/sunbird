@@ -78,12 +78,16 @@ The constructor receives the 24-byte argument through R8 and copies it. The f32 
 | 0x59cbf70 | Shared nested A/B operation (calls 0x5a40333 / 0x5a3f003); constructs tag 0x27, flag, f32 |
 | 0x5a39af0 | Shared async command consumer; copies 88 bytes and calls 0xaf8a65b |
 | 0xaf8a65b | Copies 88-byte command, appends helper result, calls 0xaf90686 |
-| 0xaf90686 | Next shared command transport candidate |
+| 0xaf90686 | Context predicate; calls 0xaf90f43 or copies 96-byte record |
+| 0xaf90f43 | Next command transport helper, receives record in RDX |
 | 0x58139b0 | Generic state-update candidate; unpacks descriptor and calls 0x62476f0 |
 | 0x62476f0 | State callback dispatch candidate, uses table slot +0x20 and then state-like update helpers |
 | 0x15ae76a8 / 0x15ae7600 | A/B callback tables: slots +0x18 and +0x20 both point to respective callback 0x59cc910 / 0x59cc200 |
 | 0x59cc910 / 0x59cc200 | A/B callback methods call same mutation helper with state+0x30 / state and defaults 18 / 100 |
-| 0x6067f70 | Shared native map mutation candidate; next inspection |
+| 0x6067f70 | Shared native map update helper; reads input f32 via R9, compares defaults/existing entry and prepares record+8 unchanged |
+| 0x68c41b0 | Map insertion/update candidate; receives 16-byte record in R9 |
+| 0x688fc90 | Candidate default/entry removal path, unclassified |
+| 0x60e9c30 | Map maintenance candidate, called with map pointer |
 | 0x6aea4d0 | Candidate downstream state commit helper, not yet inspected |
 | 0x5b77810 | Immediate B path: obtains float from 0x577fc40, creates 496-byte task |
 | 0x15b0cb70 | Immediate B task vtable: drop 0x590f4c0, size 496, align 8, method 0x5a3ef20 |

@@ -19,7 +19,8 @@ Extend native user/stream controls while keeping volume independent for every ob
 ```text
 UI slider -> forward conversion -> user/stream operation [measured]
   -> async execution -> setter A/B [static, clamp to 200]
-    -> state update candidate -> native per-key volume maps [write path pending]
+    -> state update callback -> shared map update -> insertion candidate [static]
+      -> native per-key volume maps [actual bucket write / commit pending]
       -> distinct direct f32 getters [static]
       -> immediate 496-byte tasks -> shared nested operation [static, A/B]
       -> command-like object (tag 0x27, flag, f32) -> shared consumer [static]
@@ -32,7 +33,7 @@ The inverse call is a read/display path, not proof of persistence. A constructor
 
 ## Architecture preference after Vencord re-review
 
-Native state first, separate local override storage only if necessary. The two native getters exhibit distinct keyed maps and return the f32 directly with no upper clamp in the inspected code. This makes reuse plausible, but does not demonstrate writes above 200 or persistence. Avoid direct bucket writes or global changes to the shared 200 constant.
+Native state first, separate local override storage only if necessary. The two native getters exhibit distinct keyed maps and return the f32 directly with no upper clamp in the inspected code. The shared update helper now also prepares an insertion record with its input f32 unchanged, after stock default/equality checks. This strengthens the native-store-first preference, but does not demonstrate actual bucket writes above 200, subsequent commit behavior or persistence. Avoid direct bucket writes or global changes to the shared 200 constant.
 
 Investigate the normal state mutation path and immediate audio command, then choose a scoped extension that preserves:
 

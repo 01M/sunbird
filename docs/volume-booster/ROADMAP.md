@@ -27,11 +27,13 @@
 - [x] Inspect nested B and immediate A methods: both converge on 0x59cbf70, which constructs tag 0x27 / flag / f32 and calls 0x5a39af0.
 - [x] Inspect shared consumer 0x5a39af0: copies command to buffer and calls 0xaf8a65b.
 - [x] Inspect 0xaf8a65b: copies 88-byte command and calls 0xaf90686.
-- [ ] Inspect 0xaf90686 to identify actual command receiver and gain representation.
+- [x] Inspect 0xaf90686: context predicate; calls 0xaf90f43 or copies 96-byte record.
+- [ ] Inspect 0xaf90f43 and identify receiver/gain representation; prioritize bounded dynamic validation.
 - [x] Inspect state-update wrapper 0x58139b0; identify descriptor dispatch call 0x62476f0.
 - [x] Inspect A/B callback metadata headers and state dispatch: first methods 0x59cc910 / 0x59cc200; actual indirect call appears to use slot +0x20.
 - [x] Decode callback slots +0x20 and inspect A/B methods: shared mutation candidate 0x6067f70, A state offset +0x30 and default 18, B base state and default 100.
-- [ ] Inspect shared mutation helper 0x6067f70 to establish actual native map write; follow commit helper 0x6aea4d0 if needed.
+- [x] Inspect 0x6067f70: reads R9 f32, compares defaults/existing value, prepares unchanged f32 in record+8, calls 0x68c41b0; no upper clamp in shown body.
+- [ ] Inspect 0x68c41b0 to confirm actual map insertion/write; inspect commit helper 0x6aea4d0 if needed.
 - [ ] Determine common transport, actual receiver and gain representation.
 - [ ] Measure gain at engine boundary and distinguish clamp from dynamic processing.
 - [ ] Verify effective amplification objectively (quiet repeatable input, fixed output settings, no clipping).
