@@ -21,6 +21,10 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    // Cargo tracks option_env!. Normal builds install no experimental hooks.
    if option_env!("SUNBIRD_VOLUME_BOOST_TEST") != Some("1") { return; }
+   if minimal_mode() {
+      install_minimal(image, ix.image());
+      return;
+   }
    let found = match phoenix_sigs::locate::volume_boost::locate(ix.image()) {
       Ok(found) => found,
       Err(err) => return log::warn!("volume boost: {err}"),
@@ -51,6 +55,7 @@ fn ready() -> bool {
 // Only the trusted developer console calls this. Reset boosted users to
 // <=200 before disabling. This prototype does not implement persistence.
 pub fn set_test(enabled: bool) -> String {
+    if minimal_mode() { return minimal_report(enabled); }
     if !ready() {
         return "unavailable: test build or both hooks not ready".to_owned();
     }
@@ -467,6 +472,7 @@ fn probe_status() -> String {
 }
 
 pub fn audio_probe(action: String) -> String {
+   if minimal_mode() { return minimal_action(action); }
    if AUDIO_COMMAND.get().is_none() {
       return "unavailable: audio command locator/hook not ready".to_owned();
    }
@@ -619,5 +625,172 @@ mod probe_tests {
 
       let mut probe = Probe::Idle;
       assert!(probe.apply(now, STOCK).is_none());
+   }
+}
+
+// v12: independent build mode. No slider hooks, cap patches or upstream
+// command substitutions. Both known call sites forward the original ABI.
+// Only the explicit SetParticipantGain update can be substituted.
+fn minimal_mode() -> bool {
+   option_env!("SUNBIRD_VOLUME_BOOST_MINIMAL") == Some("1")
+}
+
+type ParticipantGain = unsafe extern "C" fn(*mut u8, f32);
+static MINIMAL_UPDATE: OnceLock<ParticipantGain> = OnceLock::new();
+static MINIMAL_REPLAY: OnceLock<ParticipantGain> = OnceLock::new();
+
+struct MinimalState {
+   probe: Probe,
+   // Ephemeral address equality only. Never dereference a retained address
+   // or export it. Not a stable identity; controlled single-target test.
+   target: Option<usize>,
+}
+static MINIMAL: Mutex<MinimalState> = Mutex::new(MinimalState {
+   probe: Probe::Idle, target: None,
+});
+
+fn minimal_ready() -> bool {
+   MINIMAL_UPDATE.get().is_some() && MINIMAL_REPLAY.get().is_some()
+}
+
+fn install_minimal(image: &Image<'static>, index_image: &Image<'_>) {
+   let found = match phoenix_sigs::locate::volume_boost::locate_participant_gain_calls(index_image) {
+      Ok(found) => found,
+      Err(err) => return log::warn!("volume minimal: {err}"),
+   };
+   for (at, len) in [(found.leaf,32), (found.update,5), (found.replay,5)] {
+      if image.read(at,len).is_none() || image.read(at,len) != index_image.read(at,len) {
+         return log::warn!("volume minimal: live bytes differ; not installed");
+      }
+   }
+   // SAFETY: locator verifies exact leaf and both scoped calls. The leaf
+   // consumes RCX and XMM1, returns no used value, owns no resources.
+   let Some(update) = (unsafe { crate::hook_call::<ParticipantGain>(
+      image, found.update, minimal_update as *const () as usize, "volume minimal update"
+   ) }) else { return };
+   let _ = MINIMAL_UPDATE.set(update);
+   let Some(replay) = (unsafe { crate::hook_call::<ParticipantGain>(
+      image, found.replay, minimal_replay as *const () as usize, "volume minimal replay"
+   ) }) else { return };
+   let _ = MINIMAL_REPLAY.set(replay);
+   log::info!("volume minimal: ready; stock UI and caps retained");
+}
+
+fn minimal_replacement(state: &mut MinimalState, now: Instant, context: usize, input: f32) -> f32 {
+   state.probe.expire(now);
+   if context == 0 { return input; }
+   if matches!(state.probe, Probe::Armed { .. }) && (1.99..=2.0).contains(&input) {
+      state.target = Some(context);
+   }
+   if state.target != Some(context) { return input; }
+   // Reuse bounded state machine, translating only normal stock maximum.
+   // 200 is a probe sentinel, not a gain in this method.
+   let token = if (1.99..=2.0).contains(&input) { STOCK } else { f32::NAN };
+   state.probe.apply(now, token).unwrap_or(input)
+}
+
+extern "C" fn minimal_update(context: *mut u8, input: f32) {
+   let original = MINIMAL_UPDATE.wait();
+   if !ENABLED.load(Ordering::Acquire) || !minimal_ready() || context.is_null() {
+      unsafe { original(context,input) };
+      return;
+   }
+   let sent = {
+      let mut state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
+      if ENABLED.load(Ordering::Acquire) {
+         minimal_replacement(&mut state,Instant::now(),context as usize,input)
+      } else { input }
+   };
+   record("participant update",input,Some(sent));
+   // SAFETY: scoped native caller provides the live object; leaf simply
+   // stores two f32s and returns. Read only the scalar fields already
+   // accessed by that leaf during this same call, never a retained pointer.
+   unsafe { original(context,sent) };
+   // No extra native memory reads: static leaf establishes the store,
+   // but the second multiplier and actual PCM result remain unknown.
+}
+
+extern "C" fn minimal_replay(context: *mut u8, input: f32) {
+   if ENABLED.load(Ordering::Acquire) && minimal_ready() {
+      let same = {
+         let state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
+         state.target == Some(context as usize)
+      };
+      record(if same {"participant replay selected"} else {"participant replay other"},input,None);
+   }
+   unsafe { MINIMAL_REPLAY.wait()(context,input) };
+}
+
+fn minimal_report(enabled: bool) -> String {
+   if !minimal_ready() { return "unavailable: minimal participant call locators/hooks not ready".to_owned(); }
+   if !enabled {
+      ENABLED.store(false,Ordering::Release);
+      let mut state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
+      state.probe = Probe::Idle;
+      state.target = None;
+      return "minimal disabled; restore ordinary volume manually".to_owned();
+   }
+   let mut trace = TRACE.lock().unwrap_or_else(|e| e.into_inner());
+   if !ENABLED.swap(true,Ordering::AcqRel) { trace.clear(); }
+   let status = {
+      let mut state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
+      state.probe.expire(Instant::now());
+      state.probe.describe()
+   };
+   let mut report = format!("minimal v12: stock UI 200; no cap patches\nparticipant update trace: true\nparticipant replay trace: true\nparticipant probe: {status}\n");
+   for t in trace.iter() {
+      match t.output {
+         Some(out) => report.push_str(&format!("#{:04} {}: {:.4} -> {:.4}\n",t.seq,t.stage,t.input,out)),
+         None => report.push_str(&format!("#{:04} {}: {:.4}\n",t.seq,t.stage,t.input)),
+      }
+   }
+   report
+}
+
+fn minimal_action(action: String) -> String {
+   if !minimal_ready() { return "unavailable: minimal hooks not ready".to_owned(); }
+   let mut state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
+   let now = Instant::now();
+   state.probe.expire(now);
+   match action.as_str() {
+      "status" => state.probe.describe(),
+      "cancel" => {
+         state.probe = Probe::Idle;
+         state.target = None;
+         "participant probe cancelled; restore ordinary volume manually".to_owned()
+      }
+      "clear" if !matches!(state.probe, Probe::Armed { .. } | Probe::Burst { .. }) => {
+         drop(state);
+         TRACE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+         "participant trace cleared".to_owned()
+      }
+      "arm" | "arm-half" | "arm-zero" if ENABLED.load(Ordering::Acquire) => {
+         if matches!(state.probe, Probe::Armed { .. } | Probe::Burst { .. }) {
+            return "cancel before rearming".to_owned();
+         }
+         let output = match action.as_str() { "arm-half" => 0.5, "arm-zero" => 0.0, _ => 4.0 };
+         state.target = None;
+         state.probe = Probe::Armed { until: now + ARM_WINDOW, output };
+         format!("minimal v12 armed; stock maximum -> {output}; 15s arm, 2s burst; single target only")
+      }
+      _ => "enable volumeBoostTest first; use arm, arm-half, arm-zero, cancel, clear or status".to_owned(),
+   }
+}
+
+#[cfg(test)]
+mod minimal_tests {
+   use super::*;
+   #[test]
+   fn bounded_selected_context_only() {
+      let now = Instant::now();
+      let mut state = MinimalState {
+         probe: Probe::Armed { until: now + ARM_WINDOW, output: 4.0 },
+         target: None,
+      };
+      assert_eq!(minimal_replacement(&mut state,now,1,1.0),1.0);
+      assert_eq!(minimal_replacement(&mut state,now,1,1.995262),4.0);
+      assert_eq!(minimal_replacement(&mut state,now,2,2.0),2.0);
+      assert_eq!(minimal_replacement(&mut state,now,1,2.0),4.0);
+      assert_eq!(minimal_replacement(&mut state,now+BURST_WINDOW,1,2.0),2.0);
    }
 }

@@ -522,3 +522,45 @@ pub fn locate_participant_cap(image: &Image<'_>) -> Found<ParticipantCap> {
       old_limit,new_limit,post_call,
    })
 }
+
+// Minimal experiment: verify both direct call sites in the same nested
+// participant dispatcher and the exact six-instruction scalar leaf.
+const PARTICIPANT_GAIN_LEAF: Pattern = Pattern::new(
+   "0F 57 C0 F3 0F 5F C8 F3 0F 11 89 A0 02 00 00 F3 0F 59 89 A4 02 00 00 F3 0F 11 89 98 02 00 00 C3"
+);
+const PARTICIPANT_REPLAY: Pattern = Pattern::new(
+   "F3 0F 5F 85 84 02 00 00 48 8B 0B F3 0F 10 0D ?? ?? ?? ?? F3 0F 5D C8 48 83 C1 40 E8 ?? ?? ?? ?? 90"
+);
+
+#[derive(Clone, Copy, Debug)]
+pub struct ParticipantGainCalls {
+   pub update: usize,
+   pub replay: usize,
+   pub leaf: usize,
+}
+
+pub fn locate_participant_gain_calls(image: &Image<'_>) -> Found<ParticipantGainCalls> {
+   if !matches!(image.format, Format::Pe) || image.pointer_width != 8 {
+      return Err("participant gain: requires PE64".into());
+   }
+   let candidates: Vec<_> = image.scan(PARTICIPANT_CAP).into_iter()
+      .filter_map(|at| participant_candidate(image, at)).collect();
+   let (_, _, update) = crate::one("participant gain update", &candidates)?;
+   let candidate = || -> Option<ParticipantGainCalls> {
+      let leaf = call(image, update)?;
+      if PARTICIPANT_GAIN_LEAF.find_in(image.read(leaf,32)?).as_slice() != [0] {
+         return None;
+      }
+      let (start, _) = image.function_bounds(update)?;
+      let body = entry(image, start)?;
+      let hits = PARTICIPANT_REPLAY.find_in(body);
+      let [offset] = hits.as_slice() else { return None };
+      let anchor = start.checked_add(*offset)?;
+      let limit = relative(image, anchor.checked_add(15)?)?;
+      if image.read(limit,4)? != 2.0_f32.to_le_bytes() { return None; }
+      let replay = anchor.checked_add(27)?;
+      if replay == update || call(image,replay)? != leaf { return None; }
+      Some(ParticipantGainCalls { update, replay, leaf })
+   };
+   candidate().ok_or_else(|| "participant gain: leaf or second call differs".into())
+}

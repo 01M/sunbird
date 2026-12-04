@@ -138,3 +138,9 @@ v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-c
 3. Choose bounded dynamic observation only after ABI/dataflow verification; establish actual participant association and whether native gain is applied/overwritten. Avoid logging on realtime audio threads or exporting audio/IDs.
 4. Seek minimal isolated gain mechanism on stock control path; no new cap changes without evidence. Compare quiet-source 1x/2x/4x using local loopback levels, verify restoration and independent target.
 5. Choose architecture, then persistence, sync, stream parity, API, tests and cross-build locators. No product completion claimed.
+
+## Minimal v12 checkpoint
+
+- [x] Live fourth cap 4.0 verified; downstream leaf and second caller located. Independent anchor results insufficient to prove PCM processing.
+- [ ] Build separate minimal mode and require both hooks ready. Confirm ordinary 100/200 update events, compare 4x substitution at stock 200 with same source, observe selected replay/ordinary overwrite. No extra cap patches.
+- [ ] If no audible increase despite direct update, check second multiplier/effective field consumers and controlled loopback RMS, not another speculative upstream patch. If success, simplify architecture and investigate persistent per-target identity/state.
