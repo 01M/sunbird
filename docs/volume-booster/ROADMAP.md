@@ -104,3 +104,8 @@ v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-c
 - [x] Third clamp located in concrete linear gain conversion; stock 200 and boosted 400 both produce 2.0.
 - [ ] Build and verify scoped call hook, require gain conversion trace true, test ordinary stock 200 (approximately 1.995262) versus 400 probe (original 2.0, sent 4.0), listen and manually restore. If unchanged, investigate the gain command after 0x86b2acf rather than increasing amplitude.
 - [ ] Only after audible/quantitative gain is confirmed, design general per-target native persistence and sync-safe behavior; verify stream route separately.
+
+## v9 runtime checkpoint
+
+- [x] Windows build and scoped conversion hook verified in supplied trace; three original 2.0 results replaced by 4.0.
+- [ ] Audible comparison against normal UI 200 and stock restoration. No new patch until result is known.
