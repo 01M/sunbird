@@ -115,3 +115,7 @@ The first downstream script failed on Sunbird's JavaScript interruption limit (`
 ## Task tag capture
 
 The revised downstream script decoded both roots, but silently produced no edges (likely base conversion; exact cause not established). Fixed scalar wrapping and added known call target validation. Do not rerun broad capture yet. Run `pwsh -NoProfile -File .\scripts\volume-task-capture.ps1` with existing v8 and inactive probe. Reads task dispatcher 0xf050ba7 and table index 2, walks bounded direct branch edges, captures predicate 0x8b161fa, alternate constructor caller 0x8b141b6 and up to five direct task callees. Saves partial volume-task-capture.json after each stage. No hooks, rebuild or volume interaction. Source-reviewed, Windows execution unverified; unknown branches and failures retained.
+
+## Apply dispatcher capture
+
+Run `pwsh -NoProfile -File .\scripts\volume-apply-capture.ps1` with existing test client. Reads 0x8b2b2f4, 0xaf8330b and 0x8afe59d; captures up to 12 candidate signed rel32 jump-table windows (32 entries each, targets verified against decoded instruction boundaries). Does not infer actual table index or table length. Bounded separate reads, partial report, no hooks, rebuild or volume change. Output volume-apply-capture.json. Windows execution unverified.
