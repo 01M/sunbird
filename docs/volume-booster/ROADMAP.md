@@ -74,3 +74,7 @@ Code fd9a439 (diagnostics v4) is the observed working research checkpoint. All t
 ## Handoff materials
 
 Before investigating further, consult [REPRODUCTION.md](REPRODUCTION.md) and [BINARY_EVIDENCE.md](BINARY_EVIDENCE.md). Earlier candidate searches and failed approaches are in [DISCOVERY_INDEX.md](DISCOVERY_INDEX.md) and [RESEARCH_HISTORY.md](RESEARCH_HISTORY.md). Do not restart from string discovery unless the binary has changed.
+
+## Research strategy reset
+
+Bundle receiver-side dynamic observation and independent engine-symbol reconnaissance in scripts/volume-receiver-capture.ps1. The script checks the known disk executable fingerprint, uses authenticated localhost eval/events, temporarily observes three known function entries, records idle and interaction hit counts, extracts only producer tag and finite f32 for 0x27, resolves actual receive callers and searches selected engine-side anchors. Distinct event observations are not counts; logging can saturate or be evicted. No gain changes, final receiver result, or new build. Prefer confirmed float consumption, target scope and objective audio verification before further prototype changes. Source review only; the script has not run on Windows.
