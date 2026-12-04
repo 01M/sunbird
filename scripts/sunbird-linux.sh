@@ -72,7 +72,8 @@ if [ -n "$discord" ] && [ ! -f "$discord" ]; then
    exit 1
 fi
 if [ -z "$discord" ]; then
-   discord=$(command -v discord-phoenix 2>/dev/null || true)
+   # Package 2.0.2 renamed the executable.
+   discord=$({ command -v discord-phoenix || command -v DiscordDevelopment || true; } 2>/dev/null)
 fi
 if [ -z "$discord" ]; then
    # The newest AppImage wins when an older download is still around.
@@ -83,8 +84,9 @@ if [ -z "$discord" ]; then
 fi
 if [ -z "$discord" ]; then
    cat >&2 <<EOF
-Couldn't find Discord Phoenix. Looked for discord-phoenix on PATH and for a
-Discord AppImage in $PWD, ~/Applications, ~/AppImages, ~/Downloads and ~/Desktop.
+Couldn't find Discord Phoenix. Looked for discord-phoenix and DiscordDevelopment
+on PATH and for a Discord AppImage in $PWD, ~/Applications, ~/AppImages,
+~/Downloads and ~/Desktop.
 
 Download Discord Phoenix's AppImage, then run this again with its path:
   $script /path/to/discord-desktop.AppImage
