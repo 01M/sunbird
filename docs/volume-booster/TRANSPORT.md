@@ -579,9 +579,104 @@ Both setters pass the post-clamp f32 as fifth argument (caller RSP+0x20, callee 
 
 This path is conditional; it follows locking/state lookup and a helper returning a value captured in R14D. It forwards the processed float as sixth argument, not fifth. Do not equate it with a sync path or a gain path until the callee and static metadata have been inspected. The rest of the supplied tails contain recovery/error branches and epilogues.
 
+## Eighth downstream inspection: context labels and deferred update
+
+Developer-supplied 374-line output, build 2383, 2026-12-04.
+
+### Confirmed static labels
+
+| Call site | String RVA | Length | Value |
+| --- | --- | ---: | --- |
+| 0x5b7ba26 (A) | 0x15b0cd80 | 6 | stream |
+| 0x5b7a25c (B) | 0x15ae8698 | 7 | default |
+| 0x5b7a3ae (conditional B) | 0x15b0d640 | 4 | user |
+
+These are context labels, not proof of network or local audio semantics.
+
+### Common post-clamp consumer
+
+Bounds: [0x5b7b1c0, 0x5b7b471). Selected instructions from the supplied disassembly, absolute operands normalized:
+
+```asm
++0x5b7b1e3 mov rbx,r9
++0x5b7b1e6 mov r12,r8
++0x5b7b1e9 mov r14,rdx
++0x5b7b1ec mov rsi,rcx
++0x5b7b1ef call +0x5884a90
++0x5b7b1f4 mov r15,rax
+...
++0x5b7b20f movzx eax,byte ptr [rbp+0D8h]
++0x5b7b216 movss xmm0,[rbp+0D0h]
++0x5b7b21e mov r13,[r15+18h]
++0x5b7b222 inc r13
++0x5b7b225 mov [r15+18h],r13
++0x5b7b229 mov [r15+20h],r12
++0x5b7b22d mov [r15+28h],rbx
++0x5b7b231 mov [r15+30h],r14
++0x5b7b235 movss [r15+38h],xmm0
++0x5b7b23b mov [r15+3Ch],al
+...
++0x5b7b260 mov qword ptr [rbp-50h],0
++0x5b7b268 mov dword ptr [rbp-48h],11E1A300h
+...
++0x5b7b2d7 add rax,12Ch
+...
++0x5b7b351 mov [rbp-38h],r13
+...
++0x5b7b35e mov ecx,38h
++0x5b7b363 mov edx,8
+...
++0x5b7b395 lea rcx,[module+0x15b0cd68]
++0x5b7b39c mov [rsp+28h],rcx
++0x5b7b3a1 mov qword ptr [rsp+20h],0
++0x5b7b3aa lea r9,[module+0x15b0cd48]
++0x5b7b3b1 mov rcx,rsi
++0x5b7b3b4 xor edx,edx
++0x5b7b3b6 mov r8,rax
++0x5b7b3b9 call +0x5889c30
+```
+
+The consumer stores context pointer and length at +0x20/+0x28, target-like value at +0x30, f32 at +0x38, and a byte flag at +0x3c, under a lock. A monotonically incremented counter is captured in a newly allocated 56-byte task-like object. The constants 0x11e1a300 (300,000,000) and 0x12c (300) are consistent with a 300-ms delay in nanosecond and millisecond representations. Together these suggest deferred/debounced updates. Timer units, task identity, cancellation behavior and destination have not yet been verified; the code is not proof of settings synchronization. No upper clamp visible in the inspected consumer itself.
+
+### Conditional B consumer
+
+Bounds: [0x5c6e0e0, 0x5c6e3fe). Selected instructions:
+
+```asm
++0x5c6e107 mov [rbp-40h],r9
++0x5c6e10b mov rbx,r8
++0x5c6e10e mov r14,rdx
++0x5c6e111 mov rsi,rcx
++0x5c6e114 movss xmm6,[rbp+0A8h]
++0x5c6e11c movzx edi,byte ptr [rbp+0A0h]
+...
++0x5c6e2bf mov [rbp-10h],r14
++0x5c6e2c3 mov [rbp-8],rbx
++0x5c6e2c7 mov rax,[rbp-40h]
++0x5c6e2cb mov [rbp],rax
++0x5c6e2cf mov [rbp+0Ch],dil
++0x5c6e2d3 movss [rbp+8],xmm6
++0x5c6e2d8 mov rax,[rbp+10h]
++0x5c6e2dc lea rcx,[rax+1300h]
++0x5c6e2e3 mov rdx,[rbp-28h]
++0x5c6e2e7 mov [rsp+30h],r12
++0x5c6e2ec mov [rsp+28h],r13
++0x5c6e2f1 mov rax,[rbp-38h]
++0x5c6e2f5 mov [rsp+20h],rax
++0x5c6e2fa mov r9,r15
++0x5c6e2fd call +0xbe2b1f0
+...
++0x5c6e330 call +0x5c742b0
+```
+
+Packs a 32-byte local record with label pointer/length, target-like value, f32 at +0x18 relative to the record at rbp-0x10, and byte at +0x1c. Passes its address as sixth argument to 0xbe2b1f0 under a lock. No upper clamp identified in this packing path. The destination's role is not yet known.
+
+### Research decision
+
+Avoid spending more iterations on generic scheduling/locking functions. Inspect the two setter-specific calls immediately preceding the common deferred consumer (0x5b77810, 0x5b78950), and inspect the deferred task metadata 0x15b0cd48. If it is a trait table, recover the execution method. This should distinguish the immediate volume path from the deferred path before making any change. An additional lead is 0xbe2b1f0. Do not treat label names as proof of semantics.
+
 ## Next inspection
 
-- Inspect common consumer 0x5b7b1c0 and additional B consumer 0x5c6e0e0; read static pointer/length pairs at 0x15b0cd80 (6), 0x15ae8698 (7), 0x15b0d640 (4). These may label command types; not yet decoded.
-- Establish where the post-clamp float is used for local gain versus settings, sync or telemetry. No direct account writes or changes to shared constants.
-- Use a scoped diagnostic at the appropriate call edge if the ABI is confirmed. Preserve snap behavior, stock lower bound, finite-value handling and stock behavior when disabled. No setter patch yet.
-- Dynamic post-clamp measurement and effective acoustic gain remain outstanding.
+- Disassemble 0x5b77810 and 0x5b78950 and read 32 bytes at 0x15b0cd48; check for size 56 and a code pointer, but do not assume a vtable.
+- Identify the actual immediate/local gain path and deferred operation destination. If the task is generic, prefer narrow call-edge diagnostics over more allocator/scheduler analysis.
+- Validate a scoped post-clamp numeric trace; preserve stock sync behavior if applicable. No new runtime modifications or objective audio measurements in this step.
