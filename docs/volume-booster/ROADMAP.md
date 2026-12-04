@@ -19,7 +19,8 @@
 - [x] Inspect stream method 0xdcc9f50 and user conversion 0xdc7a4a9; identify stream f32 call 0x31cadc4 and user metadata 0x16bffbf0.
 - [x] Decode user metadata and inspect 0x31cadc4: user method 0xdcb26a0, stream tail targets 0x5b7b5a0 / 0x5b79dc0.
 - [x] Inspect user method and both stream tail targets: shared setter B 0x5b79dc0, alternate A 0x5b7b5a0, both clamp finite volume to [0, 200] on the inspected branch.
-- [ ] Inspect remaining tails and conditional substitution constants; identify post-clamp call and distinguish local gain from settings/sync.
+- [x] Inspect remaining tails and substitution constants: snap references 54.2033208 -> 18 and 100 -> 100; common consumer 0x5b7b1c0, conditional B consumer 0x5c6e0e0.
+- [ ] Classify both post-clamp consumers and their static labels; distinguish local gain from settings/sync before designing the scoped extension.
 - [ ] Determine common transport, actual receiver and gain representation.
 - [ ] Measure gain at engine boundary and distinguish clamp from dynamic processing.
 - [ ] Verify effective amplification objectively (quiet repeatable input, fixed output settings, no clipping).

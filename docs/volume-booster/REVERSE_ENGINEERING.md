@@ -69,6 +69,8 @@ The constructor receives the 24-byte argument through R8 and copies it. The f32 
 | 0x31cadc4 | Stream flag-based dispatcher; forwards XMM3 unchanged |
 | 0x5b7b5a0 | Stream nonzero flag setter; clamps finite volume to [0, 200] at 0x5b7b6f6–0x5b7b702 |
 | 0x5b79dc0 | Shared user/stream zero flag setter; clamps finite volume to [0, 200] at 0x5b79f16–0x5b79f22 |
+| 0x5b7b1c0 | Common post-clamp consumer, fifth argument f32; role pending |
+| 0x5c6e0e0 | Conditional B-only consumer, sixth argument f32; role pending |
 
 Source file recovered: discord-desktop-voice/src/voice/stream_volume.rs. Stream constructor passes the 24-byte argument to its helper; volume at +0x10 moves to +0x18 in the copied structure. Measured stream helper argument matches forward output up to 323.5937. Queue functions store and copy f32 unchanged in the analyzed branches, but the complete queue-to-engine path is not dynamically confirmed.
 

@@ -518,9 +518,70 @@ Near the end of the supplied excerpts:
 
 The 250-instruction cap stopped both excerpts before their final calls. Do not infer the final destination or ABI from this truncated output. The stack argument is an attractive candidate for post-clamp instrumentation once the full call is known.
 
+## Seventh downstream inspection: clamp output and snap constants
+
+Developer-supplied bounded tails and original static bytes, build 2383.
+
+### Constants
+
+| RVA | Raw little-endian bytes | Decoded |
+| --- | --- | --- |
+| 0x130200f4 | 00 00 48 43 | f32 200 |
+| 0x15ae6ab0 | 4b e9 7e 6a 06 1a 4b 40 | f64 54.20332080075112 |
+| 0x13033f40 | 00 00 90 41 | f32 18 |
+| 0x130f6880 | 00 00 00 00 00 00 59 40 | f64 100 |
+| 0x13017a54 | 00 00 c8 42 | f32 100 |
+
+The earlier comparison/substitution code is consistent with snap-to-reference behavior: A snaps to 18 when the inverse coordinate is within 1 of 54.20332080075112; B snaps to 100 near inverse coordinate 100. The observed v4 inverse event 18 -> 54.2033 corroborates the A reference. Preserve this stock behavior. These constants are not additional upper caps.
+
+### Common post-clamp call
+
+```asm
++0x5b7ba04 call +0x5b78950
++0x5b7ba09 mov [rsp+28h],bl
++0x5b7ba0d movss [rsp+20h],xmm6
++0x5b7ba13 lea r8,[module+0x15b0cd80]
++0x5b7ba1a mov r9d,6
++0x5b7ba20 mov rcx,rdi
++0x5b7ba23 mov rdx,rsi
++0x5b7ba26 call +0x5b7b1c0
++0x5b7ba2b movaps xmm6,[rbp+5B0h]
+...
++0x5b7ba45 ret
+
++0x5b7a233 call +0x5b77810
++0x5b7a238 movzx eax,byte ptr [rbp+5B7h]
++0x5b7a23f mov [rsp+28h],al
++0x5b7a243 movss [rsp+20h],xmm6
++0x5b7a249 lea r8,[module+0x15ae8698]
++0x5b7a250 mov r9d,7
++0x5b7a256 mov rcx,rdi
++0x5b7a259 mov rdx,rsi
++0x5b7a25c call +0x5b7b1c0
+```
+
+Both setters pass the post-clamp f32 as fifth argument (caller RSP+0x20, callee entry RSP+0x28) and a byte as sixth argument. RCX/RDX carry original context and target-like value; R8/R9 look like a static pointer/length pair (6 and 7 respectively), not yet decoded. Their roles are not established. The early bypass branches in A/B jump directly to their respective epilogues at 0x5b7ba2b / 0x5b7a3b3, skipping clamp and these calls.
+
+### Additional B-only post-clamp consumer
+
+```asm
++0x5b7a390 movss [rsp+28h],xmm6
++0x5b7a396 mov [rsp+20h],r14b
++0x5b7a39b lea rdx,[module+0x15b0d640]
++0x5b7a3a2 mov r8d,4
++0x5b7a3a8 mov rcx,rdi
++0x5b7a3ab mov r9,rsi
++0x5b7a3ae call +0x5c6e0e0
++0x5b7a3b3 movaps xmm6,[rbp+5C0h]
+...
++0x5b7a3cd ret
+```
+
+This path is conditional; it follows locking/state lookup and a helper returning a value captured in R14D. It forwards the processed float as sixth argument, not fifth. Do not equate it with a sync path or a gain path until the callee and static metadata have been inspected. The rest of the supplied tails contain recovery/error branches and epilogues.
+
 ## Next inspection
 
-- Re-read shared cap and the conditional substitution constants as f32/f64 to establish the normal-value snap behavior.
-- Read remaining bounded tails from 0x5b7ba04 and 0x5b7a233 through the known function ends. Identify the call receiving the stack float and check early bypass branches.
-- Determine whether the downstream path is local gain, settings/sync, or both. Preserve stock sync range if required; do not globally replace the shared 200 constant.
-- Design scoped diagnostics for pre/post-clamp values before changing the setter. Actual output amplification and persistence still need validation.
+- Inspect common consumer 0x5b7b1c0 and additional B consumer 0x5c6e0e0; read static pointer/length pairs at 0x15b0cd80 (6), 0x15ae8698 (7), 0x15b0d640 (4). These may label command types; not yet decoded.
+- Establish where the post-clamp float is used for local gain versus settings, sync or telemetry. No direct account writes or changes to shared constants.
+- Use a scoped diagnostic at the appropriate call edge if the ABI is confirmed. Preserve snap behavior, stock lower bound, finite-value handling and stock behavior when disabled. No setter patch yet.
+- Dynamic post-clamp measurement and effective acoustic gain remain outstanding.
