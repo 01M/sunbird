@@ -27,86 +27,159 @@ function Invoke-NativeJson([string]$Code) {
     return ,$decoded
 }
 
-# Static-only capture of both verified post-clamp call targets.
-Write-Host 'Reading downstream volume consumers'
-$report = Invoke-NativeJson @'
-(() => {
-    const n=phoenix.native;
-    const base=parseInt(n.base,16),rva=x=>"+0x"+x.toString(16);
-    const addr=l=>parseInt(l.split(" ")[0],16);
-    const seen=new Set(),results=[],edges=[];
-    const roots=["+0xaf8d06b","+0x8b2bb90"];
-    const queue=roots.map(at=>({at,depth:0}));
-    const maxFunctions=28;
-    let budget=12000;
-    while(queue.length&&results.length<maxFunctions&&budget>0){
-        const {at,depth}=queue.shift();
-        const bounds=n.fn(at);
-        const start=bounds?bounds[0]:at;
-        if(seen.has(start))continue;
-        seen.add(start);
-        const end=bounds?parseInt(bounds[1],16):Infinity;
-        let cursor=parseInt(start,16),code=[],complete=false;
-        const maxChunks=depth===0?16:depth===1?4:2;
-        for(let i=0;i<maxChunks&&cursor<end&&budget>0;i++){
-            const chunk=n.dis(rva(cursor),bounds?500:12);
-            if(!chunk.length)break;
-            const inside=chunk.filter(x=>addr(x)<end);
-            if(!bounds){code.push(...inside);break;}
-            if(inside.length<chunk.length){code.push(...inside);complete=true;break;}
-            const last=addr(chunk[chunk.length-1]);
-            if(last<=cursor)break;
-            code.push(...chunk.slice(0,-1));cursor=last;
+# Each eval performs at most one short native operation. Traverse and
+# analyze in PowerShell, not inside Sunbird's time-limited JS interpreter.
+function Get-Address([string]$Value) {
+    return [Convert]::ToInt64(($Value -replace '^\+?0x','' -replace 'h$',''),16)
+}
+function Get-Rva([long]$Value) { '+0x{0:x}' -f $Value }
+function Get-LineAddress([string]$Line) {
+    Get-Address (($Line -split '\s+',2)[0])
+}
+
+$base = Get-Address (Invoke-NativeJson 'phoenix.native.base')
+$roots = @('+0xaf8d06b','+0x8b2bb90')
+$queue = [System.Collections.Generic.Queue[object]]::new()
+$scheduled = [System.Collections.Generic.HashSet[string]]::new()
+$seen = [System.Collections.Generic.HashSet[string]]::new()
+$results = [System.Collections.Generic.List[object]]::new()
+$edges = [System.Collections.Generic.List[object]]::new()
+$issues = [System.Collections.Generic.List[object]]::new()
+$constantCache = @{}
+foreach ($at in $roots) {
+    $queue.Enqueue(@{at=$at;depth=0})
+    [void]$scheduled.Add($at)
+}
+$budget = 12000
+$output = Join-Path (Get-Location) 'volume-downstream-capture.json'
+function Save-Report {
+    $report = [ordered]@{
+        roots=$roots
+        functions=$results.ToArray()
+        edges=$edges.ToArray()
+        pending=$queue.ToArray()
+        issues=$issues.ToArray()
+        remainingBudget=$budget
+        limitations='Bounded static decode only; float-nearby call ranking is heuristic. No runtime execution, mutation, target identity, or gain proof. Failed or truncated functions are explicitly marked.'
+    }
+    $report | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
+    Move-Item -LiteralPath "$output.tmp" -Destination $output -Force
+}
+
+while ($queue.Count -gt 0 -and $results.Count -lt 28 -and $budget -gt 0) {
+    $job = $queue.Dequeue()
+    $at = [string]$job.at
+    $depth = [int]$job.depth
+    Write-Host ('Function {0}/28: {1} (depth {2})' -f ($results.Count+1),$at,$depth)
+    try {
+        $bounds = Invoke-NativeJson "phoenix.native.fn('$at') || null"
+        $known = $null -ne $bounds -and $bounds.Count -eq 2
+        $start = if ($known) { [string]$bounds[0] } else { $at }
+        if (-not $seen.Add($start)) { continue }
+        $begin = Get-Address $start
+        $end = if ($known) { Get-Address $bounds[1] } else { [long]::MaxValue }
+        $cursor = $begin
+        $code = [System.Collections.Generic.List[string]]::new()
+        $complete = $false
+        $decodeError = $null
+        $cap = [Math]::Min($budget, $(if($depth -eq 0){8000}elseif($depth -eq 1){2000}else{1000}))
+        while ($cursor -lt $end -and $code.Count -lt $cap) {
+            $requestAt = Get-Rva $cursor
+            $count = if($known){[Math]::Min(150,$cap-$code.Count+1)}else{12}
+            $chunk = $null
+            # Interruption of a single read can be retried with a smaller
+            # request. Any other error is retained rather than hidden.
+            foreach ($size in @($count, [Math]::Min($count,50), [Math]::Min($count,12)) | Select-Object -Unique) {
+                try {
+                    $chunk = Invoke-NativeJson "phoenix.native.dis('$requestAt',$size)"
+                    $decodeError = $null
+                    break
+                } catch {
+                    $decodeError = $_.Exception.Message
+                    if ($decodeError -notmatch 'interrupted') { break }
+                }
+            }
+            if ($decodeError -or -not $chunk -or $chunk.Count -eq 0) { break }
+            $lines = @($chunk | Where-Object { (Get-LineAddress $_) -lt $end })
+            if (-not $known) {
+                foreach($line in $lines){$code.Add($line)}
+                break
+            }
+            if ($lines.Count -lt $chunk.Count) {
+                foreach($line in $lines){$code.Add($line)}
+                $complete = $true
+                break
+            }
+            $last = Get-LineAddress $lines[-1]
+            if ($last -le $cursor) {
+                $decodeError = 'No forward progress in disassembly'
+                break
+            }
+            # Last instruction becomes first of next chunk, not a byte guess.
+            for($i=0;$i -lt $lines.Count-1;$i++){$code.Add($lines[$i])}
+            $cursor = $last
         }
-        budget-=code.length;
-        const calls=[];
-        for(let i=0;i<code.length;i++){
-            const l=code[i];
-            const m=l.match(/^\+0x[0-9a-f]+\s+(call|jmp)\s+(?:short\s+)?([0-9a-f]{8,16})h\b/i);
-            if(!m)continue;
-            const target=parseInt(m[2],16)-base;
-            if(target<0||target>=0x20000000)continue;
-            if(m[1]==="jmp"&&target>=parseInt(start,16)&&target<end)continue;
-            const dst=rva(target);
-            const context=code.slice(Math.max(0,i-12),i+3);
-            // Rank by nearby float/volume field transport; this is a heuristic,
-            // not dataflow proof. Always include all direct root call metadata.
-            const float=context.some(x=>/\b(?:movss|movaps\s+xmm[0-3],xmm[4-9]|movd\s+xmm|mulss|divss|minss|maxss|cvtss2sd)\b/i.test(x));
-            const item={site:l.split(" ")[0],target:dst,kind:m[1],floatNearby:float,context};
-            calls.push(item);
-            edges.push({from:start,to:dst,site:item.site,depth,floatNearby:float});
+        $budget -= $code.Count
+        $calls = [System.Collections.Generic.List[object]]::new()
+        $hints = [System.Collections.Generic.List[string]]::new()
+        $constants = [System.Collections.Generic.List[object]]::new()
+        for($i=0;$i -lt $code.Count;$i++){
+            $l = $code[$i]
+            $scalar = $l -match '\b(?:minss|maxss|minsd|maxsd|mulss|mulsd|divss|divsd|ucomiss|comiss|cvtss2sd|cvtsd2ss)\b'
+            if($scalar){$hints.Add($l)}
+            if(($scalar -or $l -match '\bmovs[sd]\s+xmm\d+,\[') -and $l -match '\[([0-9a-f]{8,16})h\]'){
+                $dst = (Get-Address $Matches[1]) - $base
+                if($dst -ge 0 -and $dst -lt 0x20000000){
+                    $size = if($l -match '\b(?:movsd|minsd|maxsd|mulsd|divsd)\b'){8}else{4}
+                    $rva = Get-Rva $dst
+                    $key = "$rva/$size"
+                    if(-not $constantCache.ContainsKey($key)){
+                        try {
+                            $raw = Invoke-NativeJson "phoenix.native.read('$rva',$size)"
+                            $bytes = [byte[]]($raw.Trim() -split '\s+' | ForEach-Object {[Convert]::ToByte($_,16)})
+                            if($bytes.Length -ne $size){throw 'Unexpected constant length'}
+                            $value = if($size -eq 8){[BitConverter]::ToDouble($bytes,0)}else{[BitConverter]::ToSingle($bytes,0)}
+                            $constantCache[$key] = @{raw=$raw;value=if([double]::IsFinite($value)){$value}else{$null}}
+                        } catch {
+                            $constantCache[$key] = @{raw=$null;value=$null;error=$_.Exception.Message}
+                        }
+                    }
+                    $c = $constantCache[$key]
+                    $constants.Add(@{site=($l -split '\s+',2)[0];at=$rva;raw=$c.raw;value=$c.value;error=$c.error})
+                }
+            }
+            if($l -notmatch '^\+0x[0-9a-f]+\s+(call|jmp)\s+(?:short\s+)?([0-9a-f]{8,16})h\b'){continue}
+            $kind = $Matches[1]
+            $dst = (Get-Address $Matches[2]) - $base
+            if($dst -lt 0 -or $dst -ge 0x20000000){continue}
+            if($kind -eq 'jmp' -and $dst -ge $begin -and $dst -lt $end){continue}
+            $target = Get-Rva $dst
+            $context = @($code.GetRange([Math]::Max(0,$i-12), [Math]::Min($code.Count-1,$i+2)-[Math]::Max(0,$i-12)+1))
+            $float = [bool]($context -match '\b(?:movss|movaps\s+xmm[0-3],xmm[4-9]|movd\s+xmm|mulss|divss|minss|maxss|cvtss2sd)\b')
+            $site = ($l -split '\s+',2)[0]
+            $calls.Add(@{site=$site;target=$target;kind=$kind;floatNearby=$float;context=$context})
+            $edges.Add(@{from=$start;to=$target;site=$site;depth=$depth;floatNearby=$float})
         }
-        const hints=code.filter(l=>/\b(?:minss|maxss|minsd|maxsd|mulss|mulsd|divss|divsd|ucomiss|comiss|cvtss2sd|cvtsd2ss)\b/i.test(l));
-        const constants=[];
-        for(const l of hints.concat(code.filter(x=>/\bmovs[sd]\s+xmm\d+,\[/i.test(x)))){
-            const m=l.match(/\[([0-9a-f]{8,16})h\]/i);
-            if(!m)continue;
-            const dst=parseInt(m[1],16)-base;
-            if(dst<0||dst>=0x20000000)continue;
-            const size=/\b(?:movsd|minsd|maxsd|mulsd|divsd)\b/i.test(l)?8:4;
-            const raw=n.read(rva(dst),size);
-            if(!raw)continue;
-            const bytes=raw.trim().split(/\s+/).map(x=>parseInt(x,16));
-            if(bytes.length!==size)continue;
-            const view=new DataView(Uint8Array.from(bytes).buffer);
-            const value=size===8?view.getFloat64(0,true):view.getFloat32(0,true);
-            constants.push({site:l.split(" ")[0],at:rva(dst),raw,value:Number.isFinite(value)?value:null});
+        $refs = $null
+        if($depth -eq 0){
+            try { $refs = Invoke-NativeJson "phoenix.native.refs('$start')" }
+            catch { $issues.Add(@{at=$start;stage='refs';error=$_.Exception.Message}) }
         }
-        const refs=depth===0?n.refs(start):null;
-        results.push({at:start,depth,bounds:bounds||null,complete,code,calls,hints,constants,refs});
-        if(depth<2){
-            const ordered=calls.slice().sort((a,b)=>Number(b.floatNearby)-Number(a.floatNearby));
-            for(const call of ordered){
-                if(depth===1&&!call.floatNearby)continue;
-                if(!seen.has(call.target)&&!queue.some(q=>q.at===call.target))
-                    queue.push({at:call.target,depth:depth+1});
+        $results.Add(@{at=$start;depth=$depth;bounds=$bounds;complete=$complete;code=$code.ToArray();calls=$calls.ToArray();hints=$hints.ToArray();constants=$constants.ToArray();refs=$refs;decodeError=$decodeError})
+        if($depth -lt 2){
+            foreach($call in ($calls | Sort-Object -Property @{Expression={$_.floatNearby};Descending=$true})){
+                if($depth -eq 1 -and -not $call.floatNearby){continue}
+                if($scheduled.Add([string]$call.target)){
+                    $queue.Enqueue(@{at=$call.target;depth=$depth+1})
+                }
             }
         }
+        Write-Host ('  {0} instructions; complete={1}' -f $code.Count,$complete)
+    } catch {
+        $issues.Add(@{at=$at;stage='function';error=$_.Exception.Message})
+        Write-Warning "Skipped $at : $($_.Exception.Message)"
     }
-    return {roots,functions:results,edges,pending:queue,
-        limitations:"Bounded static decode only; float-nearby call ranking is heuristic. No runtime execution, mutation, target identity, or gain proof."};
-})()
-'@
-$output = Join-Path (Get-Location) 'volume-downstream-capture.json'
-$report | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $output -Encoding utf8
+    Save-Report
+}
+Save-Report
 Write-Host "Report: $output"

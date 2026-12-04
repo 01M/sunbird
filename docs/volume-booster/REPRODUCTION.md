@@ -107,3 +107,7 @@ Build and launch using v7 procedure, preserve v7 DLL separately before rebuildin
 ## Downstream static capture
 
 Run `pwsh -NoProfile -File .\scripts\volume-downstream-capture.ps1` with existing v8 client, probe cancelled and stock volume restored. No rebuild or interaction needed. Reads both known downstream consumers and up to 28 bounded functions, including direct callees and float-nearby second-level candidates. Saves volume-downstream-capture.json. No hooks, modifications, raw event data or tokens exported. Static read only; Windows execution not yet verified. Completeness flags, pending queue and function budget must be respected.
+
+### Downstream capture revision
+
+The first downstream script failed on Sunbird's JavaScript interruption limit (`Error: interrupted` during filter). No new report was produced by that run. Replaced monolithic eval with short per-operation calls and PowerShell-side traversal/analysis. Disassembly requests use at most 150 instructions, retry interrupted reads at 50/12, and preserve partial output and errors after each function. Root references remain separate best-effort calls. Same 28-function/12000-instruction overall budget and read-only scope. No Rust/DLL change or rebuild. Revised script is source-reviewed, not executed on Windows yet.
