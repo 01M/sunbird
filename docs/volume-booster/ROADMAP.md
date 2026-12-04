@@ -84,3 +84,7 @@ Bundle receiver-side dynamic observation and independent engine-symbol reconnais
 - [x] Resolve outer tag 0x34 and nested tag 0x27, locate second [0,200] clamp in receiver 0x8b15f3f.
 - [ ] Validate v7 locator/patch installation, repeat controlled v6 listening test with receiver cap 400, restore stock manually. If still negative, trace the two post-clamp consumers (0xaf8d06b and 0x8b2bb90); do not infer final gain.
 - [ ] Verify numeric gain and independent target semantics before considering permanent native-store implementation.
+
+## v8 diagnostic decision
+
+v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-clamp call (fourth f32) traces, preserving existing receiver cap and bounded upstream probe. Require both diagnostic hooks and cap installation before arming. New arm-zero replaces stock 200 with zero through the same bounded probe; compare against normal slider zero and restore manually. This is a causal control, not a new amplification patch. If zero reaches the post-clamp call and does not attenuate, investigate application/alternative routing; if zero attenuates and 400 arrives, investigate downstream range or audio processing. Traces are global and not identity-correlated; isolate a single consenting target/test source. Second downstream task call remains uninstrumented pending ABI verification. Rust code and signatures not compiled/tested on Windows yet.

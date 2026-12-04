@@ -266,9 +266,11 @@ pub struct ReceiverClamp {
    pub patch: super::CodePatch,
    pub old_limit: usize,
    pub new_limit: usize,
+   pub receiver_call: usize,
+   pub post_clamp_call: usize,
 }
 
-fn receiver_candidate(image: &Image<'_>, anchor: usize) -> Option<(usize, usize)> {
+fn receiver_candidate(image: &Image<'_>, anchor: usize) -> Option<(usize, usize, usize, usize)> {
    let (start, end) = image.function_bounds(anchor)?;
    let site = anchor.checked_add(35)?;
    if start > anchor || site.checked_add(6)? > end { return None; }
@@ -286,7 +288,21 @@ fn receiver_candidate(image: &Image<'_>, anchor: usize) -> Option<(usize, usize)
    let disp = guard.checked_add(28)?;
    let old_limit = relative(image, disp)?;
    if image.read(old_limit, 4)? != 200.0_f32.to_le_bytes() { return None; }
-   Some((disp, old_limit))
+   // Validate the observed Win64 post-clamp call, including the argument
+   // register setup and EAX result consumption. Search only this callee.
+   let mut post_sites = Vec::new();
+   for (i, w) in body.windows(19).enumerate() {
+      if i <= *offset { continue; }
+      let moves = (w[..3] == [0x48, 0x89, 0xf1] || w[..3] == [0x48, 0x8b, 0xce])
+         && (w[3..6] == [0x48, 0x89, 0xfa] || w[3..6] == [0x48, 0x8b, 0xd7])
+         && (w[6..9] == [0x45, 0x89, 0xe8] || w[6..9] == [0x45, 0x8b, 0xc5])
+         && (w[9..12] == [0x0f, 0x28, 0xde] || w[9..12] == [0x0f, 0x29, 0xf3]);
+      if !moves || (w[17..19] != [0x89, 0xc6] && w[17..19] != [0x8b, 0xf0]) { continue; }
+      let post = target.checked_add(i)?.checked_add(12)?;
+      if call(image, post).is_some() { post_sites.push(post); }
+   }
+   let [post] = post_sites.as_slice() else { return None };
+   Some((disp, old_limit, site, *post))
 }
 
 /// Research-only localized redirection. The 400.0 bytes are read from
@@ -301,7 +317,7 @@ pub fn locate_receiver_clamp(image: &Image<'_>) -> Found<ReceiverClamp> {
       .filter_map(|anchor| receiver_candidate(image, anchor)).collect();
    candidates.sort_unstable();
    candidates.dedup();
-   let (site, old_limit) = match candidates.as_slice() {
+   let (site, old_limit, receiver_call, post_clamp_call) = match candidates.as_slice() {
       [only] => *only,
       _ => return Err(format!("receiver clamp: expected one validated site, got {}", candidates.len()).into()),
    };
@@ -327,6 +343,6 @@ pub fn locate_receiver_clamp(image: &Image<'_>) -> Found<ReceiverClamp> {
       .and_then(|b| b.try_into().ok()).ok_or("receiver clamp: missing shipped displacement")?;
    Ok(ReceiverClamp {
       patch: super::CodePatch { site, len: 4, shipped, patched: delta.to_le_bytes() },
-      old_limit, new_limit,
+      old_limit, new_limit, receiver_call, post_clamp_call,
    })
 }

@@ -71,6 +71,7 @@ pub fn set_test(enabled: bool) -> String {
     ));
     report.push_str(&format!("audio command probe: {} ({})\n", AUDIO_COMMAND.get().is_some(), probe_status()));
     report.push_str(&format!("receiver cap 400: {}\n", RECEIVER_CAP_READY.load(Ordering::Acquire)));
+    report.push_str(&format!("receiver input trace: {}\nreceiver post-clamp trace: {}\n", RECEIVER_INPUT.get().is_some(), RECEIVER_POST.get().is_some()));
     for t in trace.iter() {
         match t.output {
             Some(out) => report.push_str(&format!("#{:04} {}: {:.4} -> {:.4}\n", t.seq, t.stage, t.input, out)),
@@ -233,6 +234,25 @@ static AUDIO_COMMAND: OnceLock<AudioCommand> = OnceLock::new();
 const PROBE_VOLUME: f32 = 400.0;
 static RECEIVER_CAP_READY: AtomicBool = AtomicBool::new(false);
 
+// Win64 positional ABI as observed at the scoped call sites.
+// Receiver returns its explicit output pointer; post-clamp call's EAX is
+// consumed as a 32-bit result by the original caller.
+type ReceiverInput = unsafe extern "C" fn(*mut u8, *mut u8, usize, usize, u8, f32) -> *mut u8;
+type ReceiverPost = unsafe extern "C" fn(*mut u8, *mut u8, u32, f32) -> u32;
+static RECEIVER_INPUT: OnceLock<ReceiverInput> = OnceLock::new();
+static RECEIVER_POST: OnceLock<ReceiverPost> = OnceLock::new();
+
+extern "C" fn receiver_input(out: *mut u8, context: *mut u8, a: usize, b: usize, flag: u8, volume: f32) -> *mut u8 {
+   record("receiver input", volume, None);
+   unsafe { RECEIVER_INPUT.wait()(out, context, a, b, flag, volume) }
+}
+
+extern "C" fn receiver_post(context: *mut u8, key: *mut u8, flag: u32, volume: f32) -> u32 {
+   record("receiver post clamp", volume, None);
+   unsafe { RECEIVER_POST.wait()(context, key, flag, volume) }
+}
+
+
 // v7 changes one receiver-side RIP-relative displacement before Discord
 // threads run. The new cap is effective for this receiver throughout this
 // experimental process; the upstream bounded probe remains explicitly armed.
@@ -247,10 +267,23 @@ fn install_receiver_clamp(image: &Image<'static>, index_image: &Image<'_>) {
       || image.read(found.new_limit, 4) != Some(PROBE_VOLUME.to_le_bytes().as_slice()) {
       return log::warn!("volume boost receiver cap: live bytes differ; not installed");
    }
+   // Hook only the validated call sites. Do not retain or export identity
+   // pointers. If either trace cannot be installed, do not enable the cap.
+   let Some(input) = (unsafe { crate::hook_call::<ReceiverInput>(
+      image, found.receiver_call, receiver_input as *const () as usize, "volume receiver input trace"
+   ) }) else { return };
+   let _ = RECEIVER_INPUT.set(input);
+   let Some(post) = (unsafe { crate::hook_call::<ReceiverPost>(
+      image, found.post_clamp_call, receiver_post as *const () as usize, "volume receiver post-clamp trace"
+   ) }) else { return };
+   let _ = RECEIVER_POST.set(post);
    // SAFETY: startup only, before Discord worker threads execute this site.
    // The instruction opcode, finite check and lower clamp stay unchanged.
    match unsafe { phoenix_sigs::locate::apply_all(image, &[found.patch], true) } {
       Ok(()) => {
+         if image.read(found.patch.site, 4) != Some(found.patch.patched.as_slice()) {
+            return log::warn!("volume boost receiver cap: post-write verification failed");
+         }
          RECEIVER_CAP_READY.store(true, Ordering::Release);
          log::info!("volume boost receiver cap: 200 -> 400 at one validated receiver site");
       }
@@ -265,8 +298,8 @@ const MAX_COMMANDS: u8 = 16;
 #[derive(Clone, Copy, Debug)]
 enum Probe {
    Idle,
-   Armed { until: Instant },
-   Burst { until: Instant, count: u8 },
+   Armed { until: Instant, output: f32 },
+   Burst { until: Instant, count: u8, output: f32 },
    Done { count: u8, reason: &'static str },
 }
 
@@ -275,46 +308,46 @@ static PROBE: Mutex<Probe> = Mutex::new(Probe::Idle);
 impl Probe {
    fn expire(&mut self, now: Instant) {
       match *self {
-         Self::Armed { until } if now >= until => {
+         Self::Armed { until, .. } if now >= until => {
             *self = Self::Done { count: 0, reason: "arm timeout" };
          }
-         Self::Burst { until, count } if now >= until => {
+         Self::Burst { until, count, .. } if now >= until => {
             *self = Self::Done { count, reason: "burst timeout" };
          }
          _ => {}
       }
    }
 
-   fn apply(&mut self, now: Instant, input: f32) -> bool {
+   fn apply(&mut self, now: Instant, input: f32) -> Option<f32> {
       self.expire(now);
       match *self {
-         Self::Armed { .. } if input == STOCK => {
-            *self = Self::Burst { until: now + BURST_WINDOW, count: 1 };
-            true
+         Self::Armed { output, .. } if input == STOCK => {
+            *self = Self::Burst { until: now + BURST_WINDOW, count: 1, output };
+            Some(output)
          }
-         Self::Burst { until, count } if input == STOCK => {
+         Self::Burst { until, count, output } if input == STOCK => {
             let count = count + 1;
             *self = if count >= MAX_COMMANDS {
                Self::Done { count, reason: "command limit" }
             } else {
-               Self::Burst { until, count }
+               Self::Burst { until, count, output }
             };
-            true
+            Some(output)
          }
          Self::Burst { count, .. } => {
             // A different value may represent a subsequent intentional
             // adjustment. Pass it through and end the burst.
             *self = Self::Done { count, reason: "non-stock command" };
-            false
+            None
          }
-         _ => false,
+         _ => None,
       }
    }
 
    fn describe(&self) -> String {
       match *self {
          Self::Idle => "idle".to_owned(),
-         Self::Armed { .. } => "armed; waiting for first 200 command".to_owned(),
+         Self::Armed { output, .. } => format!("armed; waiting for first 200 command; replacement {output}"),
          Self::Burst { count, .. } => format!("burst; modified {count}/{MAX_COMMANDS}"),
          Self::Done { count, reason } => format!("done; modified {count}; {reason}"),
       }
@@ -341,17 +374,24 @@ pub fn audio_probe(action: String) -> String {
          *probe = Probe::Idle;
          format!("audio probe: cancelled ({previous}); restore stock volume manually")
       }
-      "arm" if !RECEIVER_CAP_READY.load(Ordering::Acquire) =>
-         "unavailable: v7 receiver cap locator/patch not ready".to_owned(),
-      "arm" if ENABLED.load(Ordering::Acquire) && ready() => {
+      "arm" | "arm-zero" if !RECEIVER_CAP_READY.load(Ordering::Acquire) || RECEIVER_INPUT.get().is_none() || RECEIVER_POST.get().is_none() =>
+         "unavailable: v8 receiver cap/trace not ready".to_owned(),
+      "arm" | "arm-zero" if ENABLED.load(Ordering::Acquire) && ready() => {
          if matches!(*probe, Probe::Armed { .. } | Probe::Burst { .. }) {
             return format!("audio probe: {}; cancel before rearming", probe.describe());
          }
-         *probe = Probe::Armed { until: now + ARM_WINDOW };
-         format!("audio probe v7: armed for {}s; first 200 starts a {}s burst, max {MAX_COMMANDS} commands; single-target test only", ARM_WINDOW.as_secs(), BURST_WINDOW.as_secs())
+         let output = if action == "arm-zero" { 0.0 } else { PROBE_VOLUME };
+         *probe = Probe::Armed { until: now + ARM_WINDOW, output };
+         format!("audio probe v8: armed for {}s; 200 -> {output}, {}s burst, max {MAX_COMMANDS} commands; single-target test only", ARM_WINDOW.as_secs(), BURST_WINDOW.as_secs())
       }
-      "arm" => "unavailable: enable volumeBoostTest first".to_owned(),
-      _ => "use arm, cancel or status".to_owned(),
+      "arm" | "arm-zero" => "unavailable: enable volumeBoostTest first".to_owned(),
+      "clear" if !matches!(*probe, Probe::Armed { .. } | Probe::Burst { .. }) => {
+         // Avoid acquiring TRACE while holding PROBE (set_test uses reverse order).
+         drop(probe);
+         TRACE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+         "audio probe: trace cleared".to_owned()
+      }
+      _ => "use arm, arm-zero, cancel, clear or status".to_owned(),
    }
 }
 
@@ -389,15 +429,11 @@ extern "C" fn audio_command(
             // set_test/status take the trace and probe locks in that order.
             let (boosted, sent) = {
                let mut probe = PROBE.lock().unwrap_or_else(|e| e.into_inner());
-               let boosted = ENABLED.load(Ordering::Acquire)
-                  && probe.apply(Instant::now(), input);
-               let sent = if boosted {
-                  field.write_unaligned(PROBE_VOLUME);
-                  PROBE_VOLUME
-               } else {
-                  input
-               };
-               (boosted, sent)
+               let replacement = if ENABLED.load(Ordering::Acquire) {
+                  probe.apply(Instant::now(), input)
+               } else { None };
+               if let Some(value) = replacement { field.write_unaligned(value); }
+               (replacement.is_some(), replacement.unwrap_or(input))
             };
             if input.is_finite() {
                record(
@@ -421,36 +457,46 @@ mod probe_tests {
    #[test]
    fn stock_burst_has_fixed_deadline_and_command_limit() {
       let now = Instant::now();
-      let mut probe = Probe::Armed { until: now + ARM_WINDOW };
-      assert!(!probe.apply(now, 181.134));
-      assert!(probe.apply(now, STOCK));
+      let mut probe = Probe::Armed { until: now + ARM_WINDOW, output: PROBE_VOLUME };
+      assert_eq!(probe.apply(now, 181.134).is_none(), Some(PROBE_VOLUME));
+      assert_eq!(probe.apply(now, STOCK), Some(PROBE_VOLUME));
       for _ in 1..MAX_COMMANDS {
-         assert!(probe.apply(now + Duration::from_millis(100), STOCK));
+         assert_eq!(probe.apply(now + Duration::from_millis(100), STOCK), Some(PROBE_VOLUME));
       }
-      assert!(!probe.apply(now + Duration::from_millis(100), STOCK));
+      assert_eq!(probe.apply(now + Duration::from_millis(100), STOCK).is_none(), Some(PROBE_VOLUME));
       assert!(matches!(probe, Probe::Done { count: MAX_COMMANDS, .. }));
 
-      let mut probe = Probe::Armed { until: now + ARM_WINDOW };
-      assert!(probe.apply(now, STOCK));
-      assert!(probe.apply(now + BURST_WINDOW - Duration::from_millis(1), STOCK));
-      assert!(!probe.apply(now + BURST_WINDOW, STOCK));
+      let mut probe = Probe::Armed { until: now + ARM_WINDOW, output: PROBE_VOLUME };
+      assert_eq!(probe.apply(now, STOCK), Some(PROBE_VOLUME));
+      assert_eq!(probe.apply(now + BURST_WINDOW - Duration::from_millis(1), STOCK), Some(PROBE_VOLUME));
+      assert_eq!(probe.apply(now + BURST_WINDOW, STOCK).is_none(), Some(PROBE_VOLUME));
       assert!(matches!(probe, Probe::Done { count: 2, .. }));
+   }
+
+   #[test]
+   fn zero_control_uses_same_bounded_state_machine() {
+      let now = Instant::now();
+      let mut probe = Probe::Armed { until: now + ARM_WINDOW, output: 0.0 };
+      assert_eq!(probe.apply(now, STOCK), Some(0.0));
+      assert_eq!(probe.apply(now, STOCK), Some(0.0));
+      assert!(probe.apply(now, 100.0).is_none());
+      assert!(probe.apply(now, STOCK).is_none());
    }
 
    #[test]
    fn arm_timeout_and_non_stock_end_probe() {
       let now = Instant::now();
-      let mut probe = Probe::Armed { until: now + ARM_WINDOW };
-      assert!(!probe.apply(now + ARM_WINDOW, STOCK));
+      let mut probe = Probe::Armed { until: now + ARM_WINDOW, output: PROBE_VOLUME };
+      assert_eq!(probe.apply(now + ARM_WINDOW, STOCK).is_none(), Some(PROBE_VOLUME));
       assert!(matches!(probe, Probe::Done { count: 0, .. }));
 
-      let mut probe = Probe::Armed { until: now + ARM_WINDOW };
-      assert!(probe.apply(now, STOCK));
-      assert!(!probe.apply(now, 100.0));
-      assert!(!probe.apply(now, STOCK));
+      let mut probe = Probe::Armed { until: now + ARM_WINDOW, output: PROBE_VOLUME };
+      assert_eq!(probe.apply(now, STOCK), Some(PROBE_VOLUME));
+      assert_eq!(probe.apply(now, 100.0).is_none(), Some(PROBE_VOLUME));
+      assert_eq!(probe.apply(now, STOCK).is_none(), Some(PROBE_VOLUME));
       assert!(matches!(probe, Probe::Done { count: 1, .. }));
 
       let mut probe = Probe::Idle;
-      assert!(!probe.apply(now, STOCK));
+      assert_eq!(probe.apply(now, STOCK).is_none(), Some(PROBE_VOLUME));
    }
 }
