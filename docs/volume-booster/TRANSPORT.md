@@ -1021,9 +1021,114 @@ c0 f4 d5 ff f6 7f 00 00 f0 01 00 00 00 00 00 00 08 00 00 00 00 00 00 00 50 02 e9
 
 Decoded: drop 0x590f4c0, size 496, alignment 8, method 0x5a40250. Drop, size and alignment match B; different method. Compare A execution against B and see whether they converge on 0x59cbf70 or distinct nested methods.
 
+## Twelfth downstream inspection: shared command construction and state-update wrapper
+
+Developer-supplied DevTools output on build 2383, 2026-12-04. Selected original instructions, normalized to RVAs.
+
+### A immediate method converges with B
+
+Bounds: [0x5a40250, 0x5a4042e). The A task uses the same captured offsets, nested-object layout and nested callee as the previously inspected B method.
+
+```asm
++0x5a4026d movzx eax,byte ptr [rcx+1EDh]
+...
++0x5a402e4 mov rcx,[rbp+40h]
++0x5a402e8 movzx edx,byte ptr [rcx+1ECh]
++0x5a402ef movss xmm1,[rcx+1E8h]
++0x5a402f7 movups [rcx+0E0h],xmm0
++0x5a402fe mov [rcx+0F0h],rax
++0x5a40305 mov [rcx+0F8h],rcx
++0x5a4030c movss [rcx+1E0h],xmm1
++0x5a40314 mov [rcx+1E4h],dl
++0x5a4031a mov byte ptr [rcx+1E5h],0
++0x5a40321 lea rdx,[rcx+0E0h]
++0x5a40328 lea rcx,[rbp-8]
++0x5a4032c mov [rbp+30h],rdx
++0x5a40330 mov r8,rsi
++0x5a40333 call +0x59cbf70
+```
+
+A and B are statically confirmed to call 0x59cbf70 (A site 0x5a40333, B site 0x5a3f003). One common downstream operation can now be investigated rather than repeating the analysis for each outer task.
+
+### Shared nested method
+
+Bounds: [0x59cbf70, 0x59cc050).
+
+```asm
++0x59cbf84 mov rsi,rcx
++0x59cbf87 movzx eax,byte ptr [rdx+105h]
++0x59cbf8e lea rcx,[module+0x15b2ea74]
++0x59cbf95 movsxd rax,[rcx+rax*4]
++0x59cbf99 add rax,rcx
++0x59cbf9c jmp rax
++0x59cbf9e mov rax,[rdx+18h]
++0x59cbfa2 movzx ecx,byte ptr [rdx+104h]
++0x59cbfa9 movss xmm0,[rdx+100h]
++0x59cbfb1 mov byte ptr [rdx+20h],27h
++0x59cbfb5 mov [rdx+21h],cl
++0x59cbfb8 movss [rdx+24h],xmm0
++0x59cbfbd movups xmm0,[rdx]
++0x59cbfc0 movups [rdx+28h],xmm0
++0x59cbfc4 mov rcx,[rdx+10h]
++0x59cbfc8 mov [rdx+38h],rcx
++0x59cbfcc mov [rdx+78h],rax
++0x59cbfd0 mov byte ptr [rdx+0F8h],0
++0x59cbfd7 mov [rbp-10h],rdx
++0x59cbfdb add rdx,20h
++0x59cbfdf mov rcx,rsi
++0x59cbfe2 mov [rbp-18h],rdx
++0x59cbfe6 call +0x5a39af0
++0x59cbfeb nop
++0x59cbfec mov bl,3
++0x59cbfee cmp byte ptr [rsi],0FEh
+```
+
+The normal initialization branch copies the float from +0x100 to +0x24 of the nested object. It places tag 0x27 at +0x20, a byte from +0x104 at +0x21, and passes the subobject at +0x20 to 0x5a39af0. Therefore the next callee receives a command-like object with tag +0, flag +1, f32 +4. The tag is consistent with a Rust enum discriminant; its named variant and ultimate receiver are not yet established. No arithmetic on the float in the shown method. Further branches handle the state machine and cleanup; do not reinitialize a resumed operation or assume all entry states contain the same live fields.
+
+### State-update candidate
+
+Bounds: [0x58139b0, 0x5813be6).
+
+```asm
++0x58139d3 mov rdi,r9
++0x58139d6 mov rbx,r8
++0x58139d9 mov r14,rdx
++0x58139dc mov rsi,rcx
++0x58139df mov r13,[rbp+0C8h]
++0x58139e6 mov r15,[rdx]
+...
++0x5813a11 mov r15,[r15+6E8h]
++0x5813a18 lea r12,[r15+10h]
++0x5813a1c lea rcx,[rbp-30h]
++0x5813a20 mov rdx,r12
++0x5813a23 mov r8b,2
++0x5813a26 mov r9,r13
++0x5813a29 call +0x6040ab0
+...
++0x5813a79 mov r12,[rbp+0C0h]
+...
++0x5813b1a mov rdx,[rbp-18h]
++0x5813b1e add rdx,10h
++0x5813b22 mov rax,[r12]
++0x5813b26 mov r9,[r12+8]
++0x5813b2b mov r8d,[rax]
++0x5813b2e mov rax,[r12+10h]
++0x5813b33 mov byte ptr [rbp+4Fh],1
++0x5813b37 mov [rsp+20h],rax
++0x5813b3c lea rcx,[rbp+10h]
++0x5813b40 call +0x62476f0
+...
++0x5813b75 lea rdx,[rbp+10h]
++0x5813b79 mov rcx,r14
++0x5813b7c mov r8,rbx
++0x5813b7f mov r9,rdi
++0x5813b82 call +0x5c24120
+```
+
+This function obtains and locks a state context, builds a wrapper and unpacks fields of its fifth argument before calling 0x62476f0. It is consistent with a generic state-update wrapper; no direct map-volume write has been identified in its body. The earlier setters construct a descriptor with 0x1e and pointers to a captured target and clamped float, together with distinct static metadata at 0x15ae76a8 (A) / 0x15ae7600 (B). The exact descriptor ABI and metadata type are unresolved. Inspect the callback dispatch and metadata instead of tracing generic lock machinery. Do not equate the event/descriptor tag 0x1e with the immediate command-like tag 0x27.
+
 ## Next inspection
 
-- Inspect nested B method 0x59cbf70 and A method 0x5a40250, with function bounds and complete relevant instructions (native.dis maximum 500). For larger bodies, retain the first excerpt and request continuation from its last instruction boundary as needed. Follow the actual captured float, not generic polling helpers.
-- Inspect references to both map getters as a read-side index; separately trace the setter's state update (0x58139b0 then 0x5decc90) to identify the native map write and eventual sync boundaries. Do not equate references to getters with writers.
-- Reassess the Vencord-inspired native-store-first design in ARCHITECTURE.md and REFERENCE_IMPLEMENTATION.md. A separate local override map is a fallback, not an accepted implementation requirement.
-- Preserve the existing working v4 code, stock cap and telemetry while researching. No v5 modification or build has been made; engine acceptance and acoustic gain are still unverified.
+- Disassemble 0x5a39af0, the shared immediate command consumer. Follow tag 0x27 and f32 at subobject+4; if it is a generic dispatch, identify relevant branch rather than all variants.
+- Disassemble 0x62476f0, the state-update wrapper call that receives the setter descriptor fields. Read 32 bytes each at 0x15ae76a8 and 0x15ae7600 to classify callback metadata. If recognizable tables, inspect the actual callback(s) rather than generic lock code.
+- Confirm the named command and native write path before choosing any experimental modification. V4 still untouched. No new runtime measurements, patches or audio tests.

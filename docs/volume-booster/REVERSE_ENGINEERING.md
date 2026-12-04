@@ -75,7 +75,10 @@ The constructor receives the 24-byte argument through R8 and copies it. The f32 
 | 0x6aeb1a0 | User/default native keyed map lookup; direct f32 read, default 100 |
 | 0x6af1680 | Stream native keyed map lookup; direct f32 read, default 18 |
 | 0x5a3ef20 | Immediate B task; transfers captured f32 +0x1e8 to +0x1e0 |
-| 0x59cbf70 | Nested B operation at call 0x5a3f003, subobject float +0x100; next inspection |
+| 0x59cbf70 | Shared nested A/B operation (calls 0x5a40333 / 0x5a3f003); constructs tag 0x27, flag, f32 |
+| 0x5a39af0 | Shared command-like consumer at 0x59cbfe6, float at subobject+4; next inspection |
+| 0x58139b0 | Generic state-update candidate; unpacks descriptor and calls 0x62476f0 |
+| 0x62476f0 | Descriptor dispatch candidate, not yet inspected |
 | 0x5b77810 | Immediate B path: obtains float from 0x577fc40, creates 496-byte task |
 | 0x15b0cb70 | Immediate B task vtable: drop 0x590f4c0, size 496, align 8, method 0x5a3ef20 |
 | 0x15b0ccc8 | Immediate A task vtable: drop 0x590f4c0, size 496, align 8, method 0x5a40250 |

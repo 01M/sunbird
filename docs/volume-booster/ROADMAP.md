@@ -24,8 +24,10 @@
 - [x] Inspect immediate paths and deferred metadata: B obtains a new float through 0x577fc40 and constructs a 496-byte task, A iterates records via 0x5b79930, deferred task candidate method 0x5a40520.
 - [x] Decode immediate B metadata, inspect getter wrapper and A handler; identify B method 0x5a3ef20, separate float getters 0x6aeb1a0 / 0x6af1680, and deferred call to known telemetry event function 0x6551d80.
 - [x] Inspect immediate B method and both getters, decode A task table: native keyed maps return raw f32 (defaults 100/18), nested B method 0x59cbf70, A method 0x5a40250.
-- [ ] Inspect nested B and immediate A methods; trace actual local audio command and gain.
-- [ ] Identify native map write path via setter state-update calls and check for additional constraints.
+- [x] Inspect nested B and immediate A methods: both converge on 0x59cbf70, which constructs tag 0x27 / flag / f32 and calls 0x5a39af0.
+- [ ] Inspect shared command consumer 0x5a39af0; identify tag 0x27 and actual local gain command.
+- [x] Inspect state-update wrapper 0x58139b0; identify descriptor dispatch call 0x62476f0.
+- [ ] Classify A/B callback metadata 0x15ae76a8 / 0x15ae7600 and inspect descriptor dispatch to identify native map write and constraints.
 - [ ] Determine common transport, actual receiver and gain representation.
 - [ ] Measure gain at engine boundary and distinguish clamp from dynamic processing.
 - [ ] Verify effective amplification objectively (quiet repeatable input, fixed output settings, no clipping).
