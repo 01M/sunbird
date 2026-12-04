@@ -103,3 +103,7 @@ Use existing GNU build environment and old injector. Close test client before re
 ## v8 numeric and zero control
 
 Build and launch using v7 procedure, preserve v7 DLL separately before rebuilding. `volumeBoostTest(true)` must show `receiver cap 400: true`, `receiver input trace: true`, `receiver post-clamp trace: true`, and earlier flags. Test on a single active local playback target. Confirm stock slider zero attenuates; restore to 200. `volumeBoostProbe("clear")` clears trace only while inactive. `volumeBoostProbe("arm-zero")` then click UI 400 once (do not drag), listen, report `volumeBoostTest(true)`; cancel, change UI to 100 and verify restoration. Repeat with `clear`, `arm`, UI 400 click, trace, cancel and manual restore. Zero probe may temporarily silence any qualifying command in the bounded window, not per-target; no automatic restoration. No raw target identity recorded. v8 build, locator and ABI untested; stop if flags false or crashes. No higher cap change.
+
+## Downstream static capture
+
+Run `pwsh -NoProfile -File .\scripts\volume-downstream-capture.ps1` with existing v8 client, probe cancelled and stock volume restored. No rebuild or interaction needed. Reads both known downstream consumers and up to 28 bounded functions, including direct callees and float-nearby second-level candidates. Saves volume-downstream-capture.json. No hooks, modifications, raw event data or tokens exported. Static read only; Windows execution not yet verified. Completeness flags, pending queue and function budget must be respected.

@@ -1549,3 +1549,7 @@ See TEST_RESULTS.md for table entries and exact evidence. At 0x8b15fa8 the RIP-r
 ## v8 causal control
 
 Zero substitution travels through the scoped queue/dispatch path to the receiver and first post-clamp call, with five matching observed numeric events at each stage. Developer reports audible silence just like normal UI 0. This supports local audible volume control by this command route and rules against a purely cosmetic state-update explanation for this test. It does not show that above-stock values are supported, identify the final gain function, or prove target isolation/persistence. Existing v8 normal-arm test is next; no code change.
+
+## v8 receiver 400 confirmed
+
+Three 400 values observed at scoped call 0x8b15fd9 -> 0xaf8d06b after the receiver clamp; listening result negative. The conditional call at 0x8b16024 -> 0x8b2bb90 has not been dynamically verified. Next examine both functions, not only the first. Prioritize direct float consumers and key-dependent state. Do not equate any newly found min/max instruction with a gain cap without checking operand dataflow. Static bounded capture includes call-site context, candidate scalar constants and refs for the two roots; traversal is heuristic and may omit indirect calls or deep functions.

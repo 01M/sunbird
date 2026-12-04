@@ -93,3 +93,8 @@ v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-c
 
 - [x] v8 receiver entry and first post-clamp trace hooks installed; zero control passed: five upstream zero substitutions, five receiver zeros and five post-clamp zeros, audible silence equivalent to stock zero.
 - [ ] Repeat normal v8 arm with replacement 400 and short cleared trace. If post-clamp is 400 and sound still unchanged, inspect downstream consumers rather than guessing another cap. If not 400, diagnose delivery or cap. Confirm ordinary stock restoration before/after each run.
+
+## v8 paired-control checkpoint
+
+- [x] 400 received and passed second clamp on all three observed commands; listening negative.
+- [ ] Inspect first downstream consumer 0xaf8d06b and second 0x8b2bb90 and their direct callees, prioritizing actual scalar transport, state lookup or conversion over async plumbing. Use volume-downstream-capture.ps1; no new native mutation. Third clamp, reread of upstream stock-limited state, later overwrite and signal limiter remain hypotheses. Need objective level measurement or a controlled quiet source before claiming effective amplification.
