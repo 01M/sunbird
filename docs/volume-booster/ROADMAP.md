@@ -26,10 +26,12 @@
 - [x] Inspect immediate B method and both getters, decode A task table: native keyed maps return raw f32 (defaults 100/18), nested B method 0x59cbf70, A method 0x5a40250.
 - [x] Inspect nested B and immediate A methods: both converge on 0x59cbf70, which constructs tag 0x27 / flag / f32 and calls 0x5a39af0.
 - [x] Inspect shared consumer 0x5a39af0: copies command to buffer and calls 0xaf8a65b.
-- [ ] Inspect 0xaf8a65b; identify tag 0x27 and actual local gain command.
+- [x] Inspect 0xaf8a65b: copies 88-byte command and calls 0xaf90686.
+- [ ] Inspect 0xaf90686 to identify actual command receiver and gain representation.
 - [x] Inspect state-update wrapper 0x58139b0; identify descriptor dispatch call 0x62476f0.
 - [x] Inspect A/B callback metadata headers and state dispatch: first methods 0x59cc910 / 0x59cc200; actual indirect call appears to use slot +0x20.
-- [ ] Read full callback slots and inspect selected methods to establish native map write; follow commit helper 0x6aea4d0 if needed.
+- [x] Decode callback slots +0x20 and inspect A/B methods: shared mutation candidate 0x6067f70, A state offset +0x30 and default 18, B base state and default 100.
+- [ ] Inspect shared mutation helper 0x6067f70 to establish actual native map write; follow commit helper 0x6aea4d0 if needed.
 - [ ] Determine common transport, actual receiver and gain representation.
 - [ ] Measure gain at engine boundary and distinguish clamp from dynamic processing.
 - [ ] Verify effective amplification objectively (quiet repeatable input, fixed output settings, no clipping).

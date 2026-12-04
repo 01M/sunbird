@@ -1216,9 +1216,109 @@ RBP+0xe60 corresponds to the fifth argument (entry RSP+0x28). RAX loads its +0x2
 
 After the callback, code refers to the same context+0x810 region seen in the native volume getters, compares/processes two optional state-like pointers, then calls 0x75ff470 and 0x6aea4d0. This strengthens the connection to native state updates. Their exact semantics (copy/diff/commit/notifications) are not proven. The function itself has no direct identifiable f32 write to a volume bucket. Inspect the callback first, not all generic state-management helpers.
 
+## Fourteenth downstream inspection: shared state mutation candidate
+
+Developer-supplied DevTools output on build 2383, 2026-12-04.
+
+### Callback tables
+
+Original 48-byte reads:
+
+```text
+A 0x15ae76a8:
+00 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 10 c9 e1 ff f6 7f 00 00 10 c9 e1 ff f6 7f 00 00 00 00 00 00 00 00 00 00
+B 0x15ae7600:
+00 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 00 c2 e1 ff f6 7f 00 00 00 c2 e1 ff f6 7f 00 00 65 78 74 65 72 6e 61 6c
+```
+
+Both tables have identical method pointers at +0x18 and +0x20 within each table. The invoked slot +0x20 is A 0x59cc910 and B 0x59cc200. Bytes at +0x28 are not established as part of the vtable (B reads ASCII "external"). Do not treat them as callable pointers.
+
+### A callback
+
+Bounds: [0x59cc910, 0x59cc960). Relevant original instructions, normalized to RVAs:
+
+```asm
++0x59cc917 mov rcx,[rcx]
++0x59cc91a mov rax,[rcx]
++0x59cc91d mov rsi,[rcx+8]
++0x59cc921 mov qword ptr [rcx],0
++0x59cc928 test rax,rax
++0x59cc92b je +0x59cc958
++0x59cc92d mov rdi,[rax]
++0x59cc930 add rdx,30h
++0x59cc934 mov rbx,rdx
++0x59cc937 call +0x854f080
++0x59cc93c mov [rsp+20h],rax
++0x59cc941 movss xmm2,[module+0x13033f40]
++0x59cc949 mov rcx,rbx
++0x59cc94c mov rdx,rdi
++0x59cc94f mov r9,rsi
++0x59cc952 call +0x6067f70
+```
+
+### B callback
+
+Bounds: [0x59cc200, 0x59cc24c).
+
+```asm
++0x59cc207 mov rcx,[rcx]
++0x59cc20a mov rax,[rcx]
++0x59cc20d mov rdi,[rcx+8]
++0x59cc211 mov qword ptr [rcx],0
++0x59cc218 test rax,rax
++0x59cc21b je +0x59cc244
++0x59cc21d mov rsi,rdx
++0x59cc220 mov rbx,[rax]
++0x59cc223 call +0x854f080
++0x59cc228 mov [rsp+20h],rax
++0x59cc22d movss xmm2,[module+0x13017a54]
++0x59cc235 mov rcx,rsi
++0x59cc238 mov rdx,rbx
++0x59cc23b mov r9,rdi
++0x59cc23e call +0x6067f70
+```
+
+Both consume a captured reference-like value (clear its first pointer, skip if null), dereference its target-like value, retain its second word in R9, call 0x854f080 and pass that return as the fifth argument. Both invoke the same candidate mutation helper 0x6067f70. A advances the supplied temporary state pointer by 0x30 and supplies f32 18 in XMM2; B passes the base pointer and f32 100. These constants match the getter defaults, and the 0x30 displacement exactly matches the earlier separation of the two keyed volume maps at context+0x810 / +0x840. Strong evidence of a shared map-update operation, but exact argument semantics, actual f32 write and default-removal behavior remain unverified. In particular R9 is a captured word; do not assume its type until the helper dereferences or otherwise consumes it. Do not treat callback as repeatable because it consumes its capture.
+
+### Shared command handoff
+
+Bounds: [0xaf8a65b, 0xaf8a6ee).
+
+```asm
++0xaf8a67d mov [rbp+70h],r8
++0xaf8a681 mov r15,rdx
++0xaf8a684 mov rbx,rcx
+...
++0xaf8a68b lea rcx,[module+0x167b6570]
++0xaf8a692 call +0xbecf9f6
++0xaf8a698 mov r14,rdx
++0xaf8a69b mov [rbp+68h],rdx
++0xaf8a69f add r15,0A8h
++0xaf8a6a6 push 58h
++0xaf8a6a8 pop rcx
++0xaf8a6a9 lea r8,[rbp-58h]
++0xaf8a6ad mov rdi,r8
++0xaf8a6b0 mov rsi,[rbp+70h]
++0xaf8a6b4 rep movsb [rdi],[rsi]
++0xaf8a6b6 mov [r8+58h],rax
++0xaf8a6ba lea rcx,[rbp+8]
++0xaf8a6be mov rdx,r15
++0xaf8a6c1 call +0xaf90686
+...
++0xaf8a6c7 push 60h
++0xaf8a6c9 pop rcx
++0xaf8a6ca lea rsi,[rbp+8]
++0xaf8a6ce mov rdi,rbx
++0xaf8a6d1 rep movsb [rdi],[rsi]
++0xaf8a6d3 mov [rbx+60h],r14
++0xaf8a6d7 mov byte ptr [rbx+71h],0
+```
+
+Copies 88-byte input unchanged, appends an 8-byte helper result, passes the temporary record in R8 with adjusted context in RDX to 0xaf90686. Copies a 96-byte output into outer state and appends the second helper return. This is still a transport/construction boundary, not a confirmed engine receiver. No numeric clamp in the supplied method.
+
 ## Next inspection
 
-- Read 48 bytes at both callback tables; decode slot +0x20 and inspect its actual function, with first-slot method as fallback evidence only. Check table targets and function bounds before following.
-- Inspect 0xaf8a65b for the common command handoff, especially its R8 input and tag 0x27; avoid tracing unrelated variants or cleanup.
-- Inspect 0x6aea4d0 only if needed to identify how the callback's updated state is committed. Preserve normal native updates; do not directly manipulate map memory.
-- Native write and actual audio gain still need proof. No source/runtime patch or dynamic test was performed.
+- Inspect shared state mutation helper 0x6067f70; follow R9 and f32 writes or default comparison. Establish whether the clamped setter value reaches the native map unchanged.
+- Inspect shared command transport 0xaf90686, focusing on consumption of the copied tag/float object rather than unrelated scheduling.
+- Once the write boundary is understood, prioritize a bounded, reversible local diagnostic experiment over unbounded traversal of generic wrappers. Do not change global shared constants or claim engine acceptance before measurement.
+- Runtime code unchanged; no new dynamic test or acoustic measurement.
