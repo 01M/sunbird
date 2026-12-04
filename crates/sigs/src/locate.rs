@@ -93,6 +93,8 @@ pub mod gpui_layout;
 pub mod mana_theme;
 #[cfg(desktop_locators)]
 mod metallib;
+#[cfg(desktop_locators)]
+pub mod select;
 
 use phoenix_hook::{
    arm64::Insn,
@@ -564,6 +566,12 @@ pub const LOCATORS: &[Locator] = &[
       name:     "dismiss stack",
       families: DESKTOP,
       run:      |ix| dismiss_stack::dismiss_stack(ix).map(|found| format!("{found:x?}")),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "mana select",
+      families: DESKTOP,
+      run:      |ix| select::select(ix).map(|found| format!("{found:x?}")),
    },
    #[cfg(desktop_locators)]
    Locator {

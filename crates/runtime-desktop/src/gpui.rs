@@ -14,6 +14,8 @@ use std::{
    ffi::c_void,
    mem::MaybeUninit,
    ptr,
+   slice,
+   str,
    sync::{
       Arc,
       LazyLock,
@@ -41,6 +43,7 @@ use phoenix_sigs::{
          GpuiLayout,
          StyleOffsets,
       },
+      select,
       svg::{
          SvgBuilders,
          svg_builders,
@@ -240,6 +243,7 @@ unsafe impl Send for RcFnVtbl {}
 
 static SWITCH_FN_VTBL: RcFnVtbl = RcFnVtbl::for_u64(switch_callback as *const c_void);
 static BUTTON_FN_VTBL: RcFnVtbl = RcFnVtbl::for_u64(button_callback as *const c_void);
+static SELECT_FN_VTBL: RcFnVtbl = RcFnVtbl::for_u64(select_callback as *const c_void);
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -470,6 +474,8 @@ enum Action {
    InstallFromFile,
    UninstallPlugin(String),
    InstallCatalog(String),
+   /// A native `Select`'s options, picked by index.
+   Choose(Vec<Self>),
 }
 
 /// What the Discord row's button does.
@@ -527,6 +533,30 @@ unsafe fn switch_callback(
          },
          Action::TogglePlugin(name) => phoenix_runtime::set_enabled(&name, on),
          _ => {},
+      }
+   });
+}
+
+/// A native `Select`'s `on_change(&self, &value, window, app)`, its value
+/// the picked option's index.
+unsafe fn select_callback(
+   self_ptr: *const u64,
+   value: *const SharedString,
+   window: *mut c_void,
+   app: *mut c_void,
+) {
+   if self_ptr.is_null() || value.is_null() {
+      return;
+   }
+   let _ = std::panic::catch_unwind(|| {
+      // SAFETY: `self_ptr` points to `RcInner.action_id`, and `value` is the
+      // `SharedString` Discord lends for this call.
+      let (id, value) = unsafe { (*self_ptr, shared_str(value)) };
+      let Some(Action::Choose(options)) = lookup_action(id) else {
+         return;
+      };
+      if let Some(pick) = value.and_then(|at| options.get(at.parse::<usize>().ok()?).cloned()) {
+         run(pick, window, app);
       }
    });
 }
@@ -1805,6 +1835,151 @@ pub fn locate_svg(ix: &crate::located::LazyIndex<'_>) {
    log::info!("desktop gpui: resolved Svg builders {found:x?}");
 }
 
+/// Mana's `Select` builders, resolved by [`locate_select`].
+struct SelectSymbols {
+   new:         SelectNewFn,
+   options:     SelectMoveFn,
+   value:       SelectMoveFn,
+   into_any:    SelectIntoAnyFn,
+   option_new:  OptionNewFn,
+   option_push: OptionPushFn,
+   on_change:   usize,
+}
+
+type RawSelect = Scratch<{ layout::SCRATCH_CAP }>;
+/// A `Vec` or `String`: capacity, pointer, length.
+type RawVec = [usize; 3];
+type SelectNewFn = unsafe extern "C" fn(*mut RawSelect, *const u8, usize) -> *mut RawSelect;
+/// `options` and `value`, each moving `self` and its `RawVec` argument in.
+type SelectMoveFn =
+   unsafe extern "C" fn(*mut RawSelect, *mut RawSelect, *mut RawVec) -> *mut RawSelect;
+type SelectIntoAnyFn =
+   unsafe extern "C" fn(*mut RawAnyElement, *mut RawSelect, *const c_void) -> *mut RawAnyElement;
+type OptionNewFn =
+   unsafe extern "C" fn(*mut RawSelect, *const u8, usize, *mut SharedString) -> *mut RawSelect;
+type OptionPushFn = unsafe extern "C" fn(*mut RawVec, *mut RawSelect);
+
+static SELECT: OnceLock<SelectSymbols> = OnceLock::new();
+
+/// Resolves Mana's `Select`, after [`locate()`]. Without it selects stay our
+/// own dropdown.
+pub fn locate_select(ix: &crate::located::LazyIndex<'_>) {
+   let located = crate::located::get("select::select", || select::select(ix)).and_then(|s| {
+      Ok(select::Select {
+         new: sret_wrap(s.new)?,
+         options: sret_wrap(s.options)?,
+         value: sret_wrap(s.value)?,
+         into_any: sret_wrap(s.into_any)?,
+         option_new: sret_wrap(s.option_new)?,
+         ..s
+      })
+   });
+   let found = match located {
+      Ok(found) => found,
+      Err(err) => {
+         log::warn!("desktop gpui: {err}, selects stay Sunbird's");
+         return;
+      },
+   };
+   if found.size > layout::SCRATCH_CAP || found.option_size > layout::SCRATCH_CAP {
+      log::warn!("desktop gpui: Select is {:#x} bytes, over {:#x}", found.size, layout::SCRATCH_CAP);
+      return;
+   }
+   // SAFETY: decoded from the devtools Krisp picker, which calls them with
+   // these Rust-ABI signatures.
+   let symbols = unsafe {
+      SelectSymbols {
+         new:         std::mem::transmute::<usize, SelectNewFn>(found.new),
+         options:     std::mem::transmute::<usize, SelectMoveFn>(found.options),
+         value:       std::mem::transmute::<usize, SelectMoveFn>(found.value),
+         into_any:    std::mem::transmute::<usize, SelectIntoAnyFn>(found.into_any),
+         option_new:  std::mem::transmute::<usize, OptionNewFn>(found.option_new),
+         option_push: std::mem::transmute::<usize, OptionPushFn>(found.option_push),
+         on_change:   found.on_change,
+      }
+   };
+   let _ = SELECT.set(symbols);
+   log::info!("desktop gpui: resolved Select builders {found:x?}");
+}
+
+/// A native Mana `Select` over `labels`, showing `chosen`, whose `on_change`
+/// calls `vtbl` with `action_id` and the picked option's index as its value.
+pub fn native_select(
+   id: &str,
+   labels: &[&str],
+   chosen: Option<usize>,
+   vtbl: *const RcFnVtbl,
+   action_id: u64,
+) -> Option<RawAnyElement> {
+   let sel = SELECT.get()?;
+   let sym = SYMBOLS.get()?;
+   let rc_ptr = alloc_rc_u64(action_id)?;
+   let id = intern(id);
+   let mut options: RawVec = [0, align_of::<u64>(), 0];
+   for (at, label) in labels.iter().enumerate() {
+      let value = intern(&at.to_string());
+      let mut label = SharedString::from_str(label);
+      let mut option = RawSelect::zeroed();
+      // SAFETY: builds a `SelectOption` in a buffer `locate_select` checked
+      // fits it, moving `label` in, then moves it onto the end of `options`,
+      // which Discord's own `push` grows.
+      unsafe {
+         (sel.option_new)(&raw mut option, value.as_ptr(), value.len(), &raw mut label);
+         (sel.option_push)(&raw mut options, &raw mut option);
+      }
+   }
+   // `Option<String>`, `None` in the capacity's niche.
+   let mut value: RawVec = match chosen {
+      Some(at) => {
+         let text = at.to_string();
+         let buf = host_alloc(text.len(), 1)?;
+         // SAFETY: `buf` holds `text.len()` bytes from Discord's allocator, so
+         // the `String` Discord takes frees it.
+         unsafe { ptr::copy_nonoverlapping(text.as_ptr(), buf, text.len()) };
+         [text.len(), buf as usize, text.len()]
+      },
+      None => [1 << 63, 0, 0],
+   };
+   let mut a = RawSelect::zeroed();
+   let mut b = RawSelect::zeroed();
+   // SAFETY: each builder moves the `Select` from one buffer that fits it into
+   // the other; `options` and `value` move their allocations in.
+   unsafe {
+      (sel.new)(&raw mut a, id.as_ptr(), id.len());
+      (sel.options)(&raw mut b, &raw mut a, &raw mut options);
+      (sel.value)(&raw mut a, &raw mut b, &raw mut value);
+   }
+   // The default `on_change` is `None`, which owns nothing.
+   a.put(sel.on_change, rc_ptr);
+   a.put(sel.on_change + 8, vtbl);
+   let mut out = MaybeUninit::<RawAnyElement>::uninit();
+   // SAFETY: moves the `Select` into a 32-byte `AnyElement`.
+   unsafe {
+      (sel.into_any)(out.as_mut_ptr(), &raw mut a, sym.caller_loc);
+      Some(out.assume_init())
+   }
+}
+
+/// The text of a `SharedString` Discord lends a callback.
+///
+/// # Safety
+/// `ss` points to a live `SharedString`.
+pub unsafe fn shared_str(ss: *const SharedString) -> Option<String> {
+   // SAFETY: the caller's `SharedString`, whose tag says where its bytes are.
+   let bytes = unsafe {
+      let ss = &*ss;
+      match ss.tag {
+         SharedString::STATIC => slice::from_raw_parts(ss.ptr, ss.len),
+         SharedString::ARC => slice::from_raw_parts(ss.ptr.add(16), ss.len),
+         len @ 0..SharedString::STATIC => {
+            slice::from_raw_parts(ptr::from_ref(ss).cast::<u8>().add(1), len.into())
+         },
+         _ => return None,
+      }
+   };
+   str::from_utf8(bytes).ok().map(str::to_owned)
+}
+
 /// GPUI's `Img` builders, resolved by [`locate_img`].
 struct ImgSymbols {
    new:       ImgNew,
@@ -2483,6 +2658,27 @@ fn render_filters(
    }
 
    let mut controls = b.h_row(12.0, true);
+   // Discord's own select, where this build has one.
+   let names: Vec<&str> = dropdown.options.iter().map(|&(label, ..)| label).collect();
+   let chosen = dropdown.options.iter().position(|&(_, chosen, _)| chosen);
+   let choose = register_action(Action::Choose(
+      dropdown.options.iter().map(|(.., action)| action.clone()).collect(),
+   ));
+   let id = match dropdown.toggle {
+      Action::ToggleCatalogFilterMenu => "sunbird-catalog-filter",
+      _ => "sunbird-plugin-filter",
+   };
+   if b.sym.div_push_any.is_some()
+      && let Some(mut select) = native_select(id, &names, chosen, &raw const SELECT_FN_VTBL, choose)
+   {
+      let mut wrap = b.raw_div();
+      b.style_div(&mut wrap, |s| s.length(s.at.size[0], fraction(0.5)));
+      if b.push_any(&mut wrap, &mut select) {
+         controls = b.push_div(controls, wrap);
+         controls = b.push_div(controls, actions);
+         return (b.push_div(root, controls), query);
+      }
+   }
    let labels: Vec<(&str, bool)> = dropdown
       .options
       .iter()
@@ -3194,6 +3390,7 @@ fn select_section(
       })
       .collect();
    ModalSection::Select {
+      id: format!("sunbird-set-{plugin}-{key}"),
       label: setting.title.clone(),
       description: setting.description.clone(),
       chosen: shown,
