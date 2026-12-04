@@ -91,3 +91,7 @@ Run `pwsh -NoProfile -File .\scripts\volume-engine-capture.ps1` with the same bu
 ## Static dispatch and process capture
 
 Run `pwsh -NoProfile -File .\scripts\volume-dispatch-capture.ps1` with the same fingerprinted test client running. No volume interaction, hook installation/removal, rebuild or client restart required. Captures bounded complete code of 0xf04bce7 and 0xe496233, static cross references, up to four parent contexts and a process/module inventory limited to the Phoenix process tree and Discord-named processes. Names/IDs only, no command lines, environment, session token or raw event data exported. Output volume-dispatch-capture.json. A bounded decode may be incomplete; process/module reads can fail or race. Script not yet tested on Windows. The previous report's event snapshot can contain stale hook IDs; future dynamic scripts must solve capture isolation before counting or matching events.
+
+## Tag-directed static capture
+
+Run `pwsh -NoProfile -File .\scripts\volume-tag-capture.ps1` with existing test client. No volume interaction or hooks. Resolves outer table index 5 and nested table index 39 against fingerprinted module and verifies targets are decoded instruction boundaries. Traverses bounded direct CFG edges, stops at unresolved indirect/external branches, collects first eight distinct direct callees from inner path. Output volume-tag-capture.json. Static branch reachability does not prove runtime execution; unknown edges and truncation explicitly reported. Not yet tested on Windows.
