@@ -338,7 +338,7 @@ pub fn describe(state: &State) -> (String, Option<f32>) {
             None,
          )
       },
-      State::Current => (format!("Discord {installed} needs no update."), None),
+      State::Current => (format!("Discord {installed} is up to date."), None),
       State::Available(distro) => {
          (
             format!(
