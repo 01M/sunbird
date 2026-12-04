@@ -458,18 +458,18 @@ mod probe_tests {
    fn stock_burst_has_fixed_deadline_and_command_limit() {
       let now = Instant::now();
       let mut probe = Probe::Armed { until: now + ARM_WINDOW, output: PROBE_VOLUME };
-      assert_eq!(probe.apply(now, 181.134).is_none(), Some(PROBE_VOLUME));
+      assert!(probe.apply(now, 181.134).is_none());
       assert_eq!(probe.apply(now, STOCK), Some(PROBE_VOLUME));
       for _ in 1..MAX_COMMANDS {
          assert_eq!(probe.apply(now + Duration::from_millis(100), STOCK), Some(PROBE_VOLUME));
       }
-      assert_eq!(probe.apply(now + Duration::from_millis(100), STOCK).is_none(), Some(PROBE_VOLUME));
+      assert!(probe.apply(now + Duration::from_millis(100), STOCK).is_none());
       assert!(matches!(probe, Probe::Done { count: MAX_COMMANDS, .. }));
 
       let mut probe = Probe::Armed { until: now + ARM_WINDOW, output: PROBE_VOLUME };
       assert_eq!(probe.apply(now, STOCK), Some(PROBE_VOLUME));
       assert_eq!(probe.apply(now + BURST_WINDOW - Duration::from_millis(1), STOCK), Some(PROBE_VOLUME));
-      assert_eq!(probe.apply(now + BURST_WINDOW, STOCK).is_none(), Some(PROBE_VOLUME));
+      assert!(probe.apply(now + BURST_WINDOW, STOCK).is_none());
       assert!(matches!(probe, Probe::Done { count: 2, .. }));
    }
 
@@ -487,16 +487,16 @@ mod probe_tests {
    fn arm_timeout_and_non_stock_end_probe() {
       let now = Instant::now();
       let mut probe = Probe::Armed { until: now + ARM_WINDOW, output: PROBE_VOLUME };
-      assert_eq!(probe.apply(now + ARM_WINDOW, STOCK).is_none(), Some(PROBE_VOLUME));
+      assert!(probe.apply(now + ARM_WINDOW, STOCK).is_none());
       assert!(matches!(probe, Probe::Done { count: 0, .. }));
 
       let mut probe = Probe::Armed { until: now + ARM_WINDOW, output: PROBE_VOLUME };
       assert_eq!(probe.apply(now, STOCK), Some(PROBE_VOLUME));
-      assert_eq!(probe.apply(now, 100.0).is_none(), Some(PROBE_VOLUME));
-      assert_eq!(probe.apply(now, STOCK).is_none(), Some(PROBE_VOLUME));
+      assert!(probe.apply(now, 100.0).is_none());
+      assert!(probe.apply(now, STOCK).is_none());
       assert!(matches!(probe, Probe::Done { count: 1, .. }));
 
       let mut probe = Probe::Idle;
-      assert_eq!(probe.apply(now, STOCK).is_none(), Some(PROBE_VOLUME));
+      assert!(probe.apply(now, STOCK).is_none());
    }
 }
