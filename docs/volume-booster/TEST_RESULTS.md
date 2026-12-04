@@ -89,3 +89,23 @@ audio command probe: true (idle)
 ```
 
 This confirms the new locator and call-site hook installed in the running client, alongside the three existing diagnostic hooks. The user has not yet supplied a v5 command trace, modified-command observation or audio measurement. The installed probe is idle, not armed. Next test is ordinary pass-through commands for one controlled target at approximately UI 100/150/200/400, followed by inspection of the numeric journal. Expected internal values 100/141.2538/199.5262/200 after stock clamp are predictions, not measurements. No additional code changes.
+
+## v5 pass-through command validation
+
+Developer supplied 184 sequential numeric journal events (#0001–#0184), with probe idle. All shown audio command input/output pairs are identical. Selected groups:
+
+| UI | User operation | Audio command |
+| ---: | ---: | ---: |
+| 101 | 100.6932 | 100.6932 |
+| 100 | 100.0000 | 100.0000 |
+| 175 | 167.8804 | 167.8804 |
+| 198 | 196.7886 | 196.7886 |
+| 199 | 198.1527 | 198.1527 |
+| 201 | 200.9093 | 200.0000 |
+| 202 | 202.3019 | 200.0000 |
+| 228 | 242.1029 | 200.0000 |
+| 382 | 701.4553 | 200.0000 |
+| 400 | 794.3282 | 200.0000 |
+| 186 | 181.1340 | 181.1340 |
+
+Representative exact trace excerpts: #0014–#0022 show three 175 operations/commands; #0023–#0031 show three 228 operations/commands capped at 200; #0068–#0073 show two 400 operations/commands capped at 200; #0137–#0142 show 201 capped at 200 followed by 199 unchanged. Last observed setting 186 -> 181.1340 (#0182–#0184). Repeated commands are a material confounder for a one-shot probe: a later stock command may replace the modified command. The idle probe validates command handoff numerically, not the final engine, acoustic gain, or exclusive local destination. No arm/boost result yet. No runtime source change.
