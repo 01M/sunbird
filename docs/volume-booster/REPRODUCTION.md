@@ -131,3 +131,7 @@ Run `pwsh -NoProfile -File .\scripts\volume-gain-capture.ps1` with existing v8 t
 ## v9 scoped gain conversion experiment
 
 Close test client, preserve v8 DLL, build and launch with same GNU environment and old injector. Enable volumeBoostTest(true), require receiver flags and new gain conversion trace true. Restore normal 100 then 200 and compare sound. Clear inactive trace, arm normal probe, click UI 400 once. Expected trace: receiver post clamp 400, gain stock 400 -> 2, gain sent 400 -> 4. Report listening outcome and trace. Cancel, manually set 100, verify restoration, disable experiment or restart. Scope is exact 400 input while enabled, not identity-bound or time-bound at conversion; upstream bounded probe remains unchanged. No general amplification/persistence yet. Source reviewed, not built or tested against Windows binary; stop if locator false or instability.
+
+## v10 control
+
+Close client, back up v9 DLL, rebuild and launch as v9. Enable test, require all flags including gain command trace true. One audible target only. Restore 100 then 200. Clear trace and arm-half, click UI 400 once. Expected receiver 350, gain stock 2.0, gain sent 0.5, gain command 0.5. Listen, read journal, cancel and restore 100 then 200. Repeat with arm (expected receiver 400, gain sent and command 4). Restore manually and disable/restart. No new gain cap. Do not equate trace with actual PCM. Source reviewed, not compiled or Windows tested.

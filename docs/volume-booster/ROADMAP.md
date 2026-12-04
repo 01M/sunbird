@@ -109,3 +109,8 @@ v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-c
 
 - [x] Windows build and scoped conversion hook verified in supplied trace; three original 2.0 results replaced by 4.0.
 - [ ] Audible comparison against normal UI 200 and stock restoration. No new patch until result is known.
+
+## v10 checkpoint
+
+- [x] v9 listening result negative despite verified scalar override.
+- [ ] v10 command trace and half control: compare ordinary 200 against 350 token -> 0.5 (expected -12 dB relative to 2x if applied), and 400 -> 4.0. Check gain command values. If half audible and 4x not, prioritize downstream cap/limiter with a quiet stable source; if half not audible despite command trace, investigate nonapplication/overwrite. No larger amplification until resolved.

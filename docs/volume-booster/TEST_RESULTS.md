@@ -205,3 +205,7 @@ Three functions captured, no issues or pending functions. Leaf 0xb51e02b has no 
 ## v9 runtime — scoped conversion override confirmed
 
 Developer reports all diagnostic flags true, including gain conversion trace. Trace #0002–0022: three upstream 200 -> 400 substitutions (#0006, #0007, #0018), three receiver input/post-clamp 400 values, three original gain results 400 -> 2.0 (#0010, #0014, #0021), and three replacement results 400 -> 4.0 (#0011, #0015, #0022). Probe still in burst, modified 3/16 at snapshot. Successful build and runtime locator/hook operation on tested Windows client. No audible outcome reported yet; no measurement of downstream gain, PCM or later overwrite. Do not mark audible amplification, persistence or stream support complete. Next obtain comparison to ordinary UI 200, cancel probe and manually restore stock volume.
+
+## v9 listening outcome — negative
+
+Developer reports no audible difference despite three verified 400 -> 4.0 conversion overrides. This is negative subjective evidence only. No calibrated audio level measurement, no downstream numeric observation, and no proof of a fourth clamp. Investigate command construction and consumption; use downstream attenuation control to distinguish range/saturation from nonapplication or overwrite.

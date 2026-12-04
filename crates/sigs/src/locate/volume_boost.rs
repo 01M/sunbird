@@ -400,3 +400,39 @@ pub fn locate_gain_conversion(image: &Image<'_>) -> Found<usize> {
       .filter_map(|at| gain_candidate(image, at)).collect();
    crate::one("volume boost concrete gain conversion", &sites)
 }
+
+// Validated setter's stack record construction and exact handoff. The
+// native caller consumes no return value and restores XMM6 immediately.
+const GAIN_COMMAND_TAIL: Pattern = Pattern::new(
+   "48 89 44 24 28 48 8D 54 24 28 ?? ?? ?? E8 ?? ?? ?? ?? 0F 28 B4 24 D0 01 00 00"
+);
+const GAIN_COMMAND_COPY: Pattern = Pattern::new(
+   "41 B8 A8 01 00 00 ?? ?? ?? 48 8B 95 18 03 00 00 E8 ?? ?? ?? ??"
+);
+
+pub fn locate_gain_command(image: &Image<'_>, conversion_site: usize) -> Found<usize> {
+   let candidate = || -> Option<usize> {
+      // The validated wrapper's tail displacement is 25 bytes after CALL.
+      let setter = relative(image, conversion_site.checked_add(25)?)?;
+      let body = entry(image, setter)?;
+      let hits = GAIN_SETTER_RECORD.find_in(body);
+      let [offset] = hits.as_slice() else { return None };
+      let anchor = setter.checked_add(*offset)?;
+      // Inner tag 0x0b, written earlier in the same setter.
+      if Pattern::new("48 C7 44 24 30 0B 00 00 00").find_in(body).len() != 1 {
+         return None;
+      }
+      let tail = anchor.checked_add(35)?;
+      if GAIN_COMMAND_TAIL.find_in(image.read(tail, 26)?).as_slice() != [0] {
+         return None;
+      }
+      let move_bytes = image.read(tail.checked_add(10)?, 3)?;
+      if move_bytes != [0x48,0x89,0xf1] && move_bytes != [0x48,0x8b,0xce] { return None; }
+      let site = tail.checked_add(13)?;
+      let target = call(image, site)?;
+      let callee = entry(image, target)?;
+      if GAIN_COMMAND_COPY.find_in(callee).len() != 1 { return None; }
+      Some(site)
+   };
+   candidate().ok_or_else(|| "gain command: setter record or handoff differs".into())
+}
