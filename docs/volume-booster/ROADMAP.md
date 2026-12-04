@@ -38,3 +38,7 @@ These downstream functions have not yet been disassembled in this iteration. Sta
 ## Checkpoint
 
 Code fd9a439 (diagnostics v4) is the observed working research checkpoint. All three added trace status flags true. Forward 400 -> 794.3282 -> user operation 794.3282; stream 270 -> 323.5937 -> stream operation 323.5937. Actual audible boost unverified. Keep the existing prototype intact while investigating the next boundary.
+
+## Handoff materials
+
+Before investigating further, consult [REPRODUCTION.md](REPRODUCTION.md) and [BINARY_EVIDENCE.md](BINARY_EVIDENCE.md). Earlier candidate searches and failed approaches are in [DISCOVERY_INDEX.md](DISCOVERY_INDEX.md) and [RESEARCH_HISTORY.md](RESEARCH_HISTORY.md). Do not restart from string discovery unless the binary has changed.

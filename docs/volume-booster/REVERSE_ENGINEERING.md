@@ -81,3 +81,5 @@ User constructor call anchor starts at 0x6d98da0; CALL at +20. User constructor 
 - The exact command receiver, gain representation at that receiver and effective PCM processing remain unknown.
 
 See [measurements](TEST_RESULTS.md) and [resume plan](ROADMAP.md).
+
+For original selected byte excerpts see [BINARY_EVIDENCE.md](BINARY_EVIDENCE.md). For earlier string/reference candidates, getter paths and queue notes see [DISCOVERY_INDEX.md](DISCOVERY_INDEX.md).

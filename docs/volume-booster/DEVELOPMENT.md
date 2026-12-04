@@ -50,3 +50,7 @@ Restore boosted objects to stock range before disabling or quitting. Normal laun
 Use one target at a time; separately test voice and stream. Record exact Phoenix version, executable SHA-256 and source commit before new RVA research. Use a quiet, repeatable audio signal if measuring amplitude; avoid clipping. Do not capture other participants' audio without permission.
 
 Follow upstream AGENTS.md; keep runtime locators signature-based, fail closed, validate ABI, remove temporary observation hooks, and use sigscan checks where applicable. Do not publish authentication tokens, account identifiers, private logs, or proprietary Phoenix binaries. Preserve upstream licensing. Do not publish release binaries until effective gain and persistence are validated.
+
+## Handoff and upstream review
+
+See [REPRODUCTION.md](REPRODUCTION.md) for executable fingerprint collection and the pending read-only diagnostic command. See [REFERENCE_IMPLEMENTATION.md](REFERENCE_IMPLEMENTATION.md) for pinned upstream rules. No build or test results should be inferred from this documentation-only commit.

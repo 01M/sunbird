@@ -21,3 +21,13 @@ The experiment is compile-time opt-in (`SUNBIRD_VOLUME_BOOST_TEST=1`) and runtim
 - [Raw numeric trace](TRACE_V4.md)
 - [Development](DEVELOPMENT.md)
 - [Roadmap and resume point](ROADMAP.md)
+
+## Detailed evidence and handoff
+
+- [Research history and failed attempts](RESEARCH_HISTORY.md)
+- [Discovery and candidate index](DISCOVERY_INDEX.md)
+- [Selected original machine bytes and disassembly](BINARY_EVIDENCE.md)
+- [Vencord reference and upstream requirements](REFERENCE_IMPLEMENTATION.md)
+- [Reproduction and next inspection](REPRODUCTION.md)
+
+The retained evidence is a consolidated subset of available conversation results, not a complete raw archive. Exact tested Phoenix fingerprint remains missing.

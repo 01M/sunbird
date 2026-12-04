@@ -1,0 +1,69 @@
+# Reproduction and handoff
+
+The current checkpoint is diagnostics v4. Do not rebuild just to inspect the running instance, and do not assume any old RVA is valid after an update. The actual Windows machine is controlled by the developer; GitHub access alone does not provide live process access.
+
+## Environment record (incomplete)
+
+Known: Windows 11 x64, GNU Rust toolchain, MSYS2 MinGW64, upstream Sunbird 0.6.7. Previously reported desktop Phoenix builds from other conversations are not a verified fingerprint for this experiment. Keep exact tested version, build/channel and SHA-256 marked unknown until collected. No account data or absolute user-home paths needed.
+
+While the tested Phoenix is still running, use PowerShell to identify candidates without dumping command lines or credentials:
+
+```powershell
+Get-Process Discord -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $_.Path -like '*DiscordPhoenix*' } |
+    ForEach-Object {
+        $f = Get-Item -LiteralPath $_.Path
+        [pscustomobject]@{
+            PID = $_.Id
+            Executable = $f.Name
+            FileVersion = $f.VersionInfo.FileVersion
+            ProductVersion = $f.VersionInfo.ProductVersion
+            SHA256 = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+        }
+    }
+```
+
+Confirm the relevant process if multiple different binaries appear. Record the version and hash, not the PID, in project evidence; also copy the build/channel from the client's About/DevTools if available. If no match is returned, inspect the actual process name and path locally rather than assuming a hash. This command has not yet been run on the tested machine.
+
+## DevTools reference
+
+Pinned native implementation: [native.rs](https://github.com/sunbird-tools/sunbird/blob/d488d63f44a4e8658833d35ca1d6d3c65acf7efc/crates/runtime-desktop/src/js/native.rs).
+
+- strings, refs, scan: candidate discovery, not proof of semantics. Results are bounded (MAX_LIST 64 for scan/code refs).
+- fn: function bounds when available; leaf thunks may have none.
+- dis/read/readU64/readStr: read-only inspection; dis count capped at 500 in the reviewed implementation.
+- hook(addr, limit), hooks(), unhook(id): temporary observation hooks. limit caps logged events, not total hit counter. Installation modifies native code and may destabilize the client; remove only known temporary hooks.
+- Native observation logs integer argument registers, caller and short pointer previews, not XMM register values. Do not infer float arguments from absent register data.
+- Prefer numeric-only diagnostic records. Never publish raw invocation/dispatch frames, auth headers, debug-shell tokens or private logs.
+
+## Immediate next inspection
+
+Only on the same verified binary. The user had not executed this planned command at the checkpoint. Do not present its output as observed.
+
+```js
+(() => {
+    return [
+        ["User downstream", "+0x32ae03b"],
+        ["Stream dispatch", "+0xdc8018e"]
+    ].map(([name, addr]) => {
+        const bounds = phoenix.native.fn(addr);
+        let lines = phoenix.native.dis(addr, 180);
+        if (bounds && bounds.length === 2) {
+            lines = lines.filter(l =>
+                parseInt(l.split(" ")[0], 16) <
+                parseInt(bounds[1], 16)
+            );
+        }
+        return name + "\n" + JSON.stringify(bounds) +
+            "\n\n" + lines.join("\n");
+    }).join("\n\n");
+})()
+```
+
+If no function bounds are available, treat the disassembly as a bounded excerpt, not one function. Inspect transfer targets and argument shape before proposing a new trace. No additional runtime modifications are authorized by this notebook alone.
+
+## Controlled per-object tests (not yet run)
+
+Set target A to a known stock value, B to a different stock value, then change A only. Reopen both menus, record displayed values and journal, repeat with stream independently. Restore values before disabling. Repeat across reconnect and restart in a separate test, watching for sync-induced changes. Do not record user identifiers in public evidence. Current journal cannot distinguish targets by identity.
+
+For acoustic verification, use a repeatable quiet source with consent and unchanged output volume; compare equal-duration samples at 100, 200 and 400 with clipping monitored. Do not use subjective listening alone as proof. Any measured internal argument is not necessarily the effective output gain.
