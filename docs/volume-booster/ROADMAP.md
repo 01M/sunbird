@@ -15,7 +15,8 @@
 - [x] Disassemble user downstream target 0x32ae03b.
 - [x] Disassemble stream dispatch target 0xdc8018e.
 - [x] Inspect user next call 0x32b5f11 and stream calls 0xdc7c42d / 0xb00ae51.
-- [ ] Classify candidate metadata 0x16c00190, user thunk target 0xdc7f7e3 and helper 0x400b9b5; seek operation execution rather than generic task packaging.
+- [x] Inspect metadata 0x16c00190, user dispatch 0xdc7f7e3 and helper 0x400b9b5; identify common wrapper 0xb00ae51 and candidate trait vtable (72 bytes, align 8).
+- [ ] Inspect stream candidate trait method 0xdcc9f50 and user conversion 0xdc7a4a9; recover the corresponding user operation method.
 - [ ] Determine common transport, actual receiver and gain representation.
 - [ ] Measure gain at engine boundary and distinguish clamp from dynamic processing.
 - [ ] Verify effective amplification objectively (quiet repeatable input, fixed output settings, no clipping).

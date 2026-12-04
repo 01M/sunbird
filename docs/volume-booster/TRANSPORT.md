@@ -175,9 +175,97 @@ Bounds: [0xb00ae51, 0xb00aeab).
 
 This wrapper copies 120 bytes, then calls two helpers. The layout of this second object is unknown; do not assume the previous +0x18 volume offset still applies to it.
 
+## Third downstream inspection
+
+### User dispatch
+
+Bounds: [0xdc7f7e3, 0xdc7f81a).
+
+```asm
++0xdc7f7e3 push rsi
++0xdc7f7e4 push rdi
++0xdc7f7e5 push rbx
++0xdc7f7e6 sub rsp,0A0h
++0xdc7f7ed mov rsi,r8
++0xdc7f7f0 mov rdi,rcx
++0xdc7f7f3 lea rbx,[rsp+28h]
++0xdc7f7f8 mov rcx,rbx
++0xdc7f7fb call +0xdc7a4a9
++0xdc7f800 mov rcx,rdi
++0xdc7f803 mov rdx,rbx
++0xdc7f806 mov r8,rsi
++0xdc7f809 call +0xb00ae51
++0xdc7f80e nop
++0xdc7f80f add rsp,0A0h
++0xdc7f816 pop rbx
++0xdc7f817 pop rdi
++0xdc7f818 pop rsi
++0xdc7f819 ret
+```
+
+This wrapper matches the stream dispatch shape. It calls a different conversion (0xdc7a4a9 instead of 0xdc7c42d) and the same common helper 0xb00ae51. Shared helper confirmed statically; engine transport not yet established.
+
+### Stream object construction
+
+Bounds: [0x400b9b5, 0x400ba0c).
+
+```asm
++0x400b9b5 push rbp
++0x400b9b6 push rsi
++0x400b9b7 push rdi
++0x400b9b8 push rbx
++0x400b9b9 sub rsp,68h
++0x400b9bd lea rbp,[rsp+60h]
++0x400b9c2 mov qword ptr [rbp],0FFFFFFFFFFFFFFFEh
++0x400b9ca mov rdi,r8
++0x400b9cd mov rbx,rdx
++0x400b9d0 mov rsi,rcx
++0x400b9d3 mov [rbp-18h],rdx
++0x400b9d7 mov [rbp-10h],r8
++0x400b9db mov byte ptr [rbp-1],1
++0x400b9df lea rcx,[rbp-40h]
++0x400b9e3 call +0xb495959
++0x400b9e8 nop
++0x400b9e9 mov byte ptr [rbp-1],0
++0x400b9ed lea r9,[rbp-40h]
++0x400b9f1 mov rcx,rsi
++0x400b9f4 mov rdx,rbx
++0x400b9f7 mov r8,rdi
++0x400b9fa call +0xb03cbee
++0x400b9ff nop
++0x400ba00 mov rax,rsi
++0x400ba03 add rsp,68h
++0x400ba07 pop rbx
++0x400ba08 pop rdi
++0x400ba09 pop rsi
++0x400ba0a pop rbp
++0x400ba0b ret
+```
+
+Preserves the original object and metadata pointers across a helper call, then passes both and a local buffer pointer to 0xb03cbee. No direct gain arithmetic identified.
+
+### Candidate trait vtable
+
+Original 32 bytes from 0x16c00190:
+
+```text
+80 c3 0b 08 f7 7f 00 00 48 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 50 9f 11 08 f7 7f 00 00
+```
+
+Decoded as four little-endian 64-bit words:
+
+| Offset | Value | Interpretation |
+| --- | --- | --- |
+| 0x00 | 0x7ff7080bc380 (RVA 0xdc6c380) | Candidate drop |
+| 0x08 | 72 | Object size |
+| 0x10 | 8 | Alignment |
+| 0x18 | 0x7ff708119f50 (RVA 0xdcc9f50) | Candidate trait method |
+
+Strong structural evidence of a Rust trait-object vtable; size and alignment match the earlier allocation arguments. The method is a candidate operation body, not yet identified as Future::poll. The actual operation has not been traced dynamically at this boundary.
+
 ## Next inspection
 
-- Read 32 bytes at static candidate metadata 0x16c00190; test whether the words are consistent with a Rust trait vtable (drop, size, alignment, method pointer). If so, inspect the candidate method before deciding it is Future::poll.
-- Disassemble user thunk target 0xdc7f7e3 and stream helper 0x400b9b5. Inspect 0xb00a6e5 only if needed after classifying the task construction.
-- Prefer following the actual operation body rather than generic scheduling wrappers. Do not equate packaging with engine receipt.
-- No additional dynamic trace or runtime change has been performed. The clamp and effective gain remain unverified.
+- Inspect candidate stream method 0xdcc9f50, preferably function bounds plus initial 180 instructions (if larger, locate relevant calls and state/argument accesses).
+- Inspect user conversion 0xdc7a4a9 to recover its corresponding object metadata and method pointer.
+- Compare execution bodies rather than follow more generic allocation or scheduling helpers.
+- No new dynamic trace, engine clamp determination, or runtime patch in this step.
