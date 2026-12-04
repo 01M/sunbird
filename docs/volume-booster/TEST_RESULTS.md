@@ -209,3 +209,7 @@ Developer reports all diagnostic flags true, including gain conversion trace. Tr
 ## v9 listening outcome — negative
 
 Developer reports no audible difference despite three verified 400 -> 4.0 conversion overrides. This is negative subjective evidence only. No calibrated audio level measurement, no downstream numeric observation, and no proof of a fourth clamp. Investigate command construction and consumption; use downstream attenuation control to distinguish range/saturation from nonapplication or overwrite.
+
+## v10 attenuation control — positive listening result
+
+All v10 flags true including gain command trace. First attempt expired without modifications; second completed three modifications, burst timeout. Trace #0554–0577 shows upstream 200 -> 350 (#0558, #0559, #0572), receiver input and post-clamp 350 three times, stock gain 2.0, overridden 0.5 and constructed gain command 0.5 three times (#0564, #0569, #0577). Developer reports audible decrease. Successful Windows build and locator. Supports causal effect of scoped linear-gain route on playback; does not establish exact attenuation in dB, final PCM gain, absence of overwrite or universal target isolation. Previous v9 4.0 override did not audibly increase volume. Next repeat normal arm using v10 to confirm constructed command 4.0, preferably compare on a stable quiet source; manually restore. No new patch. Investigate actual engine command after setter handoff and independent naming anchors; do not assume fourth clamp before evidence.

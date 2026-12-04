@@ -114,3 +114,8 @@ v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-c
 
 - [x] v9 listening result negative despite verified scalar override.
 - [ ] v10 command trace and half control: compare ordinary 200 against 350 token -> 0.5 (expected -12 dB relative to 2x if applied), and 400 -> 4.0. Check gain command values. If half audible and 4x not, prioritize downstream cap/limiter with a quiet stable source; if half not audible despite command trace, investigate nonapplication/overwrite. No larger amplification until resolved.
+
+## v10 attenuation checkpoint
+
+- [x] Windows runtime v10 gain command trace ready; attenuation test 350 -> 0.5 -> command 0.5 audible decrease, three modifications. First arm timeout was a no-op.
+- [ ] Repeat normal arm in same build and check gain command 4.0; use a quiet source if practical and record subjective comparison. Investigate engine queue consumer, possible range restriction, clipping/limiter or overwrite. No increased gain amplitude or new patch.

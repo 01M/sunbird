@@ -135,3 +135,7 @@ Close test client, preserve v8 DLL, build and launch with same GNU environment a
 ## v10 control
 
 Close client, back up v9 DLL, rebuild and launch as v9. Enable test, require all flags including gain command trace true. One audible target only. Restore 100 then 200. Clear trace and arm-half, click UI 400 once. Expected receiver 350, gain stock 2.0, gain sent 0.5, gain command 0.5. Listen, read journal, cancel and restore 100 then 200. Repeat with arm (expected receiver 400, gain sent and command 4). Restore manually and disable/restart. No new gain cap. Do not equate trace with actual PCM. Source reviewed, not compiled or Windows tested.
+
+## Engine command capture
+
+Use existing v10, no rebuild. Repeat normal arm after cancel, restore 100 then 200, clear trace, click 400 once. Report journal and listening result, cancel and restore 100. Then run `pwsh -NoProfile -File .\scripts\volume-engine-command-capture.ps1`. Read-only bounded static capture of 0xb596370 (record submission candidate) and 0xb595f30 (diagnostic/enum candidate), up to 12 related functions and 16 separate string anchor queries. Output volume-engine-command-capture.json. String matches are candidate leads only; calls and constants are heuristic, unresolved indirect calls possible. Existing report prefix verifies executable and method slot. Source reviewed, not Windows-tested.

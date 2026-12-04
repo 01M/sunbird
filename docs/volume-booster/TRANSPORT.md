@@ -1577,3 +1577,7 @@ Dynamic subtype capture resolves slot +0xc0 in table 0x16cbcdc0 to method 0xe2c7
 ## v10 downstream control and command trace
 
 Keep v9 scoped conversion, add distinct experimental input token 350 (within receiver cap 400) for arm-half; conversion original returns 2, scoped hook returns 0.5. Existing arm maps 400 to 4, arm-zero unchanged. New read-only numeric trace at setter call 0x86b2acf -> 0x86a6f90 validates stack record construction and consumer copy shape; checks outer tag 0x8000000000000002 and inner 0x0b, reads f32 at +0x28 before handoff, forwards original arguments. Caller discards return. No new gain cap patch. All probes require command hook ready. Tokens can be replayed while test enabled, not per-target; manually restore. Source-only, inferred signature encodings and ABI not Windows tested.
+
+## Engine command investigation after v10
+
+The attenuation result supports actual audible influence beyond the third clamp. Command record 0x8000000000000002 / inner 0x0b, f32 +0x28 confirmed at 0x86b2acf for 0.5. Need verify 4.0 there too. 0x86a6f90 invokes 0xb596370 with copied 0x1a8 bytes at 0x86a7164; its alternate diagnostic paths call 0xb595f30 with command pointer, potentially enum formatting. Focus on these two functions and independent string anchors, not broad global cap search. Their exact roles beyond current observed call contexts remain unverified. If engine-level gain saturates, distinguish range check from audio limiter before changing anything.
