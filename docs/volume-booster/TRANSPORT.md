@@ -1565,3 +1565,7 @@ Outer task 0x3e is a general event container, not unique to volume: alternate co
 ## Concrete method slot
 
 Tag 0x8000000000000012 normalizes to 0x12 and dispatch table entry 18 leads to 0x8b2b8a8. Fourth argument XMM3 receives record+0x20, key-like words RDX/R8 from record+0x10/+0x18; indirect method at [second entry argument+0xc0], first entry arg forwarded RCX. Need resolve actual method dynamically because multiple implementations can use this dispatcher. Observe entry to 0x8b2bb90, 0xaf9643d and 0x8b2b2f4 during ordinary volume change. Filter by exact 64-bit subtype using captured peek (not stale record pointers). Resolve table slot only within validated main module extent; table read is after event, not atomic and does not prove immutable lifetime. If outside, stop and inspect module routing. No speculative higher cap or new runtime change.
+
+## Concrete method and scalar conversion
+
+Dynamic subtype capture resolves slot +0xc0 in table 0x16cbcdc0 to method 0xe2c7470. Its first call 0xb51e02b takes volume in XMM0; returned XMM0 is forwarded as fourth argument XMM3 to tail target 0x86b2a10. RCX becomes [original context+0x70]+0x10; RDX and R8 restored from incoming arguments. No clamp in wrapper itself. Inspect both targets and static constants before any v9 mutation. The scalar transform may represent percent-to-gain conversion, clamp, or other mapping; none yet verified. Capture direct float-nearby calls and tail thunks only, not broad async traversal. See TEST_RESULTS.md for dynamic evidence.

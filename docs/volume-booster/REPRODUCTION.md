@@ -123,3 +123,7 @@ Run `pwsh -NoProfile -File .\scripts\volume-apply-capture.ps1` with existing tes
 ## Concrete method capture
 
 Run `pwsh -NoProfile -File .\scripts\volume-method-capture.ps1` with v8 running, probe inactive and ordinary volume restored. Change one audible source from 100 to about 150 after NOW. Three temporary observation hooks; reject existing target hooks, exclude prior identical snapshots, remove only newly installed hooks in finally. Resolve the 0x12 subtype's table slot within the matched main module, then bounded disassembly of up to four concrete method candidates. Report volume-method-capture.json; no raw identity/args/peek or token exported. Table read after event is non-atomic; no float at record+0x20 captured by 16-byte peek. Hook risk remains. Source-reviewed, not Windows-tested. No build required.
+
+## Concrete gain conversion capture
+
+Run `pwsh -NoProfile -File .\scripts\volume-gain-capture.ps1` with existing v8 test client. Validates known method slot, reads conversion 0xb51e02b and setter 0x86b2a10, candidate scalar constants (both f32/f64 interpretations), direct call context, up to 12 bounded functions prioritized by float-nearby calls or tail jumps, partial output. No hooks, rebuild, or volume change. Output volume-gain-capture.json. Not executed on Windows yet; selection heuristic and bounds can omit relevant code, and scalar candidate interpretation requires instruction-width analysis.
