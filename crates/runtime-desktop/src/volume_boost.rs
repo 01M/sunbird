@@ -1,6 +1,10 @@
 //! Opt-in, local experiment, not a plugin API. Install before Phoenix threads.
 
-use std::{collections::VecDeque, sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering}}};
+use std::{
+   collections::VecDeque,
+   sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU64, Ordering}},
+   time::{Duration, Instant},
+};
 use phoenix_hook::image::Image;
 
 const LIMIT: f32 = 400.0;
@@ -49,7 +53,7 @@ pub fn set_test(enabled: bool) -> String {
     }
     if !enabled {
         ENABLED.store(false, Ordering::Release);
-        PROBE_STATE.store(0, Ordering::Release);
+        *PROBE.lock().unwrap_or_else(|e| e.into_inner()) = Probe::Idle;
         return "disabled: stock range restored; reopen menu".to_owned();
     }
     let mut trace = TRACE.lock().unwrap_or_else(|e| e.into_inner());
@@ -220,34 +224,100 @@ extern "C" fn user_trace(
 }
 
 
-// One-shot research probe; does not change native map writes or sync code.
+// Bounded research probe; does not change native map writes or sync code.
+// This is NOT identity-scoped. Only use in an isolated single-target test.
 type AudioCommand = unsafe extern "C" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
 static AUDIO_COMMAND: OnceLock<AudioCommand> = OnceLock::new();
-// 0 = idle/cancelled, 1 = armed, 2 = consumed. Not proof of audio success.
-static PROBE_STATE: AtomicU8 = AtomicU8::new(0);
 const PROBE_VOLUME: f32 = 400.0;
+const ARM_WINDOW: Duration = Duration::from_secs(15);
+const BURST_WINDOW: Duration = Duration::from_secs(2);
+const MAX_COMMANDS: u8 = 16;
 
-fn probe_status() -> &'static str {
-   match PROBE_STATE.load(Ordering::Acquire) {
-      1 => "armed",
-      2 => "consumed",
-      _ => "idle",
+#[derive(Clone, Copy, Debug)]
+enum Probe {
+   Idle,
+   Armed { until: Instant },
+   Burst { until: Instant, count: u8 },
+   Done { count: u8, reason: &'static str },
+}
+
+static PROBE: Mutex<Probe> = Mutex::new(Probe::Idle);
+
+impl Probe {
+   fn expire(&mut self, now: Instant) {
+      match *self {
+         Self::Armed { until } if now >= until => {
+            *self = Self::Done { count: 0, reason: "arm timeout" };
+         }
+         Self::Burst { until, count } if now >= until => {
+            *self = Self::Done { count, reason: "burst timeout" };
+         }
+         _ => {}
+      }
    }
+
+   fn apply(&mut self, now: Instant, input: f32) -> bool {
+      self.expire(now);
+      match *self {
+         Self::Armed { .. } if input == STOCK => {
+            *self = Self::Burst { until: now + BURST_WINDOW, count: 1 };
+            true
+         }
+         Self::Burst { until, count } if input == STOCK => {
+            let count = count + 1;
+            *self = if count >= MAX_COMMANDS {
+               Self::Done { count, reason: "command limit" }
+            } else {
+               Self::Burst { until, count }
+            };
+            true
+         }
+         Self::Burst { count, .. } => {
+            // A different value may represent a subsequent intentional
+            // adjustment. Pass it through and end the burst.
+            *self = Self::Done { count, reason: "non-stock command" };
+            false
+         }
+         _ => false,
+      }
+   }
+
+   fn describe(&self) -> String {
+      match *self {
+         Self::Idle => "idle".to_owned(),
+         Self::Armed { .. } => "armed; waiting for first 200 command".to_owned(),
+         Self::Burst { count, .. } => format!("burst; modified {count}/{MAX_COMMANDS}"),
+         Self::Done { count, reason } => format!("done; modified {count}; {reason}"),
+      }
+   }
+}
+
+fn probe_status() -> String {
+   let mut probe = PROBE.lock().unwrap_or_else(|e| e.into_inner());
+   probe.expire(Instant::now());
+   probe.describe()
 }
 
 pub fn audio_probe(action: String) -> String {
    if AUDIO_COMMAND.get().is_none() {
       return "unavailable: audio command locator/hook not ready".to_owned();
    }
+   let mut probe = PROBE.lock().unwrap_or_else(|e| e.into_inner());
+   let now = Instant::now();
+   probe.expire(now);
    match action.as_str() {
-      "status" => format!("audio probe: {}", probe_status()),
+      "status" => format!("audio probe: {}", probe.describe()),
       "cancel" => {
-         PROBE_STATE.store(0, Ordering::Release);
-         "audio probe: cancelled (does not undo a submitted command)".to_owned()
+         let previous = probe.describe();
+         *probe = Probe::Idle;
+         format!("audio probe: cancelled ({previous}); restore stock volume manually")
       }
       "arm" if ENABLED.load(Ordering::Acquire) && ready() => {
-         PROBE_STATE.store(1, Ordering::Release);
-         "audio probe: armed for next matching tag 0x27 at internal volume 200; one command only".to_owned()
+         if matches!(*probe, Probe::Armed { .. } | Probe::Burst { .. }) {
+            return format!("audio probe: {}; cancel before rearming", probe.describe());
+         }
+         *probe = Probe::Armed { until: now + ARM_WINDOW };
+         format!("audio probe v6: armed for {}s; first 200 starts a {}s burst, max {MAX_COMMANDS} commands; single-target test only", ARM_WINDOW.as_secs(), BURST_WINDOW.as_secs())
       }
       "arm" => "unavailable: enable volumeBoostTest first".to_owned(),
       _ => "use arm, cancel or status".to_owned(),
@@ -284,15 +354,19 @@ extern "C" fn audio_command(
          if command.read() == 0x27 {
             let field = command.add(4).cast::<f32>();
             let input = field.read_unaligned();
-            let boosted = input == STOCK
-               && PROBE_STATE.compare_exchange(
-                  1, 2, Ordering::AcqRel, Ordering::Acquire
-               ).is_ok();
-            let sent = if boosted {
-               field.write_unaligned(PROBE_VOLUME);
-               PROBE_VOLUME
-            } else {
-               input
+            // Release the probe mutex before logging or calling native code.
+            // set_test/status take the trace and probe locks in that order.
+            let (boosted, sent) = {
+               let mut probe = PROBE.lock().unwrap_or_else(|e| e.into_inner());
+               let boosted = ENABLED.load(Ordering::Acquire)
+                  && probe.apply(Instant::now(), input);
+               let sent = if boosted {
+                  field.write_unaligned(PROBE_VOLUME);
+                  PROBE_VOLUME
+               } else {
+                  input
+               };
+               (boosted, sent)
             };
             if input.is_finite() {
                record(
@@ -306,4 +380,46 @@ extern "C" fn audio_command(
    // SAFETY: forward original positional arguments. Do not read or restore
    // the input after the original may have consumed it.
    unsafe { AUDIO_COMMAND.wait()(out, context, command) }
+}
+
+
+#[cfg(test)]
+mod probe_tests {
+   use super::*;
+
+   #[test]
+   fn stock_burst_has_fixed_deadline_and_command_limit() {
+      let now = Instant::now();
+      let mut probe = Probe::Armed { until: now + ARM_WINDOW };
+      assert!(!probe.apply(now, 181.134));
+      assert!(probe.apply(now, STOCK));
+      for _ in 1..MAX_COMMANDS {
+         assert!(probe.apply(now + Duration::from_millis(100), STOCK));
+      }
+      assert!(!probe.apply(now + Duration::from_millis(100), STOCK));
+      assert!(matches!(probe, Probe::Done { count: MAX_COMMANDS, .. }));
+
+      let mut probe = Probe::Armed { until: now + ARM_WINDOW };
+      assert!(probe.apply(now, STOCK));
+      assert!(probe.apply(now + BURST_WINDOW - Duration::from_millis(1), STOCK));
+      assert!(!probe.apply(now + BURST_WINDOW, STOCK));
+      assert!(matches!(probe, Probe::Done { count: 2, .. }));
+   }
+
+   #[test]
+   fn arm_timeout_and_non_stock_end_probe() {
+      let now = Instant::now();
+      let mut probe = Probe::Armed { until: now + ARM_WINDOW };
+      assert!(!probe.apply(now + ARM_WINDOW, STOCK));
+      assert!(matches!(probe, Probe::Done { count: 0, .. }));
+
+      let mut probe = Probe::Armed { until: now + ARM_WINDOW };
+      assert!(probe.apply(now, STOCK));
+      assert!(!probe.apply(now, 100.0));
+      assert!(!probe.apply(now, STOCK));
+      assert!(matches!(probe, Probe::Done { count: 1, .. }));
+
+      let mut probe = Probe::Idle;
+      assert!(!probe.apply(now, STOCK));
+   }
 }
