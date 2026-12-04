@@ -42,3 +42,7 @@ Hypotheses: downstream clamp, dynamic limiter/compression, or different gain pat
 ## Conclusion
 
 The UI ceiling and forward math are not the only obstacles. Elevated values reach operation constructors intact. Engine receipt, actual gain, per-object isolation, sync and restart persistence are unresolved.
+
+## Subsequent static finding
+
+After v4, disassembly identified a 200.0f32 clamp in both downstream setters (0x5b79dc0 and 0x5b7b5a0). On the inspected branches 794.3282 is predicted to become 200. This is a strong explanation of the subjective plateau but has not yet been measured dynamically. See [TRANSPORT.md](TRANSPORT.md). The v4 trace remains unchanged.

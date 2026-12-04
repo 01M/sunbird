@@ -43,7 +43,7 @@ Constants recovered: 100, 1, 2.8, -1, 6, 20, 10. Formula matches dynamic observa
 | 0xdc7f7e3 | User dispatch, calls 0xdc7a4a9 then shared 0xb00ae51 |
 | 0xdc7a4a9 | User conversion, copies 72 bytes and supplies metadata 0x16bffbf0 |
 | 0x16bffbf0 | User trait vtable: drop 0xdc6c380, size 72, align 8, method 0xdcb26a0 |
-| 0xdcb26a0 | User operation method, next inspection |
+| 0xdcb26a0 | User async method; XMM3 volume forwarded directly to 0x5b79dc0 at 0xdcb2723 |
 | 0xdba24a0 | Poll for observed 544-byte future; mostly state handling |
 | 0x4b32716 | Nested poll candidate; not proven engine boundary |
 
@@ -67,8 +67,8 @@ The constructor receives the 24-byte argument through R8 and copies it. The f32 
 | 0xdcc9f50 | Stream async state machine; copies f32 from +0x18 to +0x38 |
 | 0xdcca030 | Calls 0x31cadc4 with volume in XMM3 |
 | 0x31cadc4 | Stream flag-based dispatcher; forwards XMM3 unchanged |
-| 0x5b7b5a0 | Stream tail target for nonzero flag |
-| 0x5b79dc0 | Stream tail target for zero flag |
+| 0x5b7b5a0 | Stream nonzero flag setter; clamps finite volume to [0, 200] at 0x5b7b6f6–0x5b7b702 |
+| 0x5b79dc0 | Shared user/stream zero flag setter; clamps finite volume to [0, 200] at 0x5b79f16–0x5b79f22 |
 
 Source file recovered: discord-desktop-voice/src/voice/stream_volume.rs. Stream constructor passes the 24-byte argument to its helper; volume at +0x10 moves to +0x18 in the copied structure. Measured stream helper argument matches forward output up to 323.5937. Queue functions store and copy f32 unchanged in the analyzed branches, but the complete queue-to-engine path is not dynamically confirmed.
 

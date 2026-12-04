@@ -438,8 +438,89 @@ Decoded little-endian words: drop 0x7ff7080bc380 (RVA 0xdc6c380), size 72, align
 
 The additional user-supplied instructions beginning 0x31cade0 belong to a separate large function. They include a call to a getter-like function 0x31ca9f6, a call to the previously identified inverse wrapper 0x4ae3be9 at 0x31caf7e, and conditional processing of its result. At 0x31cafc2, DIVSS uses the shared f32 200 constant at 0x130200f4. This is consistent with a UI/read-side normalization path; it is not evidence that the actual stream gain setter caps values at 200. No complete bounds or semantic verification of this adjacent function yet. Retain the lead for future UI/persistence investigation but do not follow it as the write path.
 
+## Sixth downstream inspection: shared user/stream clamp
+
+Source: developer-supplied 581-line disassembly of user operation and both setter candidates, 2026-12-04, build 2383.
+
+### User operation
+
+Bounds: [0xdcb26a0, 0xdcb27da). The state machine copies the capture at +0x18 to +0x38, then invokes the same destination as the zero-flag stream dispatcher branch.
+
+```asm
++0xdcb26e3 mov rax,[rcx+18h]
++0xdcb26e7 mov [rcx+38h],rax
+...
++0xdcb2709 lea rax,[rcx+30h]
++0xdcb270d mov dl,[rcx+3Dh]
++0xdcb2710 mov r8,[rcx+28h]
++0xdcb2714 movss xmm3,[rcx+38h]
++0xdcb2719 mov [rbp+0B0h],rax
++0xdcb2720 mov rcx,rax
++0xdcb2723 call +0x5b79dc0
+```
+
+User and stream zero-flag path converge at 0x5b79dc0. The nonzero stream path goes to 0x5b7b5a0. Both save the incoming XMM3 value in XMM6 before processing.
+
+### Confirmed upper clamp
+
+A: bounds [0x5b7b5a0, 0x5b7bb08).
+
+```asm
++0x5b7b5cd movaps xmm6,xmm3
+...
++0x5b7b6e7 test r15b,r15b
++0x5b7b6ea jne +0x5b7ba2b
++0x5b7b6f0 xorps xmm1,xmm1
++0x5b7b6f3 xorps xmm0,xmm0
++0x5b7b6f6 maxss xmm0,xmm6
++0x5b7b6fa movss xmm6,[module+0x130200f4]
++0x5b7b702 minss xmm6,xmm0
+```
+
+B: bounds [0x5b79dc0, 0x5b7a4ef).
+
+```asm
++0x5b79ded movaps xmm6,xmm3
+...
++0x5b79f07 test r15b,r15b
++0x5b79f0a jne +0x5b7a3b3
++0x5b79f10 xorps xmm1,xmm1
++0x5b79f13 xorps xmm0,xmm0
++0x5b79f16 maxss xmm0,xmm6
++0x5b79f1a movss xmm6,[module+0x130200f4]
++0x5b79f22 minss xmm6,xmm0
+```
+
+The referenced shared constant 0x130200f4 was previously read as f32 200.0. On the shown non-skipped paths, for ordinary finite values, this computes min(max(volume, 0), 200). User 400 -> forward 794.3282 -> predicted 200 after this clamp. This explains the previously reported plateau, but is a static deduction, not an actual post-clamp trace or PCM measurement. The early bypass branches have not yet been classified.
+
+Both setters then compute inverse-like math on the clamped value and conditionally substitute another value when the resulting coordinate is within a threshold of a reference. A uses f64 at 0x15ae6ab0 and f32 at 0x13033f40; B uses f64 at 0x130f6880 and f32 at 0x13017a54. Constants and meaning of the substitution need verification. Do not remove these branches indiscriminately.
+
+### Downstream handling still unresolved
+
+Both setters place the resulting XMM6 into a local f32, take a pointer to it and invoke 0x58139b0 followed by 0x5decc90. These may update local state or emit a change; semantics not established.
+
+Near the end of the supplied excerpts:
+
+```asm
++0x5b7ba04 call +0x5b78950
++0x5b7ba09 mov [rsp+28h],bl
++0x5b7ba0d movss [rsp+20h],xmm6
++0x5b7ba13 lea r8,[module+0x15b0cd80]
++0x5b7ba1a mov r9d,6
++0x5b7ba20 mov rcx,rdi
+...
++0x5b7a233 call +0x5b77810
++0x5b7a238 movzx eax,byte ptr [rbp+5B7h]
++0x5b7a23f mov [rsp+28h],al
++0x5b7a243 movss [rsp+20h],xmm6
++0x5b7a249 lea r8,[module+0x15ae8698]
+```
+
+The 250-instruction cap stopped both excerpts before their final calls. Do not infer the final destination or ABI from this truncated output. The stack argument is an attractive candidate for post-clamp instrumentation once the full call is known.
+
 ## Next inspection
 
-- Inspect user operation method 0xdcb26a0 and the two stream dispatcher tail targets 0x5b7b5a0 and 0x5b79dc0. If bounds are absent, stop at the first unconditional transfer or RET rather than include neighboring functions.
-- Identify where the volume argument is compared, normalized, stored or passed onward.
-- No new dynamic measurement or code change. Effective audio boost and any downstream clamp remain unverified.
+- Re-read shared cap and the conditional substitution constants as f32/f64 to establish the normal-value snap behavior.
+- Read remaining bounded tails from 0x5b7ba04 and 0x5b7a233 through the known function ends. Identify the call receiving the stack float and check early bypass branches.
+- Determine whether the downstream path is local gain, settings/sync, or both. Preserve stock sync range if required; do not globally replace the shared 200 constant.
+- Design scoped diagnostics for pre/post-clamp values before changing the setter. Actual output amplification and persistence still need validation.

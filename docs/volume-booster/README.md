@@ -34,3 +34,7 @@ The retained evidence is a consolidated subset of available conversation results
 
 - [Build fingerprint and upstream synchronization](BUILD_FINGERPRINT.md)
 - [Downstream transport investigation](TRANSPORT.md)
+
+## Current research finding
+
+Both inspected downstream setter paths contain an explicit [0, 200] clamp (normal finite values, non-skipped branch). User and one stream branch share the same setter. See [TRANSPORT.md](TRANSPORT.md#sixth-downstream-inspection-shared-userstream-clamp). This is a static explanation of the reported plateau, not a confirmed post-clamp measurement or final audio gain. No setter patch has been applied.

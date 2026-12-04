@@ -18,7 +18,8 @@
 - [x] Inspect metadata 0x16c00190, user dispatch 0xdc7f7e3 and helper 0x400b9b5; identify common wrapper 0xb00ae51 and candidate trait vtable (72 bytes, align 8).
 - [x] Inspect stream method 0xdcc9f50 and user conversion 0xdc7a4a9; identify stream f32 call 0x31cadc4 and user metadata 0x16bffbf0.
 - [x] Decode user metadata and inspect 0x31cadc4: user method 0xdcb26a0, stream tail targets 0x5b7b5a0 / 0x5b79dc0.
-- [ ] Inspect user method and both stream tail targets; locate gain normalization/storage or downstream calls.
+- [x] Inspect user method and both stream tail targets: shared setter B 0x5b79dc0, alternate A 0x5b7b5a0, both clamp finite volume to [0, 200] on the inspected branch.
+- [ ] Inspect remaining tails and conditional substitution constants; identify post-clamp call and distinguish local gain from settings/sync.
 - [ ] Determine common transport, actual receiver and gain representation.
 - [ ] Measure gain at engine boundary and distinguish clamp from dynamic processing.
 - [ ] Verify effective amplification objectively (quiet repeatable input, fixed output settings, no clipping).
