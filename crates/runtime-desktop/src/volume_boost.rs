@@ -39,6 +39,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    install_user_diagnostics(image, ix.image());
    install_audio_probe(image, ix.image());
    install_receiver_clamp(image, ix.image());
+   install_gain_conversion(image, ix.image());
    log::info!("volume boost test: ready (disabled; max {LIMIT})");
 }
 
@@ -72,6 +73,7 @@ pub fn set_test(enabled: bool) -> String {
     report.push_str(&format!("audio command probe: {} ({})\n", AUDIO_COMMAND.get().is_some(), probe_status()));
     report.push_str(&format!("receiver cap 400: {}\n", RECEIVER_CAP_READY.load(Ordering::Acquire)));
     report.push_str(&format!("receiver input trace: {}\nreceiver post-clamp trace: {}\n", RECEIVER_INPUT.get().is_some(), RECEIVER_POST.get().is_some()));
+    report.push_str(&format!("gain conversion trace: {}\n", GAIN_CONVERSION.get().is_some()));
     for t in trace.iter() {
         match t.output {
             Some(out) => report.push_str(&format!("#{:04} {}: {:.4} -> {:.4}\n", t.seq, t.stage, t.input, out)),
@@ -291,6 +293,42 @@ fn install_receiver_clamp(image: &Image<'static>, index_image: &Image<'_>) {
    }
 }
 
+// v9: change only the scoped conversion call, and only the exact
+// experimental 400 input with original result 2. All other inputs use
+// the original function, including nonfinite fallback. No shared literal
+// or other caller is modified. A later replay of 400 while enabled also
+// receives this treatment; cancel alone does not reset native state.
+static GAIN_CONVERSION: OnceLock<Forward> = OnceLock::new();
+
+fn install_gain_conversion(image: &Image<'static>, index_image: &Image<'_>) {
+   if !RECEIVER_CAP_READY.load(Ordering::Acquire) { return; }
+   let site = match phoenix_sigs::locate::volume_boost::locate_gain_conversion(index_image) {
+      Ok(site) => site,
+      Err(err) => return log::warn!("volume gain conversion: {err}"),
+   };
+   // SAFETY: locator verifies the exact scalar f32->f32 leaf, original
+   // constants and scoped caller/tail consumer. Startup only.
+   if let Some(original) = unsafe {
+      crate::hook_call::<Forward>(image, site, gain_conversion as *const () as usize, "volume gain conversion")
+   } {
+      let _ = GAIN_CONVERSION.set(original);
+   }
+}
+
+fn experimental_gain(input: f32, stock: f32, enabled: bool) -> f32 {
+   if enabled && input == PROBE_VOLUME && stock == 2.0 {
+      4.0
+   } else { stock }
+}
+
+extern "C" fn gain_conversion(input: f32) -> f32 {
+   let stock = unsafe { GAIN_CONVERSION.wait()(input) };
+   let out = experimental_gain(input, stock, ENABLED.load(Ordering::Acquire));
+   record("gain stock", input, Some(stock));
+   record("gain sent", input, Some(out));
+   out
+}
+
 const ARM_WINDOW: Duration = Duration::from_secs(15);
 const BURST_WINDOW: Duration = Duration::from_secs(2);
 const MAX_COMMANDS: u8 = 16;
@@ -374,15 +412,15 @@ pub fn audio_probe(action: String) -> String {
          *probe = Probe::Idle;
          format!("audio probe: cancelled ({previous}); restore stock volume manually")
       }
-      "arm" | "arm-zero" if !RECEIVER_CAP_READY.load(Ordering::Acquire) || RECEIVER_INPUT.get().is_none() || RECEIVER_POST.get().is_none() =>
-         "unavailable: v8 receiver cap/trace not ready".to_owned(),
+      "arm" | "arm-zero" if !RECEIVER_CAP_READY.load(Ordering::Acquire) || RECEIVER_INPUT.get().is_none() || RECEIVER_POST.get().is_none() || GAIN_CONVERSION.get().is_none() =>
+         "unavailable: v9 receiver cap/trace or gain conversion not ready".to_owned(),
       "arm" | "arm-zero" if ENABLED.load(Ordering::Acquire) && ready() => {
          if matches!(*probe, Probe::Armed { .. } | Probe::Burst { .. }) {
             return format!("audio probe: {}; cancel before rearming", probe.describe());
          }
          let output = if action == "arm-zero" { 0.0 } else { PROBE_VOLUME };
          *probe = Probe::Armed { until: now + ARM_WINDOW, output };
-         format!("audio probe v8: armed for {}s; 200 -> {output}, {}s burst, max {MAX_COMMANDS} commands; single-target test only", ARM_WINDOW.as_secs(), BURST_WINDOW.as_secs())
+         format!("audio probe v9: armed for {}s; 200 -> {output}, {}s burst, max {MAX_COMMANDS} commands; single-target test only", ARM_WINDOW.as_secs(), BURST_WINDOW.as_secs())
       }
       "arm" | "arm-zero" => "unavailable: enable volumeBoostTest first".to_owned(),
       "clear" if !matches!(*probe, Probe::Armed { .. } | Probe::Burst { .. }) => {
@@ -471,6 +509,18 @@ mod probe_tests {
       assert_eq!(probe.apply(now + BURST_WINDOW - Duration::from_millis(1), STOCK), Some(PROBE_VOLUME));
       assert!(probe.apply(now + BURST_WINDOW, STOCK).is_none());
       assert!(matches!(probe, Probe::Done { count: 2, .. }));
+   }
+
+   #[test]
+   fn gain_override_only_for_exact_probe_value() {
+      assert_eq!(experimental_gain(400.0, 2.0, true), 4.0);
+      assert_eq!(experimental_gain(400.0, 2.0, false), 2.0);
+      assert_eq!(experimental_gain(400.0, 1.5, true), 1.5);
+      assert_eq!(experimental_gain(200.0, 2.0, true), 2.0);
+      assert_eq!(experimental_gain(399.0, 2.0, true), 2.0);
+      assert_eq!(experimental_gain(0.0, 0.0, true), 0.0);
+      assert_eq!(experimental_gain(f32::NAN, 1.0, true), 1.0);
+      assert_eq!(experimental_gain(f32::INFINITY, 1.0, true), 1.0);
    }
 
    #[test]

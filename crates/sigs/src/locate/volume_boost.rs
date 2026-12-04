@@ -346,3 +346,57 @@ pub fn locate_receiver_clamp(image: &Image<'_>) -> Found<ReceiverClamp> {
       old_limit, new_limit, receiver_call, post_clamp_call,
    })
 }
+
+// Concrete method reached by subtype 0x12. The conversion is a leaf
+// without unwind bounds, so validate its complete 53-byte body directly.
+// Wildcards cover RIP/rel32 displacements and equivalent MOV encodings.
+const GAIN_METHOD: Pattern = Pattern::new(
+   "56 57 53 48 83 EC 20 0F 28 C3 ?? ?? ?? ?? ?? ?? 48 8B 59 70 48 83 C3 10 E8 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 48 83 C4 20 5B 5F 5E E9 ?? ?? ?? ??"
+);
+const GAIN_CONVERSION: Pattern = Pattern::new(
+   "66 0F 7E C0 25 FF FF FF 7F 3D FF FF 7F 7F 7E 09 F3 0F 10 05 ?? ?? ?? ?? C3 0F 57 C9 F3 0F 5F C8 F3 0F 10 05 ?? ?? ?? ?? F3 0F 5D C1 F3 0F 5E 05 ?? ?? ?? ?? C3"
+);
+const GAIN_SETTER_RECORD: Pattern = Pattern::new(
+   "F3 0F 11 74 24 50 48 89 84 24 60 01 00 00 C7 84 24 58 01 00 00 FF FF FF FF 48 B8 02 00 00 00 00 00 00 80"
+);
+
+fn gain_candidate(image: &Image<'_>, at: usize) -> Option<usize> {
+   let body = entry(image, at)?;
+   if body.len() != 53 { return None; }
+   // Validate all six argument moves, including alternate encodings.
+   for (offset, a, b) in [
+      (10, [0x4c,0x89,0xc6], [0x49,0x8b,0xf0]),
+      (13, [0x48,0x89,0xd7], [0x48,0x8b,0xfa]),
+      (29, [0x48,0x89,0xd9], [0x48,0x8b,0xcb]),
+      (32, [0x48,0x89,0xfa], [0x48,0x8b,0xd7]),
+      (35, [0x49,0x89,0xf0], [0x4c,0x8b,0xc6]),
+      (38, [0x0f,0x28,0xd8], [0x0f,0x29,0xc3]),
+   ] {
+      let actual = body.get(offset..offset+3)?;
+      if actual != a && actual != b { return None; }
+   }
+   let site = at.checked_add(24)?;
+   let target = call(image, site)?;
+   if GAIN_CONVERSION.find_in(image.read(target, 53)?).as_slice() != [0] {
+      return None;
+   }
+   for (offset, expected) in [(20, 1.0_f32), (36, 200.0_f32), (48, 100.0_f32)] {
+      let constant = relative(image, target.checked_add(offset)?)?;
+      if image.read(constant, 4)? != expected.to_le_bytes() { return None; }
+   }
+   let tail = relative(image, at.checked_add(49)?)?;
+   if !image.is_code(tail) { return None; }
+   if GAIN_SETTER_RECORD.find_in(entry(image, tail)?).len() != 1 { return None; }
+   Some(site)
+}
+
+/// Only the concrete user-volume method's CALL is eligible. The two
+/// other calls to the shared conversion are not modified.
+pub fn locate_gain_conversion(image: &Image<'_>) -> Found<usize> {
+   if !matches!(image.format, Format::Pe) || image.pointer_width != 8 {
+      return Err("gain conversion: requires PE64".into());
+   }
+   let sites: Vec<_> = image.scan(GAIN_METHOD).into_iter()
+      .filter_map(|at| gain_candidate(image, at)).collect();
+   crate::one("volume boost concrete gain conversion", &sites)
+}

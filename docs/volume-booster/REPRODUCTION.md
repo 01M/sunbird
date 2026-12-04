@@ -127,3 +127,7 @@ Run `pwsh -NoProfile -File .\scripts\volume-method-capture.ps1` with v8 running,
 ## Concrete gain conversion capture
 
 Run `pwsh -NoProfile -File .\scripts\volume-gain-capture.ps1` with existing v8 test client. Validates known method slot, reads conversion 0xb51e02b and setter 0x86b2a10, candidate scalar constants (both f32/f64 interpretations), direct call context, up to 12 bounded functions prioritized by float-nearby calls or tail jumps, partial output. No hooks, rebuild, or volume change. Output volume-gain-capture.json. Not executed on Windows yet; selection heuristic and bounds can omit relevant code, and scalar candidate interpretation requires instruction-width analysis.
+
+## v9 scoped gain conversion experiment
+
+Close test client, preserve v8 DLL, build and launch with same GNU environment and old injector. Enable volumeBoostTest(true), require receiver flags and new gain conversion trace true. Restore normal 100 then 200 and compare sound. Clear inactive trace, arm normal probe, click UI 400 once. Expected trace: receiver post clamp 400, gain stock 400 -> 2, gain sent 400 -> 4. Report listening outcome and trace. Cancel, manually set 100, verify restoration, disable experiment or restart. Scope is exact 400 input while enabled, not identity-bound or time-bound at conversion; upstream bounded probe remains unchanged. No general amplification/persistence yet. Source reviewed, not built or tested against Windows binary; stop if locator false or instability.

@@ -98,3 +98,9 @@ v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-c
 
 - [x] 400 received and passed second clamp on all three observed commands; listening negative.
 - [ ] Inspect first downstream consumer 0xaf8d06b and second 0x8b2bb90 and their direct callees, prioritizing actual scalar transport, state lookup or conversion over async plumbing. Use volume-downstream-capture.ps1; no new native mutation. Third clamp, reread of upstream stock-limited state, later overwrite and signal limiter remain hypotheses. Need objective level measurement or a controlled quiet source before claiming effective amplification.
+
+## v9 checkpoint
+
+- [x] Third clamp located in concrete linear gain conversion; stock 200 and boosted 400 both produce 2.0.
+- [ ] Build and verify scoped call hook, require gain conversion trace true, test ordinary stock 200 (approximately 1.995262) versus 400 probe (original 2.0, sent 4.0), listen and manually restore. If unchanged, investigate the gain command after 0x86b2acf rather than increasing amplitude.
+- [ ] Only after audible/quantitative gain is confirmed, design general per-target native persistence and sync-safe behavior; verify stream route separately.
