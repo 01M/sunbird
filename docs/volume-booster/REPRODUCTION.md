@@ -155,3 +155,7 @@ Do not repeat broad scan. Run `pwsh -NoProfile -File .\scripts\volume-engine-deq
 ## Engine consumer capture
 
 Run `pwsh -NoProfile -File .\scripts\volume-engine-consumer-capture.ps1` in existing v10. Reads exact reader parents 0xfb972f0 and 0xfb95980, up to 12 bodies and 15000 instructions, bounded direct caller ancestry, call-site windows and candidate jump tables. Saves partial volume-engine-consumer-capture.json. No hooks, rebuild, gain change or audio recording. Source reviewed, not executed on Windows. Indirect callers and large/truncated dispatch bodies can require further focused inspection.
+
+## Focused engine dispatch capture
+
+Run `pwsh -NoProfile -File .\scripts\volume-engine-dispatch-capture.ps1` in existing v10. Verifies three known call sites, reads 0xb5c4380 and 0xb5accf0 (up to 12000 instructions each), candidate relative jump tables (up to 64 entries, may include adjacent tables; confirm actual bounds), scalar constant candidates and refs. Output volume-engine-dispatch-capture.json. No hooks, rebuild, gain change or audio recording. Source reviewed, not Windows-tested. Tables may use other encodings or exceed cap; indirect targets not resolved automatically.

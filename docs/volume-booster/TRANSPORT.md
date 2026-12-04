@@ -1597,3 +1597,7 @@ Rare displacement scans (not capped) suggest complementary queue functions near 
 ## Engine command readers
 
 0xfb95550 returns 0x1b8 command record on success; queue readiness check at 0xfb9567d/0xfb9576c, stride at 0xfb95683/0xfb95776, payload copy and final output at 0xfb957e3. Only direct caller 0xfb972f0 (0xfb9745e). 0xfb80700 nonblocking variant returns record or high-bit sentinel, callers 0xfb95980 at two sites. Distinguish from block recycling, closure and drain paths. Inspect the two actual reader parents and bounded caller ancestry, collecting dispatch tables where detected. No new mutation or confirmed final consumer.
+
+## Actual engine command dispatch candidates
+
+0xfb79490 -> 0xb5c2f40 (site 0xfb7975e). 0xb5c2f40 copies record then invokes 0xb5c4380 with RCX=context, RDX=record, R8 and R9 time-like metadata; both first and subsequent commands go there. Alternate 0xb5accf0 receives 0x1a8 command from shutdown/drain route 0xb5bf030. Inspect both bodies and jump table candidates, specifically trace known outer tag 0x8000000000000002 / inner 0x0b SetParticipantGain and f32 field +0x28. Do not equate transport completion with audio gain application.
