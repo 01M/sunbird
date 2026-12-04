@@ -70,8 +70,10 @@ The constructor receives the 24-byte argument through R8 and copies it. The f32 
 | 0x5b7b5a0 | Stream nonzero flag setter; clamps finite volume to [0, 200] at 0x5b7b6f6–0x5b7b702 |
 | 0x5b79dc0 | Shared user/stream zero flag setter; clamps finite volume to [0, 200] at 0x5b79f16–0x5b79f22 |
 | 0x5b7b1c0 | Common post-clamp consumer; stores f32 at +0x38, label stream/default, schedules candidate deferred update |
-| 0x15b0cd48 | Candidate metadata for deferred 56-byte task, not yet read |
-| 0x5b77810 / 0x5b78950 | Setter-specific calls before deferred update, next inspection |
+| 0x15b0cd48 | Deferred task candidate vtable: drop 0x590fd70, size 56, align 8, method 0x5a40520 |
+| 0x5b77810 | Immediate B path: obtains float from 0x577fc40, creates 496-byte task |
+| 0x15b0cb70 | Candidate immediate B task metadata, not yet read |
+| 0x5b78950 | Immediate A path: iterates 216-byte records, calls 0x5b79930 |
 | 0x5c6e0e0 | Conditional B-only consumer, label user; packs f32 into record passed to 0xbe2b1f0 |
 
 Source file recovered: discord-desktop-voice/src/voice/stream_volume.rs. Stream constructor passes the 24-byte argument to its helper; volume at +0x10 moves to +0x18 in the copied structure. Measured stream helper argument matches forward output up to 323.5937. Queue functions store and copy f32 unchanged in the analyzed branches, but the complete queue-to-engine path is not dynamically confirmed.

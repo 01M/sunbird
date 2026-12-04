@@ -675,8 +675,92 @@ Packs a 32-byte local record with label pointer/length, target-like value, f32 a
 
 Avoid spending more iterations on generic scheduling/locking functions. Inspect the two setter-specific calls immediately preceding the common deferred consumer (0x5b77810, 0x5b78950), and inspect the deferred task metadata 0x15b0cd48. If it is a trait table, recover the execution method. This should distinguish the immediate volume path from the deferred path before making any change. An additional lead is 0xbe2b1f0. Do not treat label names as proof of semantics.
 
+## Ninth downstream inspection: immediate path and deferred task table
+
+Developer-supplied DevTools output on build 2383, 2026-12-04. Selected original instructions, normalized to RVAs.
+
+### A immediate path (stream)
+
+Bounds: [0x5b78950, 0x5b78b95). Takes context and target-like value, obtains a collection through 0x8164970 while holding a lock at context+0x1d78, then iterates records of size 0xd8 (216 bytes).
+
+```asm
++0x5b789f2 call +0x8164970
+...
++0x5b78a18 mov r12,[rbp+88h]
++0x5b78a1f imul r15,[rbp+90h],0D8h
++0x5b78a2a add r15,r12
+...
++0x5b78a70 lea rax,[rdx+0D8h]
++0x5b78a77 mov r13,rax
++0x5b78a7a mov [rbp+0A0h],rax
++0x5b78a81 mov rax,[rdx]
++0x5b78a84 cmp rax,0FFFFFFFFFFFFFFFFh
++0x5b78a88 je +0x5b78ac6
+...
++0x5b78a9b call +0x12c842d0
++0x5b78aa1 mov rcx,rdi
++0x5b78aa4 mov rdx,r14
++0x5b78aa7 mov r8,rsi
++0x5b78aaa call +0x5b79930
+```
+
+The loop passes context, a copied record and the original target-like argument to 0x5b79930. No direct f32 parameter from setter A is visible; the called handler is the next stream-specific lead. It is not yet a proven audio-engine boundary.
+
+### B immediate path (default/user)
+
+Bounds: [0x5b77810, 0x5b77a0b).
+
+```asm
++0x5b77839 mov rdi,rdx
++0x5b7783c mov rsi,rcx
++0x5b7783f mov [rbp+278h],rdx
++0x5b77846 lea r8,[module+0x15b0cb58]
++0x5b7784d lea rdx,[rbp+278h]
++0x5b77854 call +0x577fc40
++0x5b77859 mov ebx,eax
++0x5b7785b movaps xmm6,xmm0
+...
++0x5b77897 call +0x5f03900
+...
++0x5b778f4 mov [rbp+80h],r14
++0x5b778fb mov [rbp+158h],rdi
++0x5b77902 and bl,1
++0x5b77905 mov [rbp+26Ch],bl
++0x5b7790b movss [rbp+268h],xmm6
++0x5b77913 mov byte ptr [rbp+26Dh],0
+...
++0x5b7791f mov ecx,1F0h
++0x5b77924 mov edx,8
+...
++0x5b7793a lea rdx,[rbp+80h]
++0x5b77941 mov r8d,1F0h
+...
++0x5b7794f lea rax,[module+0x15b0cb90]
++0x5b77956 mov [rsp+28h],rax
++0x5b7795b mov qword ptr [rsp+20h],0
++0x5b77964 lea r9,[module+0x15b0cb70]
++0x5b7796b mov rcx,rsi
++0x5b7796e mov dl,1
++0x5b77970 mov r8,rdi
++0x5b77973 call +0x5889c30
+```
+
+The f32-like result in XMM0 of 0x577fc40 and flag-like EAX result are captured into a 496-byte object; float at +0x1e8, flag at +0x1ec, target-like value at +0xd8, state byte at +0x1ed. The object starts at rbp+0x80 before being copied. The getter-like call takes context, pointer to target-like value, and static metadata 0x15b0cb58. The immediate path therefore does not directly consume the setter's XMM6; it obtains a new value through a separate function. Its meaning and whether it returns the clamped local volume need inspection. Candidate task metadata 0x15b0cb70 is not yet decoded.
+
+### Deferred task table
+
+Original 32 bytes at 0x15b0cd48:
+
+```text
+70 fd d5 ff f6 7f 00 00 38 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 20 05 e9 ff f6 7f 00 00
+```
+
+Decoded: candidate drop 0x590fd70, size 56, alignment 8, candidate method 0x5a40520. Size matches the preceding allocation at 0x5b7b368. Method identity and deferred destination not yet proven. The immediate and deferred paths use the same generic construction helper 0x5889c30 with different metadata and different DL values (1 versus 0); the meaning of that flag is unknown.
+
 ## Next inspection
 
-- Disassemble 0x5b77810 and 0x5b78950 and read 32 bytes at 0x15b0cd48; check for size 56 and a code pointer, but do not assume a vtable.
-- Identify the actual immediate/local gain path and deferred operation destination. If the task is generic, prefer narrow call-edge diagnostics over more allocator/scheduler analysis.
-- Validate a scoped post-clamp numeric trace; preserve stock sync behavior if applicable. No new runtime modifications or objective audio measurements in this step.
+- Read 32 bytes at 0x15b0cb70 and inspect the method for the immediate B task if the table has the expected shape.
+- Inspect getter-like 0x577fc40 and A handler 0x5b79930 to identify the actual value consumed by the immediate path.
+- Inspect deferred method 0x5a40520 for destination/call edges, not generic timer mechanics.
+- Prefer the immediate B path for the first controlled test (per-user volume); the stream path can follow after the local-vs-sync split is understood. Avoid patching shared constants or assuming all post-clamp writes are local-only.
+- No new runtime modifications or objective audio measurements in this step.
