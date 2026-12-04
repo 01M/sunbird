@@ -1553,3 +1553,7 @@ Zero substitution travels through the scoped queue/dispatch path to the receiver
 ## v8 receiver 400 confirmed
 
 Three 400 values observed at scoped call 0x8b15fd9 -> 0xaf8d06b after the receiver clamp; listening result negative. The conditional call at 0x8b16024 -> 0x8b2bb90 has not been dynamically verified. Next examine both functions, not only the first. Prioritize direct float consumers and key-dependent state. Do not equate any newly found min/max instruction with a gain cap without checking operand dataflow. Static bounded capture includes call-site context, candidate scalar constants and refs for the two roots; traversal is heuristic and may omit indirect calls or deep functions.
+
+## Receiver map and task constructor
+
+0xaf8d06b..0xaf8d183 is a hash-table insert/update with 32-byte bucket, f32 at bucket+28. No numeric cap; original returns previous flag and previous f32 in EAX/XMM0, caller 0x8b15fd9 consumes EAX (v8 scoped u32 hook). 0x8b2bb90..0x8b2bbd6 builds 0x3e record, f32 at +0x28, zero if flag nonzero. Its invocation from receiver is gated by 0x8b161fa. Prior dispatcher capture 0xf050ba7 reads 0xb8-byte task records, subtracts 0x3c from tag at 0xf050cd2 and dispatches through table 0x16eb90f4 at 0xf050cec. For 0x3e candidate index 2. Need verify table target, inspect actual task branch, and establish predicate meaning before concluding route or modifying anything. No runtime proof of receiver map write/read, task execution, or third clamp. Alternate constructor caller 0x8b141b6 should be compared.

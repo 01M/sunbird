@@ -37,7 +37,11 @@ function Get-LineAddress([string]$Line) {
     Get-Address (($Line -split '\s+',2)[0])
 }
 
-$base = Get-Address (Invoke-NativeJson 'phoenix.native.base')
+$baseText = (Invoke-NativeJson '({base:phoenix.native.base})').base
+$base = Get-Address $baseText
+$check = (Invoke-NativeJson '({code:phoenix.native.dis("+0x8b16024",1)})').code[0]
+$m = [regex]::Match($check,'\bcall\s+([0-9a-f]{8,16})h\b','IgnoreCase')
+if(-not $m.Success -or ((Get-Address $m.Groups[1].Value)-$base) -ne 0x8b2bb90){throw "Address arithmetic validation failed: $baseText / $check"}
 $roots = @('+0xaf8d06b','+0x8b2bb90')
 $queue = [System.Collections.Generic.Queue[object]]::new()
 $scheduled = [System.Collections.Generic.HashSet[string]]::new()
@@ -135,7 +139,7 @@ while ($queue.Count -gt 0 -and $results.Count -lt 28 -and $budget -gt 0) {
                     $key = "$rva/$size"
                     if(-not $constantCache.ContainsKey($key)){
                         try {
-                            $raw = Invoke-NativeJson "phoenix.native.read('$rva',$size)"
+                            $raw = (Invoke-NativeJson "({raw:phoenix.native.read('$rva',$size)})").raw
                             $bytes = [byte[]]($raw.Trim() -split '\s+' | ForEach-Object {[Convert]::ToByte($_,16)})
                             if($bytes.Length -ne $size){throw 'Unexpected constant length'}
                             $value = if($size -eq 8){[BitConverter]::ToDouble($bytes,0)}else{[BitConverter]::ToSingle($bytes,0)}

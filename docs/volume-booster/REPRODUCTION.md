@@ -111,3 +111,7 @@ Run `pwsh -NoProfile -File .\scripts\volume-downstream-capture.ps1` with existin
 ### Downstream capture revision
 
 The first downstream script failed on Sunbird's JavaScript interruption limit (`Error: interrupted` during filter). No new report was produced by that run. Replaced monolithic eval with short per-operation calls and PowerShell-side traversal/analysis. Disassembly requests use at most 150 instructions, retry interrupted reads at 50/12, and preserve partial output and errors after each function. Root references remain separate best-effort calls. Same 28-function/12000-instruction overall budget and read-only scope. No Rust/DLL change or rebuild. Revised script is source-reviewed, not executed on Windows yet.
+
+## Task tag capture
+
+The revised downstream script decoded both roots, but silently produced no edges (likely base conversion; exact cause not established). Fixed scalar wrapping and added known call target validation. Do not rerun broad capture yet. Run `pwsh -NoProfile -File .\scripts\volume-task-capture.ps1` with existing v8 and inactive probe. Reads task dispatcher 0xf050ba7 and table index 2, walks bounded direct branch edges, captures predicate 0x8b161fa, alternate constructor caller 0x8b141b6 and up to five direct task callees. Saves partial volume-task-capture.json after each stage. No hooks, rebuild or volume interaction. Source-reviewed, Windows execution unverified; unknown branches and failures retained.
