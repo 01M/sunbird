@@ -73,11 +73,111 @@ Bounds: [0xdc8018e, 0xdc801c5).
 
 The first call receives the local buffer pointer in RCX while incoming RDX is unchanged at that call. The second receives original context, local buffer and saved R8 metadata. This suggests an adapter or conversion followed by a downstream call, not necessarily actual engine transport. No visible clamp arithmetic in the wrapper itself; its callees are unresolved.
 
+## Second downstream inspection
+
+User thunk: no unwind bounds reported. Only its first two instructions belong to this function.
+
+```asm
++0x32b5f11 lea r8,[module+0x135edc00]
++0x32b5f18 jmp +0xdc7f7e3
+```
+
+Adjacent thunks repeat this 12-byte shape with different targets; the stream thunk at 0x32b612d uses the same R8 metadata and jumps to 0xdc8018e. Shared wrapper shape is not proof of shared engine receiver.
+
+### Stream conversion
+
+Bounds: [0xdc7c42d, 0xdc7c4b0).
+
+```asm
++0xdc7c42d push rbp
++0xdc7c42e push r14
++0xdc7c430 push rsi
++0xdc7c431 push rdi
++0xdc7c432 push rbx
++0xdc7c433 sub rsp,0B0h
++0xdc7c43a lea rbp,[rsp+80h]
++0xdc7c442 mov qword ptr [rbp+28h],0FFFFFFFFFFFFFFFEh
++0xdc7c44a mov r14,r8
++0xdc7c44d mov [rbp+20h],rdx
++0xdc7c451 mov rbx,rcx
++0xdc7c454 push 8
++0xdc7c456 pop rcx
++0xdc7c457 push 48h
++0xdc7c459 pop rdx
++0xdc7c45a call +0x127dd0
++0xdc7c45f nop
++0xdc7c460 push 48h
++0xdc7c462 pop rcx
++0xdc7c463 mov rdi,rax
++0xdc7c466 mov rsi,[rbp+20h]
++0xdc7c46a rep movsb [rdi],[rsi]
++0xdc7c46c lea r8,[module+0x16c00190]
++0xdc7c473 lea rsi,[rbp-18h]
++0xdc7c477 mov rcx,rsi
++0xdc7c47a mov rdx,rax
++0xdc7c47d call +0x400b9b5
++0xdc7c482 lea rdi,[rbp-58h]
++0xdc7c486 mov rcx,rdi
++0xdc7c489 mov rdx,rsi
++0xdc7c48c call +0xb03cc12
++0xdc7c491 mov rcx,rbx
++0xdc7c494 mov rdx,rdi
++0xdc7c497 mov r8,r14
++0xdc7c49a call +0xb0144b3
++0xdc7c49f mov rax,rbx
++0xdc7c4a2 add rsp,0B0h
++0xdc7c4a9 pop rbx
++0xdc7c4aa pop rdi
++0xdc7c4ab pop rsi
++0xdc7c4ac pop r14
++0xdc7c4ae pop rbp
++0xdc7c4af ret
+```
+
+The first call appears to allocate storage with arguments 8 and 72 (allocator identity not independently confirmed). The 72-byte input is then copied to the returned address. The subsequent call receives output pointer, copied object pointer and static metadata at 0x16c00190. A Rust trait-object/future table is a hypothesis worth checking, not an identified type. No arithmetic on the volume field is visible in the copy itself.
+
+### Stream next
+
+Bounds: [0xb00ae51, 0xb00aeab).
+
+```asm
++0xb00ae51 push rbp
++0xb00ae52 push rsi
++0xb00ae53 push rdi
++0xb00ae54 push rbx
++0xb00ae55 sub rsp,0A8h
++0xb00ae5c lea rbp,[rsp+80h]
++0xb00ae64 mov qword ptr [rbp+20h],0FFFFFFFFFFFFFFFEh
++0xb00ae6c mov rbx,rcx
++0xb00ae6f push 78h
++0xb00ae71 pop rax
++0xb00ae72 lea rdi,[rbp-60h]
++0xb00ae76 mov rcx,rax
++0xb00ae79 mov rsi,rdx
++0xb00ae7c rep movsb [rdi],[rsi]
++0xb00ae7e mov byte ptr [rbp+1Fh],1
++0xb00ae82 mov rcx,rax
++0xb00ae85 mov rdx,r8
++0xb00ae88 call +0x406b0
++0xb00ae8d nop
++0xb00ae8e mov byte ptr [rbp+1Fh],0
++0xb00ae92 lea rdx,[rbp-60h]
++0xb00ae96 mov rcx,rbx
++0xb00ae99 call +0xb00a6e5
++0xb00ae9e nop
++0xb00ae9f add rsp,0A8h
++0xb00aea6 pop rbx
++0xb00aea7 pop rdi
++0xb00aea8 pop rsi
++0xb00aea9 pop rbp
++0xb00aeaa ret
+```
+
+This wrapper copies 120 bytes, then calls two helpers. The layout of this second object is unknown; do not assume the previous +0x18 volume offset still applies to it.
+
 ## Next inspection
 
-1. User 0x32b5f11: determine whether it is a thunk, and whether it converges with stream dispatch.
-2. Stream 0xdc7c42d: inspect whether it copies/transforms the input structure; locate any actual handling of the volume field.
-3. Stream 0xb00ae51: inspect next call and context shape. If large, narrow by relevant call edges rather than reading unrelated code.
-4. Only then choose a dynamic numeric trace at a later boundary. Do not treat this static copy as proof of engine receipt.
-
-The fact that user and stream helpers share the 24-byte copy shape is a useful lead, not proof they use the same command type or receiver. No new audio test or runtime patch was performed in this step.
+- Read 32 bytes at static candidate metadata 0x16c00190; test whether the words are consistent with a Rust trait vtable (drop, size, alignment, method pointer). If so, inspect the candidate method before deciding it is Future::poll.
+- Disassemble user thunk target 0xdc7f7e3 and stream helper 0x400b9b5. Inspect 0xb00a6e5 only if needed after classifying the task construction.
+- Prefer following the actual operation body rather than generic scheduling wrappers. Do not equate packaging with engine receipt.
+- No additional dynamic trace or runtime change has been performed. The clamp and effective gain remain unverified.

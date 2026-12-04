@@ -14,7 +14,8 @@
 
 - [x] Disassemble user downstream target 0x32ae03b.
 - [x] Disassemble stream dispatch target 0xdc8018e.
-- [ ] Inspect user next call 0x32b5f11 and stream calls 0xdc7c42d / 0xb00ae51.
+- [x] Inspect user next call 0x32b5f11 and stream calls 0xdc7c42d / 0xb00ae51.
+- [ ] Classify candidate metadata 0x16c00190, user thunk target 0xdc7f7e3 and helper 0x400b9b5; seek operation execution rather than generic task packaging.
 - [ ] Determine common transport, actual receiver and gain representation.
 - [ ] Measure gain at engine boundary and distinguish clamp from dynamic processing.
 - [ ] Verify effective amplification objectively (quiet repeatable input, fixed output settings, no clipping).
