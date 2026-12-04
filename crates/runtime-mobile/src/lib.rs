@@ -237,6 +237,8 @@ impl Platform for Mobile {
             log::error!("host names: {err}");
          }
       });
+      #[cfg(target_os = "android")]
+      phoenix_runtime::initial_plugins::start_downloads();
       settings::start();
       patches::start();
       patches::commands::add_command(patches::commands::Command {

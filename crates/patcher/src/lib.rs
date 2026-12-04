@@ -350,6 +350,52 @@ pub struct Prepared {
    frida:     Option<Frida>,
 }
 
+impl Prepared {
+   fn libraries_for(
+      &self,
+      machine: Machine,
+      dir: &str,
+   ) -> Result<impl Iterator<Item = &Library>, Error> {
+      let libraries = self
+         .libraries
+         .iter()
+         .filter(move |library| library.machine == machine);
+      if !libraries.clone().any(|library| library.name == LOADER) {
+         return Err(Error::Input(format!(
+            "no {LOADER} (loader) built for {dir}"
+         )));
+      }
+      Ok(libraries)
+   }
+
+   /// Store the user's official catalog selections, to be installed on the
+   /// device.
+   pub fn select_plugins(
+      &mut self,
+      names: &std::collections::BTreeSet<String>,
+   ) -> Result<(), Error> {
+      if names.is_empty() {
+         return Ok(());
+      }
+      if self.needed != Some(LOADER) || self.bundle.is_some() {
+         return Err(Error::Input(
+            "catalog selections require a runtime without embedded plugins".into(),
+         ));
+      }
+      if names.iter().any(|name| {
+         name.is_empty()
+            || !name
+               .bytes()
+               .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+      }) {
+         return Err(Error::Input("invalid catalog plugin name".into()));
+      }
+      self.bundle = Some(serde_json::to_vec(names).map_err(|err| Error::Input(err.to_string()))?);
+      self.plugins = Some(names.iter().cloned().collect());
+      Ok(())
+   }
+}
+
 impl Payload {
    pub fn prepare(self) -> Result<Prepared, Error> {
       let Self { runtime, frida } = self;
@@ -377,7 +423,7 @@ impl Payload {
       Ok(Prepared {
          needed: Some(LOADER),
          libraries,
-         bundle: Some(bundle(&plugins)?),
+         bundle: (!plugins.is_empty()).then(|| bundle(&plugins)).transpose()?,
          plugins: Some(plugins.into_keys().collect()),
          frida,
       })
@@ -429,7 +475,7 @@ fn patch_split<'a>(
    let records = zip::read(apk)?;
    let mut replaced: Vec<Option<Option<Vec<u8>>>> = vec![None; records.len()];
    let mut dirs = Vec::new();
-   let mut font = if prepared.bundle.is_some() {
+   let mut font = if prepared.needed == Some(LOADER) {
       FontSearch::Looking
    } else {
       FontSearch::Stopped
@@ -467,7 +513,7 @@ fn patch_split<'a>(
          log(&format!("{name}: launcher returns true"));
          progress.dex = true;
          replaced[index] = Some(Some(data));
-      } else if prepared.bundle.is_some()
+      } else if prepared.needed == Some(LOADER)
          && name == icon_aliases::PATH
          && let Some(data) = icon_aliases::restore(&record.entry(apk).data()?, Format::Android)
       {
@@ -505,20 +551,13 @@ fn patch_split<'a>(
          out.push(Entry::stored(path, data)?);
          Ok(())
       };
-      if let Some(bundle) = &prepared.bundle {
-         let libraries = prepared
-            .libraries
-            .iter()
-            .filter(|library| library.machine == machine);
-         if !libraries.clone().any(|library| library.name == LOADER) {
-            return Err(Error::Input(format!(
-               "no {LOADER} (loader) built for {dir}"
-            )));
-         }
-         for library in libraries {
+      if prepared.needed == Some(LOADER) {
+         for library in prepared.libraries_for(machine, &dir)? {
             add(&library.name, Cow::Borrowed(&library.bytes))?;
          }
-         add(PLUGIN_BUNDLE, Cow::Borrowed(bundle))?;
+         if let Some(bundle) = &prepared.bundle {
+            add(PLUGIN_BUNDLE, Cow::Borrowed(bundle))?;
+         }
       }
       if let Some(frida) = &prepared.frida {
          if frida.gadget.machine != machine {
@@ -551,10 +590,23 @@ impl<'a> Apk<'a> {
 /// Swaps the loader of an APK this patcher made, one merged from the splits,
 /// for `loader` and signs it again, so the install updates in place.
 pub fn swap_loader<'a>(apk: &'a [u8], loader: &'a Library) -> Result<Apk<'a>, Error> {
+   swap(apk, loader, true)
+}
+
+/// The running Android loader has already moved plugin selections and legacy
+/// bundles into app storage. The update only needs native libraries.
+pub fn swap_installed_loader<'a>(apk: &'a [u8], loader: &'a Library) -> Result<Apk<'a>, Error> {
+   swap(apk, loader, false)
+}
+
+fn swap<'a>(apk: &'a [u8], loader: &'a Library, keep_plugins: bool) -> Result<Apk<'a>, Error> {
    let mut swapped = false;
    let mut entries = Vec::new();
    for record in zip::read(apk)? {
       let entry = record.entry(apk);
+      if !keep_plugins && record.name.starts_with("lib/") && record.name.rsplit('/').next() == Some(PLUGIN_BUNDLE) {
+         continue;
+      }
       let is_loader = record
          .name
          .strip_suffix(LOADER)
@@ -745,4 +797,27 @@ pub fn merge<'a>(
 
    log("signing");
    signed(out)
+}
+
+#[cfg(test)]
+mod plugin_update_tests {
+   use super::*;
+
+   #[test]
+   fn in_app_loader_update_leaves_bundled_code_out_of_the_signed_apk() {
+      let mut elf = vec![0; 20];
+      elf[..5].copy_from_slice(b"\x7fELF\x02");
+      elf[18] = 183; // ELF EM_AARCH64
+      let loader = Library::new(LOADER, elf.clone()).unwrap();
+      let path = format!("lib/arm64-v8a/{LOADER}");
+      let bundle = format!("lib/arm64-v8a/{PLUGIN_BUNDLE}");
+      let apk = signed(vec![
+         Entry::stored(path.clone(), elf).unwrap(),
+         Entry::stored(bundle.clone(), &b"{}"[..]).unwrap(),
+      ]).unwrap().into_parts().concat();
+      let updated = swap_installed_loader(&apk, &loader).unwrap().into_parts().concat();
+      let records = zip::read(&updated).unwrap();
+      assert!(records.iter().any(|entry| entry.name == path));
+      assert!(records.iter().all(|entry| entry.name != bundle));
+   }
 }

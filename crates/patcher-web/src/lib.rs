@@ -5,7 +5,10 @@
 
 use std::{
    borrow::Cow,
-   collections::BTreeMap,
+   collections::{
+      BTreeMap,
+      BTreeSet,
+   },
    ops::Range,
 };
 
@@ -41,6 +44,7 @@ use web_sys::{
 #[derive(Default)]
 pub struct Build {
    apks:      Vec<Vec<u8>>,
+   selected:  BTreeSet<String>,
    libraries: Vec<Library>,
    plugins:   BTreeMap<String, Bundled>,
    scripts:   Vec<(String, String)>,
@@ -79,6 +83,11 @@ impl Build {
    #[wasm_bindgen(js_name = addWasmPlugin)]
    pub fn add_wasm_plugin(&mut self, name: String, bytes: Vec<u8>) {
       self.plugins.insert(name, Bundled::Wasm(bytes));
+   }
+
+   #[wasm_bindgen(js_name = selectPlugin)]
+   pub fn select_plugin(&mut self, name: String) {
+      self.selected.insert(name);
    }
 
    #[wasm_bindgen(js_name = addFridaScript)]
@@ -121,7 +130,9 @@ impl Build {
          runtime,
          frida: self.frida.take(),
       };
-      let prepared = self.prepared.insert(payload.prepare()?);
+      let mut prepared = payload.prepare()?;
+      prepared.select_plugins(&self.selected)?;
+      let prepared = self.prepared.insert(prepared);
       let mut log = |line: &str| {
          let _ = log.call1(&JsValue::NULL, &JsValue::from_str(line));
       };
