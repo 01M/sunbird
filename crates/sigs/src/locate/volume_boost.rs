@@ -249,3 +249,84 @@ pub fn locate_audio_probe(image: &Image<'_>) -> Found<usize> {
    }
    Ok(site)
 }
+
+// Tag 0x27 dispatch branch: f32 at nested record+4, sixth positional arg;
+// first four arguments and flag are forwarded unchanged by the native caller.
+const RECEIVER_BRANCH: Pattern = Pattern::new(
+   "F3 0F 10 87 7C 03 00 00 4C 8B 85 98 03 00 00 F3 0F 11 44 24 28 88 44 24 20 48 8D 8D 50 04 00 00 ?? ?? ?? E8 ?? ?? ?? ?? 90"
+);
+// Finite guard, original fallback, zero clamp and upper clamp. The final
+// LEA ties this to the receiver's state field, not a generic clamp.
+const RECEIVER_CLAMP: Pattern = Pattern::new(
+   "3D FF FF 7F 7F 7E 0A F3 0F 10 35 ?? ?? ?? ?? EB 13 0F 57 C9 F3 0F 5F C8 F3 0F 10 35 ?? ?? ?? ?? F3 0F 5D F1 49 8D B6 A8 10 00 00"
+);
+
+#[derive(Clone, Copy, Debug)]
+pub struct ReceiverClamp {
+   pub patch: super::CodePatch,
+   pub old_limit: usize,
+   pub new_limit: usize,
+}
+
+fn receiver_candidate(image: &Image<'_>, anchor: usize) -> Option<(usize, usize)> {
+   let (start, end) = image.function_bounds(anchor)?;
+   let site = anchor.checked_add(35)?;
+   if start > anchor || site.checked_add(6)? > end { return None; }
+   let transfer = image.read(site.checked_sub(3)?, 3)?;
+   if transfer != [0x4c, 0x89, 0xd2] && transfer != [0x49, 0x8b, 0xd2] {
+      return None;
+   }
+   let target = call(image, site)?;
+   let body = entry(image, target)?;
+   let hits = RECEIVER_CLAMP.find_in(body);
+   let [offset] = hits.as_slice() else { return None };
+   let guard = target.checked_add(*offset)?;
+   let fallback = relative(image, guard.checked_add(11)?)?;
+   if image.read(fallback, 4)? != 100.0_f32.to_le_bytes() { return None; }
+   let disp = guard.checked_add(28)?;
+   let old_limit = relative(image, disp)?;
+   if image.read(old_limit, 4)? != 200.0_f32.to_le_bytes() { return None; }
+   Some((disp, old_limit))
+}
+
+/// Research-only localized redirection. The 400.0 bytes are read from
+/// an aligned, immutable non-executable segment of the same image. Never
+/// modify shared constants or point into writable data. Only the displacement
+/// of this receiver's MOVSS changes; every other instruction stays intact.
+pub fn locate_receiver_clamp(image: &Image<'_>) -> Found<ReceiverClamp> {
+   if !matches!(image.format, Format::Pe) || image.pointer_width != 8 {
+      return Err("receiver clamp: requires PE64".into());
+   }
+   let mut candidates: Vec<_> = image.scan(RECEIVER_BRANCH).into_iter()
+      .filter_map(|anchor| receiver_candidate(image, anchor)).collect();
+   candidates.sort_unstable();
+   candidates.dedup();
+   let (site, old_limit) = match candidates.as_slice() {
+      [only] => *only,
+      _ => return Err(format!("receiver clamp: expected one validated site, got {}", candidates.len()).into()),
+   };
+   let next = site.checked_add(4).ok_or("receiver clamp: displacement overflow")?;
+   let bytes = 400.0_f32.to_le_bytes();
+   let mut found = None;
+   for segment in &image.segments {
+      if segment.executable || segment.writable { continue; }
+      // Aligned scalar data only. Selection is deterministic in segment order.
+      for offset in (0..segment.bytes.len().saturating_sub(3)).step_by(4) {
+         if segment.bytes[offset..offset+4] != bytes { continue; }
+         let at = segment.addr + offset;
+         if at % 4 != 0 { continue; }
+         let delta = at as i128 - next as i128;
+         let Ok(delta) = i32::try_from(delta) else { continue; };
+         found = Some((at, delta));
+         break;
+      }
+      if found.is_some() { break; }
+   }
+   let (new_limit, delta) = found.ok_or("receiver clamp: no immutable in-range 400.0 literal")?;
+   let shipped: [u8; 4] = image.read(site, 4)
+      .and_then(|b| b.try_into().ok()).ok_or("receiver clamp: missing shipped displacement")?;
+   Ok(ReceiverClamp {
+      patch: super::CodePatch { site, len: 4, shipped, patched: delta.to_le_bytes() },
+      old_limit, new_limit,
+   })
+}

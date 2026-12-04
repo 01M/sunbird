@@ -38,6 +38,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    install_diagnostics(image, ix.image());
    install_user_diagnostics(image, ix.image());
    install_audio_probe(image, ix.image());
+   install_receiver_clamp(image, ix.image());
    log::info!("volume boost test: ready (disabled; max {LIMIT})");
 }
 
@@ -69,6 +70,7 @@ pub fn set_test(enabled: bool) -> String {
         USER_OP.get().is_some()
     ));
     report.push_str(&format!("audio command probe: {} ({})\n", AUDIO_COMMAND.get().is_some(), probe_status()));
+    report.push_str(&format!("receiver cap 400: {}\n", RECEIVER_CAP_READY.load(Ordering::Acquire)));
     for t in trace.iter() {
         match t.output {
             Some(out) => report.push_str(&format!("#{:04} {}: {:.4} -> {:.4}\n", t.seq, t.stage, t.input, out)),
@@ -229,6 +231,33 @@ extern "C" fn user_trace(
 type AudioCommand = unsafe extern "C" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
 static AUDIO_COMMAND: OnceLock<AudioCommand> = OnceLock::new();
 const PROBE_VOLUME: f32 = 400.0;
+static RECEIVER_CAP_READY: AtomicBool = AtomicBool::new(false);
+
+// v7 changes one receiver-side RIP-relative displacement before Discord
+// threads run. The new cap is effective for this receiver throughout this
+// experimental process; the upstream bounded probe remains explicitly armed.
+fn install_receiver_clamp(image: &Image<'static>, index_image: &Image<'_>) {
+   if AUDIO_COMMAND.get().is_none() { return; }
+   let found = match phoenix_sigs::locate::volume_boost::locate_receiver_clamp(index_image) {
+      Ok(found) => found,
+      Err(err) => return log::warn!("volume boost receiver cap: {err}"),
+   };
+   if image.read(found.patch.site, 4) != Some(found.patch.shipped.as_slice())
+      || image.read(found.old_limit, 4) != Some(STOCK.to_le_bytes().as_slice())
+      || image.read(found.new_limit, 4) != Some(PROBE_VOLUME.to_le_bytes().as_slice()) {
+      return log::warn!("volume boost receiver cap: live bytes differ; not installed");
+   }
+   // SAFETY: startup only, before Discord worker threads execute this site.
+   // The instruction opcode, finite check and lower clamp stay unchanged.
+   match unsafe { phoenix_sigs::locate::apply_all(image, &[found.patch], true) } {
+      Ok(()) => {
+         RECEIVER_CAP_READY.store(true, Ordering::Release);
+         log::info!("volume boost receiver cap: 200 -> 400 at one validated receiver site");
+      }
+      Err(err) => log::warn!("volume boost receiver cap: {err}"),
+   }
+}
+
 const ARM_WINDOW: Duration = Duration::from_secs(15);
 const BURST_WINDOW: Duration = Duration::from_secs(2);
 const MAX_COMMANDS: u8 = 16;
@@ -312,12 +341,14 @@ pub fn audio_probe(action: String) -> String {
          *probe = Probe::Idle;
          format!("audio probe: cancelled ({previous}); restore stock volume manually")
       }
+      "arm" if !RECEIVER_CAP_READY.load(Ordering::Acquire) =>
+         "unavailable: v7 receiver cap locator/patch not ready".to_owned(),
       "arm" if ENABLED.load(Ordering::Acquire) && ready() => {
          if matches!(*probe, Probe::Armed { .. } | Probe::Burst { .. }) {
             return format!("audio probe: {}; cancel before rearming", probe.describe());
          }
          *probe = Probe::Armed { until: now + ARM_WINDOW };
-         format!("audio probe v6: armed for {}s; first 200 starts a {}s burst, max {MAX_COMMANDS} commands; single-target test only", ARM_WINDOW.as_secs(), BURST_WINDOW.as_secs())
+         format!("audio probe v7: armed for {}s; first 200 starts a {}s burst, max {MAX_COMMANDS} commands; single-target test only", ARM_WINDOW.as_secs(), BURST_WINDOW.as_secs())
       }
       "arm" => "unavailable: enable volumeBoostTest first".to_owned(),
       _ => "use arm, cancel or status".to_owned(),

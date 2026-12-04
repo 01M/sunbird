@@ -95,3 +95,7 @@ Run `pwsh -NoProfile -File .\scripts\volume-dispatch-capture.ps1` with the same 
 ## Tag-directed static capture
 
 Run `pwsh -NoProfile -File .\scripts\volume-tag-capture.ps1` with existing test client. No volume interaction or hooks. Resolves outer table index 5 and nested table index 39 against fingerprinted module and verifies targets are decoded instruction boundaries. Traverses bounded direct CFG edges, stops at unresolved indirect/external branches, collects first eight distinct direct callees from inner path. Output volume-tag-capture.json. Static branch reachability does not prove runtime execution; unknown edges and truncation explicitly reported. Not yet tested on Windows.
+
+## v7 receiver cap experiment
+
+Use existing GNU build environment and old injector. Close test client before rebuilding target-v5; preserve working v6 DLL first. Build with SUNBIRD_VOLUME_BOOST_TEST=1. On launch `phoenix.native.volumeBoostTest(true)` must show `receiver cap 400: true` and all prior diagnostic flags true. Arm probe only in isolated controlled single-target test; change from below stock cap to UI 400, compare audible gain with stock 200 and report trace/status. Cancel and manually restore prior setting; restarting with previous DLL restores receiver instruction. The cap patch remains active for the lifetime of v7 even when UI/probe disabled. No global data change. Uncompiled and untested at commit time; if locator fails, do not arm or bypass it. Test uses same 400 internal command as v6, so changes only receiver cap, not the probe amplitude.

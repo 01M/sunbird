@@ -78,3 +78,9 @@ Before investigating further, consult [REPRODUCTION.md](REPRODUCTION.md) and [BI
 ## Research strategy reset
 
 Bundle receiver-side dynamic observation and independent engine-symbol reconnaissance in scripts/volume-receiver-capture.ps1. The script checks the known disk executable fingerprint, uses authenticated localhost eval/events, temporarily observes three known function entries, records idle and interaction hit counts, extracts only producer tag and finite f32 for 0x27, resolves actual receive callers and searches selected engine-side anchors. Distinct event observations are not counts; logging can saturate or be evicted. No gain changes, final receiver result, or new build. Prefer confirmed float consumption, target scope and objective audio verification before further prototype changes. Source review only; the script has not run on Windows.
+
+## v7 checkpoint
+
+- [x] Resolve outer tag 0x34 and nested tag 0x27, locate second [0,200] clamp in receiver 0x8b15f3f.
+- [ ] Validate v7 locator/patch installation, repeat controlled v6 listening test with receiver cap 400, restore stock manually. If still negative, trace the two post-clamp consumers (0xaf8d06b and 0x8b2bb90); do not infer final gain.
+- [ ] Verify numeric gain and independent target semantics before considering permanent native-store implementation.
