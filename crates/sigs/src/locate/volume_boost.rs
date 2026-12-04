@@ -203,3 +203,49 @@ pub fn locate_user_trace(image: &Image<'_>) -> Found<usize> {
 
     crate::one("volume boost user trace", &sites)
 }
+
+
+// Disassembly-derived candidate signatures; fail closed if the constructor,
+// caller or handoff target shape does not match.
+const AUDIO_TAG: Pattern = Pattern::new(
+   "C6 42 20 27 88 4A 21 F3 0F 11 42 24"
+);
+const AUDIO_HANDOFF: Pattern = Pattern::new(
+   "48 8D 8D 08 01 00 00 4C 8D 45 20 E8 ?? ?? ?? ?? 90 48 8B 85 78 01 00 00 48 89 45 10 0F 10 85 68 01 00 00"
+);
+const AUDIO_COPY: Pattern = Pattern::new(
+   "6A 58 59 4C 8D 45 A8 ?? ?? ?? 48 8B 75 70 F3 A4 49 89 40 58"
+);
+const AUDIO_RETURN: Pattern = Pattern::new(
+   "48 81 C4 08 01 00 00 5B 5F 5E 41 5E 41 5F 5D C3"
+);
+
+pub fn locate_audio_probe(image: &Image<'_>) -> Found<usize> {
+   if !matches!(image.format, Format::Pe) || image.pointer_width != 8 {
+      return Err("audio probe: requires PE64".into());
+   }
+   let consumers: Vec<_> = image.scan(AUDIO_TAG).into_iter().filter_map(|anchor| {
+      let (start, end) = image.function_bounds(anchor)?;
+      let site = anchor.checked_add(0x35)?;
+      if site.checked_add(5)? > end || anchor < start { return None; }
+      // Constructor advances the nested-object pointer by 0x20 before
+      // passing it to the common asynchronous consumer.
+      if image.read(site.checked_sub(11)?, 4)? != [0x48, 0x83, 0xC2, 0x20] {
+         return None;
+      }
+      call(image, site)
+   }).collect();
+   let consumer = crate::one("volume boost audio consumer", &consumers)?;
+   let body = entry(image, consumer)
+      .ok_or("audio probe: missing consumer bounds")?;
+   let hits = AUDIO_HANDOFF.find_in(body);
+   let offset = crate::one("volume boost audio handoff", &hits)?;
+   let site = consumer.checked_add(offset).and_then(|a| a.checked_add(11))
+      .ok_or("audio probe: handoff overflow")?;
+   let target = call(image, site).ok_or("audio probe: missing handoff target")?;
+   let code = entry(image, target).ok_or("audio probe: missing target bounds")?;
+   if AUDIO_COPY.find_in(code).len() != 1 || AUDIO_RETURN.find_in(code).len() != 1 {
+      return Err("audio probe: target copy/return shape changed".into());
+   }
+   Ok(site)
+}

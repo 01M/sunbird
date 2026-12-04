@@ -1,6 +1,6 @@
 //! Opt-in, local experiment, not a plugin API. Install before Phoenix threads.
 
-use std::{collections::VecDeque, sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU64, Ordering}}};
+use std::{collections::VecDeque, sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering}}};
 use phoenix_hook::image::Image;
 
 const LIMIT: f32 = 400.0;
@@ -33,6 +33,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    let _ = SLIDER.set(slider);
    install_diagnostics(image, ix.image());
    install_user_diagnostics(image, ix.image());
+   install_audio_probe(image, ix.image());
    log::info!("volume boost test: ready (disabled; max {LIMIT})");
 }
 
@@ -48,6 +49,7 @@ pub fn set_test(enabled: bool) -> String {
     }
     if !enabled {
         ENABLED.store(false, Ordering::Release);
+        PROBE_STATE.store(0, Ordering::Release);
         return "disabled: stock range restored; reopen menu".to_owned();
     }
     let mut trace = TRACE.lock().unwrap_or_else(|e| e.into_inner());
@@ -62,6 +64,7 @@ pub fn set_test(enabled: bool) -> String {
         "user operation trace: {}\n",
         USER_OP.get().is_some()
     ));
+    report.push_str(&format!("audio command probe: {} ({})\n", AUDIO_COMMAND.get().is_some(), probe_status()));
     for t in trace.iter() {
         match t.output {
             Some(out) => report.push_str(&format!("#{:04} {}: {:.4} -> {:.4}\n", t.seq, t.stage, t.input, out)),
@@ -214,4 +217,93 @@ extern "C" fn user_trace(
     unsafe {
         USER_OP.wait()(out, context, args, location)
     }
+}
+
+
+// One-shot research probe; does not change native map writes or sync code.
+type AudioCommand = unsafe extern "C" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
+static AUDIO_COMMAND: OnceLock<AudioCommand> = OnceLock::new();
+// 0 = idle/cancelled, 1 = armed, 2 = consumed. Not proof of audio success.
+static PROBE_STATE: AtomicU8 = AtomicU8::new(0);
+const PROBE_VOLUME: f32 = 400.0;
+
+fn probe_status() -> &'static str {
+   match PROBE_STATE.load(Ordering::Acquire) {
+      1 => "armed",
+      2 => "consumed",
+      _ => "idle",
+   }
+}
+
+pub fn audio_probe(action: String) -> String {
+   if AUDIO_COMMAND.get().is_none() {
+      return "unavailable: audio command locator/hook not ready".to_owned();
+   }
+   match action.as_str() {
+      "status" => format!("audio probe: {}", probe_status()),
+      "cancel" => {
+         PROBE_STATE.store(0, Ordering::Release);
+         "audio probe: cancelled (does not undo a submitted command)".to_owned()
+      }
+      "arm" if ENABLED.load(Ordering::Acquire) && ready() => {
+         PROBE_STATE.store(1, Ordering::Release);
+         "audio probe: armed for next matching tag 0x27 at internal volume 200; one command only".to_owned()
+      }
+      "arm" => "unavailable: enable volumeBoostTest first".to_owned(),
+      _ => "use arm, cancel or status".to_owned(),
+   }
+}
+
+fn install_audio_probe(image: &Image<'static>, index_image: &Image<'_>) {
+   match phoenix_sigs::locate::volume_boost::locate_audio_probe(index_image) {
+      Ok(site) => {
+         // SAFETY: locator validates the scoped caller, command constructor
+         // and callee copying the 88-byte stack input. The output pointer is
+         // the first Win64 argument and is returned in RAX, as observed.
+         if let Some(original) = unsafe {
+            crate::hook_call::<AudioCommand>(
+               image, site, audio_command as *const () as usize,
+               "volume boost audio command probe"
+            )
+         } {
+            let _ = AUDIO_COMMAND.set(original);
+         }
+      }
+      Err(err) => log::warn!("volume boost audio command probe: {err}"),
+   }
+}
+
+extern "C" fn audio_command(
+   out: *mut u8, context: *mut u8, command: *mut u8,
+) -> *mut u8 {
+   if ENABLED.load(Ordering::Acquire) && ready() && !command.is_null() {
+      // SAFETY: the validated caller supplies a writable, live stack copy.
+      // Byte 0 is the tag and tag 0x27 carries a binary32 at +4.
+      // Do not touch other fields or retain any pointer.
+      unsafe {
+         if command.read() == 0x27 {
+            let field = command.add(4).cast::<f32>();
+            let input = field.read_unaligned();
+            let boosted = input == STOCK
+               && PROBE_STATE.compare_exchange(
+                  1, 2, Ordering::AcqRel, Ordering::Acquire
+               ).is_ok();
+            let sent = if boosted {
+               field.write_unaligned(PROBE_VOLUME);
+               PROBE_VOLUME
+            } else {
+               input
+            };
+            if input.is_finite() {
+               record(
+                  if boosted { "audio probe" } else { "audio command" },
+                  input, Some(sent)
+               );
+            }
+         }
+      }
+   }
+   // SAFETY: forward original positional arguments. Do not read or restore
+   // the input after the original may have consumed it.
+   unsafe { AUDIO_COMMAND.wait()(out, context, command) }
 }

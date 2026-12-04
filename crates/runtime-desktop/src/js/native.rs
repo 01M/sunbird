@@ -148,6 +148,8 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
    native.set("base", format!("{:#x}", base()))?;
    #[cfg(all(windows, target_arch = "x86_64"))]
    native.set("volumeBoostTest", Function::new(ctx.clone(), crate::volume_boost::set_test)?)?;
+   #[cfg(all(windows, target_arch = "x86_64"))]
+   native.set("volumeBoostProbe", Function::new(ctx.clone(), crate::volume_boost::audio_probe)?)?;
    native.set(
       "scan",
       Function::new(ctx.clone(), |ctx: Ctx<'js>, pattern: String| {
