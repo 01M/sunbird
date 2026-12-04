@@ -1489,3 +1489,11 @@ The shared command handoff is dynamically observed for the user path. At UI 199,
 ## v6 negative listening outcome and resume point
 
 The developer reports no audible increase above 200 after v6. All three observed command handoff inputs were changed to 400, but no actual receiver-side value or output PCM measurement exists. A second clamp, a state reread, command discard or different gain mechanism remain hypotheses; no second clamp has been located. Resume with read-only inspection of 0xaf943aa, the target of 0xaf90f43, and its normal queued/polling path as needed. The predicate in 0xaf90686 can choose a copy-to-output path rather than this thunk; do not assume the thunk is the actual normal receiver or that it sends commands. Prioritize a verified float consumer over further boost experiments. Keep v6 disarmed and restore stock setting. Verify the running binary still matches the recorded build before using RVAs.
+
+## Downstream wrapper and transport predicate
+
+Observed on the same RVA layout, following v6 negative listening outcome:
+
+- 0xaf943aa..0xaf943ec saves RCX in RBX, copies 0x60 (96) bytes from RDX to a stack buffer at RSP+0x20 using REP MOVSB, then calls 0xaf8aac4 at 0xaf943cf (return 0xaf943d4), with RCX original context and RDX stack record. It adjusts the original context by +0x80 and calls 0x8e508ad at 0xaf943db. No float arithmetic, tag dispatch or upper cap in the wrapper. The first call is a candidate transport consumer; the second is unclassified context servicing, possibly release. Neither is proven to be actual audio processing.
+- 0x48674e0..0x4867538 obtains a state-like field via dereferenced RCX +0x1c0, calls 0x152e200, reads a word, tests bit 0, and, if clear and not the overflow sentinel -2, attempts atomic compare/exchange from old to old+2, retrying on contention. Returns SETE AL after testing bit 0. This resembles acquisition of a reference/permit on an active object, not gain calculation. Exact semantics unverified.
+- Next prioritize bounded disassembly of 0xaf8aac4 and 0x8e508ad and observation of which transport branch actually executes on ordinary volume changes. Do not equate copied command bytes with actual receiver delivery. No new runtime source change.
