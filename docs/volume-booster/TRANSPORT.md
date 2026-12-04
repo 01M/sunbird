@@ -405,10 +405,41 @@ Bounds: [0xdc7a4a9, 0xdc7a52c). Same allocation and copying pattern as stream co
 
 The only semantic difference visible from the stream conversion is the static metadata pointer, now 0x16bffbf0. Read its first four words to identify the user operation method; do not assume the method pointer before reading.
 
+## Fifth downstream inspection
+
+### Stream volume dispatcher
+
+No function bounds were returned for 0x31cadc4. Its two terminal jumps delimit the short dispatcher. Normalized disassembly:
+
+```asm
++0x31cadc4 mov rax,rdx
++0x31cadc7 mov dl,[rsp+28h]
++0x31cadcb test r8b,r8b
++0x31cadce je +0x31cadd8
++0x31cadd0 mov r8,rax
++0x31cadd3 jmp +0x5b7b5a0
++0x31cadd8 mov r8,rax
++0x31caddb jmp +0x5b79dc0
+```
+
+Reorders the original RDX argument into R8 and the fifth argument into DL. R8B selects between two tail targets. XMM3 remains untouched, so the f32 is forwarded unchanged in this dispatcher. Exact meanings of the flags and destination context are not established. The neighboring function beginning 0x31cade0 is not part of this dispatcher.
+
+### User operation vtable
+
+Original 32 bytes from 0x16bffbf0:
+
+```text
+80 c3 0b 08 f7 7f 00 00 48 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 a0 26 10 08 f7 7f 00 00
+```
+
+Decoded little-endian words: drop 0x7ff7080bc380 (RVA 0xdc6c380), size 72, alignment 8, method 0x7ff7081026a0 (RVA 0xdcb26a0). Same drop, size and alignment as the stream object; distinct operation method. This is strong structural evidence, not proof of identical semantics.
+
+### Adjacent function, not the dispatcher
+
+The additional user-supplied instructions beginning 0x31cade0 belong to a separate large function. They include a call to a getter-like function 0x31ca9f6, a call to the previously identified inverse wrapper 0x4ae3be9 at 0x31caf7e, and conditional processing of its result. At 0x31cafc2, DIVSS uses the shared f32 200 constant at 0x130200f4. This is consistent with a UI/read-side normalization path; it is not evidence that the actual stream gain setter caps values at 200. No complete bounds or semantic verification of this adjacent function yet. Retain the lead for future UI/persistence investigation but do not follow it as the write path.
+
 ## Next inspection
 
-- Read 32 bytes at 0x16bffbf0 (user candidate vtable).
-- Disassemble 0x31cadc4, which receives the stream volume as f32 in XMM3.
-- Identify the user operation method from its table, then compare the actual downstream setters.
-- Only use typed diagnostic traces after confirming relevant signatures and ABI. The integer-register-only observation hook does not expose XMM3.
+- Inspect user operation method 0xdcb26a0 and the two stream dispatcher tail targets 0x5b7b5a0 and 0x5b79dc0. If bounds are absent, stop at the first unconditional transfer or RET rather than include neighboring functions.
+- Identify where the volume argument is compared, normalized, stored or passed onward.
 - No new dynamic measurement or code change. Effective audio boost and any downstream clamp remain unverified.
