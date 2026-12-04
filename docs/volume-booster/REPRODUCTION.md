@@ -171,3 +171,7 @@ Close client, back up v10 DLL, build and launch same GNU environment and origina
 ## Post-v11 participant gain capture
 
 Use existing v11 (no rebuild), cancel probe and restore ordinary 100%. Run `pwsh -NoProfile -File .\scripts\volume-participant-gain-capture.ps1`. Verifies original executable and known method slot, reads live cap operand and f32 value from the actual patched instruction, validates downstream call target, disassembles 0xfc827b0 and bounded related direct calls. Output volume-participant-gain-capture.json. No hooks or gain mutations. Static capture cannot confirm dynamic call execution or scalar XMM1. Source reviewed, not Windows-tested.
+
+## Audio-path reconnaissance
+
+Use existing v11 with probe cancelled and ordinary volume restored; no rebuild. Run `pwsh -NoProfile -File .\scripts\volume-audio-path-capture.ps1`. Combines existing live cap verification and bounded participant method traversal with 26 independent string queries and up to 12 ranked candidate bodies (separate 6000-instruction budget). Save partial report after each query/body. Output volume-audio-path-capture.json. String matches, DSP-like instructions and static direct edges are hypotheses only; native result caps, optimized/inlined code, indirect calls and bounded body reads can omit relevant functions. No hooks, audio buffer reads, recordings or gain changes. Source reviewed; Windows execution unverified.

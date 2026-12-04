@@ -130,3 +130,11 @@ v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-c
 - [x] Windows build and localized fourth-cap patch reported ready.
 - [x] Valid bounded 4x command test: subjective no increase.
 - [ ] Verify live cap operand and actual post-clamp application; inspect downstream method and possible absent active object/overwrite. Prefer objective quiet-source level comparison to further blind patches.
+
+## Current priority — data-plane investigation (supersedes older next-step entries)
+
+1. Preserve existing v11 checkpoint and negative listening evidence.
+2. In one read-only capture, verify live cap operand, inspect 0xfc827b0 and independent decoder/PCM/mixer/resampler/limiter anchors. Do not equate xrefs or SIMD math with participant DSP.
+3. Choose bounded dynamic observation only after ABI/dataflow verification; establish actual participant association and whether native gain is applied/overwritten. Avoid logging on realtime audio threads or exporting audio/IDs.
+4. Seek minimal isolated gain mechanism on stock control path; no new cap changes without evidence. Compare quiet-source 1x/2x/4x using local loopback levels, verify restoration and independent target.
+5. Choose architecture, then persistence, sync, stream parity, API, tests and cross-build locators. No product completion claimed.
