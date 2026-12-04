@@ -97,7 +97,7 @@ Changes land through Gerrit at https://review.sunbird.tools, which replicates `m
 - Verified comes from the `sunbird-ci` bot. It pushes the current patchset of each open change to `sunbird-tools/sunbird-ci` as `review/<change>/<patchset>`, where `ci.yml` runs without sunbird's secrets, and votes once `Required Checks` finishes.
 - CI runs only on changes owned by a `ci-trusted` member, or after a `ci-trusted` member gives the current patchset Code-Review +1. A +1 from anyone else starts nothing, and a patchset with new code drops the +1.
 - Patchsets that touch `.github/` get the CI link but no vote, since they can rewrite their own checks, so a maintainer sets Verified by hand.
-- `discord.yml` and Dependabot still open GitHub PRs, and those have to be ported by hand.
+- `discord.yml` uploads each verified Discord build's `web/discord.json` change as `sunbird-bot`. Dependabot still opens GitHub PRs, and those have to be ported by hand.
 
 ## Replies
 
