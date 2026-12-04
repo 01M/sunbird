@@ -29,7 +29,8 @@
 - [x] Inspect 0xaf8a65b: copies 88-byte command and calls 0xaf90686.
 - [x] Inspect 0xaf90686: context predicate; calls 0xaf90f43 or copies 96-byte record.
 - [x] Inspect 0xaf90f43: short context-adjusting thunk to 0xaf943aa.
-- [ ] Run bounded stock-path numeric trace at map mutation, insertion and shared command handoff before further transport analysis.
+- [x] Dynamically verify user slider and native map update route: six hits each, expected mutation caller 0x59cc243.
+- [ ] Decode captured numeric snapshot; complete bounded insertion/audio-command trace before further transport analysis.
 - [x] Inspect state-update wrapper 0x58139b0; identify descriptor dispatch call 0x62476f0.
 - [x] Inspect A/B callback metadata headers and state dispatch: first methods 0x59cc910 / 0x59cc200; actual indirect call appears to use slot +0x20.
 - [x] Decode callback slots +0x20 and inspect A/B methods: shared mutation candidate 0x6067f70, A state offset +0x30 and default 18, B base state and default 100.
