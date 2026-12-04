@@ -23,18 +23,21 @@
 - [x] Inspect both post-clamp consumers and decode labels stream/default/user; identify deferred update candidate with 300-ms-like constants and additional user record.
 - [x] Inspect immediate paths and deferred metadata: B obtains a new float through 0x577fc40 and constructs a 496-byte task, A iterates records via 0x5b79930, deferred task candidate method 0x5a40520.
 - [x] Decode immediate B metadata, inspect getter wrapper and A handler; identify B method 0x5a3ef20, separate float getters 0x6aeb1a0 / 0x6af1680, and deferred call to known telemetry event function 0x6551d80.
-- [ ] Inspect immediate B method and underlying getters, decode A task table 0x15b0ccc8; locate the local audio command and trace actual gain.
+- [x] Inspect immediate B method and both getters, decode A task table: native keyed maps return raw f32 (defaults 100/18), nested B method 0x59cbf70, A method 0x5a40250.
+- [ ] Inspect nested B and immediate A methods; trace actual local audio command and gain.
+- [ ] Identify native map write path via setter state-update calls and check for additional constraints.
 - [ ] Determine common transport, actual receiver and gain representation.
 - [ ] Measure gain at engine boundary and distinguish clamp from dynamic processing.
 - [ ] Verify effective amplification objectively (quiet repeatable input, fixed output settings, no clipping).
 
-The two first downstream functions have been disassembled. Continue from [TRANSPORT.md](TRANSPORT.md), using read-only DevTools on the fingerprinted binary; handle missing function bounds for thunks. Do not keep raising the UI maximum. Avoid blind patches or a lengthy walk through unrelated async bookkeeping.
+The native map read paths and immediate tasks have now been inspected. Continue from [TRANSPORT.md](TRANSPORT.md), using read-only DevTools on the fingerprinted binary; handle missing function bounds for thunks. Do not keep raising the UI maximum. Avoid blind patches or a lengthy walk through unrelated async bookkeeping.
 
 ## 3. Correct semantics
 
 - [ ] Verify independent per-user and per-stream volumes with multiple targets.
 - [ ] Verify reopening, reconnect, restart and account sync.
-- [ ] Decide local-only persistence and stock sync behavior if required.
+- [ ] Evaluate native-store-first design against actual write, persistence and sync contracts; use separate local storage only if needed (see ARCHITECTURE.md).
+- [ ] Identify outgoing settings sync and incoming update paths; preserve stock sync range and boosted local values where required. Do not confuse deferred telemetry with sync.
 - [ ] Design predictable above-stock scale, preserving stock behavior below 200.
 - [ ] Verify rollback and disabled behavior, including boosted stored settings.
 

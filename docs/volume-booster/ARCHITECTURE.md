@@ -14,17 +14,34 @@ Extend native user/stream controls while keeping volume independent for every ob
 - 256-entry bounded mutex-protected journal, monotonic event IDs; enabling after disabling clears journal (not sequence counter). Repeated enabled calls return existing journal. No per-object identifiers or explicit reset yet.
 - Core hook readiness and diagnostic hook readiness are distinct. If a diagnostic locator fails, the other hooks may still work. Partial installation of core hooks leaves the experiment disabled if readiness fails; no transactional unhook is implemented.
 
-## Observed flow
+## Observed flow (v4 dynamic evidence and subsequent static analysis)
 
 ```text
-UI slider -> change callback -> forward conversion
-          -> user/stream operation constructor [measured]
-          -> async transport [unresolved]
-          -> voice engine receiver [unresolved]
-          -> effective audio gain [unverified]
+UI slider -> forward conversion -> user/stream operation [measured]
+  -> async execution -> setter A/B [static, clamp to 200]
+    -> state update candidate -> native per-key volume maps [write path pending]
+      -> distinct direct f32 getters [static]
+      -> immediate 496-byte tasks -> nested operation [static, B]
+      -> voice engine receiver / effective gain [unverified]
+    -> deferred update -> user_volume_setting_updated telemetry [static]
+    -> conditional B user consumer -> destination [unclassified]
 ```
 
-The inverse call is a read/display path, not proof of persistence. A constructor is not the engine receiver. Numeric arguments are not measured PCM gain.
+The inverse call is a read/display path, not proof of persistence. A constructor is not the engine receiver. Numeric arguments are not measured PCM gain. See TRANSPORT.md for exact instructions and evidence distinctions.
+
+## Architecture preference after Vencord re-review
+
+Native state first, separate local override storage only if necessary. The two native getters exhibit distinct keyed maps and return the f32 directly with no upper clamp in the inspected code. This makes reuse plausible, but does not demonstrate writes above 200 or persistence. Avoid direct bucket writes or global changes to the shared 200 constant.
+
+Investigate the normal state mutation path and immediate audio command, then choose a scoped extension that preserves:
+
+- independent user and stream keys; stock defaults and mute behavior;
+- stock input range, snap-to-reference behavior and finite-value handling;
+- local amplification above the stock cap, with stock-range synchronized values if Phoenix's sync contract requires this;
+- protection of a boosted local value from incoming capped sync, where applicable, without blocking ordinary stock-range updates;
+- correct reconnect, restart, disable/rollback and per-account behavior.
+
+The alternative is a dedicated per-object local override layer if the native store cannot retain extended values safely. Do not implement both until the evidence justifies a design. The debounce path is correlated with volume telemetry, not established as settings sync; the conditional B consumer is still unclassified. Preserve both in early experiments. Keep the final gain-scale decision separate from the slider maximum (400 maps to 794.3282 at the recovered forward boundary).
 
 ## Limitations
 

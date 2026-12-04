@@ -883,9 +883,147 @@ c0 f4 d5 ff f6 7f 00 00 f0 01 00 00 00 00 00 00 08 00 00 00 00 00 00 00 20 ef e8
 
 Decoded drop 0x590f4c0, size 496, alignment 8, method 0x5a3ef20. Size matches allocation. Its method is the next user-side execution lead.
 
+## Eleventh downstream inspection: native keyed volume maps and nested audio task
+
+Developer-supplied DevTools output on build 2383, 2026-12-04. The addresses below are build-specific evidence. No new dynamic measurements or runtime modifications were made.
+
+### Native volume lookups
+
+User/default lookup bounds: [0x6aeb1a0, 0x6aeb2dc).
+Stream lookup bounds: [0x6af1680, 0x6af17bc).
+
+Both have the same recognizable hash-table lookup shape: hash a 64-bit target-like key through 0x8569f20, derive a seven-bit fingerprint, probe 16 control bytes with PCMPEQB and PMOVMSKB, use TZCNT to select candidate buckets, compare candidate keys via 0xcfef90, and return a float directly from the matching record. This is consistent with a Rust hashbrown/SwissTable-like layout; exact Rust type and key semantics have not been independently established.
+
+| Field / operation | User/default | Stream |
+| --- | --- | --- |
+| Default f32 load | 0x6aeb1c8 | 0x6af16a8 |
+| Default constant | 0x13017a54 (100) | 0x13033f40 (18) |
+| Initial shared null/empty guard | context+0x810 | context+0x810 |
+| Map control pointer | context+0x810 | context+0x840 |
+| Bucket mask | context+0x818 | context+0x848 |
+| Tested nonzero field | context+0x828 | context+0x858 |
+| Hash state-like field | context+0x830 | context+0x860 |
+| Record stride | 24 | 24 |
+| Float load | 0x6aeb2ae | 0x6af178e |
+
+Important: stream also checks context+0x810 before consulting its own map at +0x840. Do not silently normalize this asymmetry or infer that the stream lookup has an independent initial guard. The field at +0x828/+0x858 is consistent with an occupancy/count field but exact meaning remains unverified.
+
+Selected original instructions (absolute operands normalized):
+
+```asm
+; User
++0x6aeb1c8 movss xmm6,[module+0x13017a54]
++0x6aeb1d0 cmp qword ptr [rcx+810h],0
++0x6aeb1d8 je +0x6aeb2b3
++0x6aeb1de mov [rsp+28h],rdx
++0x6aeb1e3 cmp qword ptr [rcx+828h],0
++0x6aeb1eb je +0x6aeb2b3
++0x6aeb1f1 lea rax,[rcx+830h]
+...
++0x6aeb206 call +0x8569f20
++0x6aeb20b mov rcx,rax
++0x6aeb20e shr rcx,39h
++0x6aeb212 mov rdi,[rbx+810h]
++0x6aeb219 mov rbx,[rbx+818h]
+...
++0x6aeb243 movdqa xmm0,xmm9
++0x6aeb248 pcmpeqb xmm0,xmm7
++0x6aeb24c pmovmskb r15d,xmm0
+...
++0x6aeb256 tzcnt ecx,r15d
+...
++0x6aeb264 neg rcx
++0x6aeb267 lea r13,[rcx+rcx*2]
++0x6aeb26b lea rdx,[rdi+r13*8]
++0x6aeb26f add rdx,0FFFFFFFFFFFFFFE8h
++0x6aeb273 mov rcx,rsi
++0x6aeb276 call +0xcfef90
+...
++0x6aeb2aa lea rax,[rdi+r13*8]
++0x6aeb2ae movss xmm6,[rax-8]
++0x6aeb2b3 movaps xmm0,xmm6
+
+; Stream
++0x6af16a8 movss xmm6,[module+0x13033f40]
++0x6af16b0 cmp qword ptr [rcx+810h],0
++0x6af16b8 je +0x6af1793
++0x6af16be mov [rsp+28h],rdx
++0x6af16c3 cmp qword ptr [rcx+858h],0
++0x6af16cb je +0x6af1793
++0x6af16d1 lea rax,[rcx+860h]
+...
++0x6af16e6 call +0x8569f20
++0x6af16eb mov rcx,rax
++0x6af16ee shr rcx,39h
++0x6af16f2 mov rdi,[rbx+840h]
++0x6af16f9 mov rbx,[rbx+848h]
+...
++0x6af1723 movdqa xmm0,xmm9
++0x6af1728 pcmpeqb xmm0,xmm7
++0x6af172c pmovmskb r15d,xmm0
+...
++0x6af1736 tzcnt ecx,r15d
+...
++0x6af1744 neg rcx
++0x6af1747 lea r13,[rcx+rcx*2]
++0x6af174b lea rdx,[rdi+r13*8]
++0x6af174f add rdx,0FFFFFFFFFFFFFFE8h
++0x6af1753 mov rcx,rsi
++0x6af1756 call +0xcfef90
+...
++0x6af178a lea rax,[rdi+r13*8]
++0x6af178e movss xmm6,[rax-8]
++0x6af1793 movaps xmm0,xmm6
+```
+
+The candidate record starts at bucket end minus 24; f32 is read at bucket end minus 8 (record+0x10). Neither full lookup contains a numeric clamp on its result. For the inspected paths the return is the matching stored float or the default. This is direct static evidence of distinct native per-key volume maps. It does not establish that the map write path accepts above-stock values, that these maps are serialized without clamping, or that their contents survive sync/reconnect/restart. Do not directly manipulate hash-table buckets; use the validated native state/update path.
+
+### Immediate B operation
+
+Bounds: [0x5a3ef20, 0x5a3f0fe). Selected instructions:
+
+```asm
++0x5a3ef3a mov rsi,rdx
++0x5a3ef3d movzx eax,byte ptr [rcx+1EDh]
+...
++0x5a3ef58 add rcx,0D8h
+...
++0x5a3ef96 call +0x6c8cbc0
+...
++0x5a3efb4 mov rcx,[rbp+40h]
++0x5a3efb8 movzx edx,byte ptr [rcx+1ECh]
++0x5a3efbf movss xmm1,[rcx+1E8h]
++0x5a3efc7 movups [rcx+0E0h],xmm0
++0x5a3efce mov [rcx+0F0h],rax
++0x5a3efd5 mov [rcx+0F8h],rcx
++0x5a3efdc movss [rcx+1E0h],xmm1
++0x5a3efe4 mov [rcx+1E4h],dl
++0x5a3efea mov byte ptr [rcx+1E5h],0
++0x5a3eff1 lea rdx,[rcx+0E0h]
++0x5a3eff8 lea rcx,[rbp-8]
++0x5a3effc mov [rbp+30h],rdx
++0x5a3f000 mov r8,rsi
++0x5a3f003 call +0x59cbf70
++0x5a3f008 nop
++0x5a3f009 movzx ebx,byte ptr [rbp-8]
++0x5a3f00d cmp bl,0FEh
+```
+
+The outer task moves captured f32 from +0x1e8 to +0x1e0, accompanying flag from +0x1ec to +0x1e4, then calls the nested method with a pointer to the subobject at +0xe0. Relative to that subobject the float is at +0x100, flag +0x104 and state byte +0x105. The value is not arithmetically modified here. The call looks like a nested async operation with output pointer, subobject pointer and poll context; ABI and engine destination still need verification. No inference that the numeric value is already PCM gain.
+
+### Immediate A task vtable
+
+Original 32 bytes from 0x15b0ccc8:
+
+```text
+c0 f4 d5 ff f6 7f 00 00 f0 01 00 00 00 00 00 00 08 00 00 00 00 00 00 00 50 02 e9 ff f6 7f 00 00
+```
+
+Decoded: drop 0x590f4c0, size 496, alignment 8, method 0x5a40250. Drop, size and alignment match B; different method. Compare A execution against B and see whether they converge on 0x59cbf70 or distinct nested methods.
+
 ## Next inspection
 
-- Read 32 bytes at A task metadata 0x15b0ccc8; compare with the B task layout.
-- Inspect B method 0x5a3ef20 and underlying float getter 0x6aeb1a0. Inspect A float getter 0x6af1680 in the same pass if feasible. For a long state machine, focus on accesses to +0x1e8 and calls using its value; do not assume the capture offset remains unchanged after state transitions.
-- Determine the actual local audio command boundary; deferred telemetry is no longer the main investigation target.
-- Plan an opt-in, per-object, finite-value local gain diagnostic/extension without modifying the shared stock cap, telemetry or unclassified sync paths. No new runtime modifications or objective audio measurements in this step.
+- Inspect nested B method 0x59cbf70 and A method 0x5a40250, with function bounds and complete relevant instructions (native.dis maximum 500). For larger bodies, retain the first excerpt and request continuation from its last instruction boundary as needed. Follow the actual captured float, not generic polling helpers.
+- Inspect references to both map getters as a read-side index; separately trace the setter's state update (0x58139b0 then 0x5decc90) to identify the native map write and eventual sync boundaries. Do not equate references to getters with writers.
+- Reassess the Vencord-inspired native-store-first design in ARCHITECTURE.md and REFERENCE_IMPLEMENTATION.md. A separate local override map is a fallback, not an accepted implementation requirement.
+- Preserve the existing working v4 code, stock cap and telemetry while researching. No v5 modification or build has been made; engine acceptance and acoustic gain are still unverified.

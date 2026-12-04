@@ -72,10 +72,13 @@ The constructor receives the 24-byte argument through R8 and copies it. The f32 
 | 0x5b7b1c0 | Common post-clamp consumer; stores f32 at +0x38, label stream/default, schedules candidate deferred update |
 | 0x15b0cd48 | Deferred task vtable: drop 0x590fd70, size 56, align 8, method 0x5a40520 |
 | 0x5a40520 | Deferred method checks generation; calls known telemetry function 0x6551d80 (user_volume_setting_updated) |
-| 0x6aeb1a0 / 0x6af1680 | B/A immediate float getters, not yet disassembled |
+| 0x6aeb1a0 | User/default native keyed map lookup; direct f32 read, default 100 |
+| 0x6af1680 | Stream native keyed map lookup; direct f32 read, default 18 |
+| 0x5a3ef20 | Immediate B task; transfers captured f32 +0x1e8 to +0x1e0 |
+| 0x59cbf70 | Nested B operation at call 0x5a3f003, subobject float +0x100; next inspection |
 | 0x5b77810 | Immediate B path: obtains float from 0x577fc40, creates 496-byte task |
 | 0x15b0cb70 | Immediate B task vtable: drop 0x590f4c0, size 496, align 8, method 0x5a3ef20 |
-| 0x15b0ccc8 | Immediate A candidate task table, not yet read |
+| 0x15b0ccc8 | Immediate A task vtable: drop 0x590f4c0, size 496, align 8, method 0x5a40250 |
 | 0x5b78950 | Immediate A path: iterates 216-byte records, calls 0x5b79930 |
 | 0x5c6e0e0 | Conditional B-only consumer, label user; packs f32 into record passed to 0xbe2b1f0 |
 

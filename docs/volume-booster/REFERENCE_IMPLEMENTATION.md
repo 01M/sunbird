@@ -12,6 +12,30 @@ Source reviewed 2026-12-04: [src/plugins/volumeBooster/index.ts](https://github.
 
 The native Rust Phoenix client has a different audio pipeline. Do not assume the same internal gain representation or synchronization mechanism. A slider maximum of 400 is currently a UI experiment, not evidence that the final gain is exactly 4x or 8x. At the observed forward conversion boundary it maps to 794.3282. A product decision about mapping the above-stock UI scale should follow engine measurements.
 
+### Re-review after native clamp discovery
+
+The same source blob (0592fca5b26c7bc48f8e3ac1291b9732cde24ba3) was fetched again. The five patch groups distinguish three responsibilities:
+
+1. Two slider patches multiply the existing maximum by the setting. The user label patch sets the maximum to 200 times the multiplier; the other retains the higher maximum captured by its pattern. The multiplier is a UI ceiling, not a measured physical gain.
+2. Only on non-Discord-Desktop builds, the web/Vesktop patch group replaces a rounding expression, ensures audio updates for video, mutes the original audio element, and routes the existing MediaStream source through a Web Audio GainNode. Gain is zero when muted, otherwise media volume divided by 100. It also retains output device selection via setSinkId where supported. The desktop path has no explicit native gain-node or native-engine patch in this file. This suggests reliance on the existing desktop audio path, not proof of its full native range.
+3. Three outgoing AudioContextSettingsMigrated replacements cap synchronized values at 200. The incoming MediaEngineStore replacement protects an already-local value above 200 from being overwritten by the synchronized value and uses that local value for setLocalVolume. The plugin does not implement a separate per-user persistent volume store in this source. Persistence across restart is not established by this file alone.
+
+### Comparison with Phoenix after the eleventh downstream inspection
+
+| Concern | Vencord | Phoenix experiment |
+| --- | --- | --- |
+| Slider maximum | Configurable multiplier | Fixed 400 in v4 |
+| Volume coordinate | Uses existing media volume; Web Audio divides by 100 | Nonlinear forward/inverse conversion recovered |
+| Native setter clamp | No explicit desktop clamp patch in this file | Both inspected A/B branches clamp to 200 |
+| Local state | Existing MediaEngineStore | Separate native keyed f32 maps identified statically |
+| Read path | Existing local volume | Getters return stored f32 unchanged, or 100/18 default |
+| Local engine | Existing native desktop path or web gain node | Immediate tasks traced; engine boundary unconfirmed |
+| Outgoing settings sync | Capped at 200 | Unknown |
+| Incoming settings sync | Protect boosted local values | Unknown |
+| Persistence | No independent store in reviewed plugin | Unverified |
+
+Prefer testing extension of Phoenix's existing volume state, with narrowly scoped local and sync handling if needed, over prematurely duplicating its storage. This is a research/design preference, not an implemented decision: native write semantics, engine acceptance, telemetry handling, persistence and incoming/outgoing synchronization need proof first. Keep stock behavior below 200 and preserve existing default/mute/snap semantics. Separate storage remains a fallback if native-state reuse is not viable. Do not assume a Phoenix slider coordinate of 400 means the same gain as Vencord 400.
+
 ## Sunbird
 
 Pinned upstream [AGENTS.md](https://github.com/sunbird-tools/sunbird/blob/d488d63f44a4e8658833d35ca1d6d3c65acf7efc/AGENTS.md) was re-read. It requires Rust-backed plugin APIs, native locators under crates/sigs, no hardcoded build-address fallback, real device validation, no private credential or chat captures, and no committed build output. Follow its style (edition 2024, three-space Rust indentation, nightly rustfmt for touched files only, explicit SAFETY invariants and targeted lints). Current experimental source has not yet been cleaned up for upstream style/lints.

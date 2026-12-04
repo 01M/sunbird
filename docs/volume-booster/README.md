@@ -38,3 +38,5 @@ The retained evidence is a consolidated subset of available conversation results
 ## Current research finding
 
 Both inspected downstream setter paths contain an explicit [0, 200] clamp (normal finite values, non-skipped branch). User and one stream branch share the same setter. See [TRANSPORT.md](TRANSPORT.md#sixth-downstream-inspection-shared-userstream-clamp). This is a static explanation of the reported plateau, not a confirmed post-clamp measurement or final audio gain. No setter patch has been applied.
+
+The subsequent native map lookups show separate keyed volume tables returning stored f32 without an upper clamp (defaults 100 and 18). The immediate B task passes its float to a nested operation, while the deferred path is correlated with user_volume_setting_updated telemetry. Native write, persistence and engine acceptance remain unresolved. The updated Vencord comparison favors investigating native-store reuse first, not adding parallel storage prematurely. See ARCHITECTURE.md and REFERENCE_IMPLEMENTATION.md.
