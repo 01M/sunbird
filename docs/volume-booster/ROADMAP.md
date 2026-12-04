@@ -88,3 +88,8 @@ Bundle receiver-side dynamic observation and independent engine-symbol reconnais
 ## v8 diagnostic decision
 
 v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-clamp call (fourth f32) traces, preserving existing receiver cap and bounded upstream probe. Require both diagnostic hooks and cap installation before arming. New arm-zero replaces stock 200 with zero through the same bounded probe; compare against normal slider zero and restore manually. This is a causal control, not a new amplification patch. If zero reaches the post-clamp call and does not attenuate, investigate application/alternative routing; if zero attenuates and 400 arrives, investigate downstream range or audio processing. Traces are global and not identity-correlated; isolate a single consenting target/test source. Second downstream task call remains uninstrumented pending ABI verification. Rust code and signatures not compiled/tested on Windows yet.
+
+## v8 zero-control checkpoint
+
+- [x] v8 receiver entry and first post-clamp trace hooks installed; zero control passed: five upstream zero substitutions, five receiver zeros and five post-clamp zeros, audible silence equivalent to stock zero.
+- [ ] Repeat normal v8 arm with replacement 400 and short cleared trace. If post-clamp is 400 and sound still unchanged, inspect downstream consumers rather than guessing another cap. If not 400, diagnose delivery or cap. Confirm ordinary stock restoration before/after each run.
