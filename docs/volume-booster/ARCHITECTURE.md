@@ -50,3 +50,7 @@ The alternative is a dedicated per-object local override layer if the native sto
 No custom persistence, account sync handling, public SDK/WASM API or production compatibility tests. User and stream independence must be tested with multiple targets, menu reopening, reconnect and restart. The diagnostic journal cannot attribute adjacent records to an identity without a controlled test.
 
 Before shipping, review the hook ABI, locator robustness across builds, logging overhead and failure/rollback semantics. Never log raw user IDs, private audio or authentication material.
+
+## v5 source experiment
+
+Commit fbee70c introduces the optional shared command-handoff probe; UI/store/stock clamp remain unchanged. The new volumeBoostProbe console control is idle by default, records tag 0x27 command floats while enabled, and can explicitly arm a one-shot 200 -> 400 internal-value substitution. This is not a permanent per-target booster; receiver semantics and any network effects remain unverified. A consumed probe is not evidence of audible gain. Duplicate stock commands can overwrite a one-shot result. Cancellation/disable cannot retract a command already sent. Use controlled single-target validation and explicitly restore stock volume. The first three signature anchors were confirmed on build 2383; generic epilogue must be validated in the resolved target. No v5 build or runtime test yet.
