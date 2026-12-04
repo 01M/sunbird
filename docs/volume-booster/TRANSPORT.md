@@ -1585,3 +1585,7 @@ The attenuation result supports actual audible influence beyond the third clamp.
 ## Engine queue and naming tables
 
 0xb596370 normal branch copies full 0x1a8 record and metadata to 0x1b8 bytes, submits via 0xfb7df20 and wakes. 0xb595f30 name dispatch table 0x16847018 uses cleared high-bit index for negative discriminator, 1 otherwise. For outer tag 0x8000000000000002 validate index 2 resolves to 0xb596119 before inner name lookup. At 0xb598a70 nested normalization is inner tag minus 4 for tags >=4, else index 20; pointer table 0x16846718, length table 0x16846610. Candidate inner 0x0b -> index 7. Exact name must be read/validated, not guessed. Next focus 0xfb7df20 and named operation anchors, bounded static capture. No proof of subsequent numeric cap or audio effect from 4.0 in v10.
+
+## SetParticipantGain queue geometry
+
+The validated naming function maps outer tag 0x8000000000000002, inner tag 0x0b to SetParticipantGain. Producer 0xfb7df20 uses 32*0x1b8=0x3700 bytes of slots, followed by sequence +0x3700, next pointer +0x3708, atomic readiness +0x3710, metadata +0x3718. Copy site 0xfb7df89, publish 0xfb7dfac. Search executable code for imul immediate 0x1b8, copy size and geometry displacements; group by function, inspect full bodies for reader candidates and callers. Signature scan cap 64 can truncate; encoding variants and inlining may evade patterns. Exact name reference 0xb597710 may be formatting rather than receiver. No assumption of another cap until dataflow established.

@@ -143,3 +143,7 @@ Use existing v10, no rebuild. Repeat normal arm after cancel, restore 100 then 2
 ## Engine route capture
 
 Run `pwsh -NoProfile -File .\scripts\volume-engine-route-capture.ps1` in existing v10 client, probe cancelled, ordinary volume restored. Decodes expected naming-table entry with outer branch validation and bounded reads, captures independent named anchor contexts and queue producer 0xfb7df20, chooses unique eligible callees before applying limit. Report volume-engine-route-capture.json. No hooks, rebuild, gain change or audio recording. Source reviewed, not Windows-tested. The exact v10 4x listening outcome is still needed.
+
+## Engine receiver search
+
+With current v10, probe inactive and ordinary volume restored, run `pwsh -NoProfile -File .\scripts\volume-engine-receiver-capture.ps1`. Static scans for queue geometry, groups hits by function, prioritizes stride/copy with matching geometry, excludes known sender from selected candidates, reads up to 16 candidate bodies and geometry-matching refs, plus exact name-reference parent. Saves partial volume-engine-receiver-capture.json. No hooks, gain changes or rebuild. Pattern coverage and native scan limit 64 may omit receiver; Windows execution unverified. If no good candidate, use narrower encoding variants or dynamic tracing, not blind cap changes.
