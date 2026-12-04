@@ -30,7 +30,9 @@
 - [x] Inspect 0xaf90686: context predicate; calls 0xaf90f43 or copies 96-byte record.
 - [x] Inspect 0xaf90f43: short context-adjusting thunk to 0xaf943aa.
 - [x] Dynamically verify user slider and native map update route: six hits each, expected mutation caller 0x59cc243.
-- [ ] Decode captured numeric snapshot; complete bounded insertion/audio-command trace before further transport analysis.
+- [x] Decode captured snapshot: 156 -> 147.2312 and 400 -> 200.0000, three repetitions each; user clamp confirmed dynamically.
+- [ ] Validate an optional v5 shared command-handoff probe; test pass-through first, then one explicitly armed higher-volume command in a controlled single-target session.
+- [ ] Complete insertion/audio-command trace; characterize receiver before permanent native-store extension.
 - [x] Inspect state-update wrapper 0x58139b0; identify descriptor dispatch call 0x62476f0.
 - [x] Inspect A/B callback metadata headers and state dispatch: first methods 0x59cc910 / 0x59cc200; actual indirect call appears to use slot +0x20.
 - [x] Decode callback slots +0x20 and inspect A/B methods: shared mutation candidate 0x6067f70, A state offset +0x30 and default 18, B base state and default 100.

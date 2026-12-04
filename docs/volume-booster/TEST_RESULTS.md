@@ -37,7 +37,7 @@ All paired values in this trace match to the printed precision. Inverse observat
 
 Music bot, live voice participants and stream audio were tested. Increasing toward 200 sometimes produced a change that diminished during louder/bass-heavy music. Above 200 (including 400) no clear audible improvement was reported. No calibrated RMS, PCM or repeatable-source measurement was performed.
 
-Hypotheses: downstream clamp, dynamic limiter/compression, or different gain path. None confirmed.
+Hypotheses: downstream clamp, dynamic limiter/compression, or different gain path. The upstream state-update clamp has since been confirmed numerically; compression and additional engine constraints remain unverified.
 
 ## Conclusion
 
@@ -45,8 +45,29 @@ The UI ceiling and forward math are not the only obstacles. Elevated values reac
 
 ## Subsequent static finding
 
-After v4, disassembly identified a 200.0f32 clamp in both downstream setters (0x5b79dc0 and 0x5b7b5a0). On the inspected branches 794.3282 is predicted to become 200. This is a strong explanation of the subjective plateau but has not yet been measured dynamically. See [TRANSPORT.md](TRANSPORT.md). The v4 trace remains unchanged.
+After v4, disassembly identified a 200.0f32 clamp in both downstream setters (0x5b79dc0 and 0x5b7b5a0). On the inspected branches 794.3282 is predicted to become 200. This is a strong explanation of the subjective plateau and is corroborated by the subsequent dynamic user-path test. See [TRANSPORT.md](TRANSPORT.md). The v4 trace remains unchanged.
 
 ## Dynamic state-update route validation
 
 The initial three observation hooks installed and were removed successfully, but the filtered event snapshot was empty; hit counters were not collected before removal. No negative conclusion about execution follows. A second experiment installed control callback 0xdb33cb0 (ID 0) and native map update 0x6067f70 (ID 1). Both advanced from 0 to 6 hits while adjusting user volume. The unfiltered 256-entry event snapshot contained 218 gateway, 26 HTTP and 12 native events. All six map events came from caller 0x59cc243 (expected user callback); all six slider events from 0x719426b. This dynamically corroborates the user update route. Values are not yet extracted; equal counts alone do not prove one-to-one pairing or the clamp magnitude. Ring eviction is a plausible explanation for the first empty result, not a confirmed cause. The captured snapshot can be decoded without running the experiment again. No change to runtime code or gain.
+
+## Numeric clamp confirmation
+
+Chronological local snapshot, with duplicates retained:
+
+```text
+Slider           | 156.0000
+Slider           | 156.0000
+Map mutation     | 147.2312
+Map mutation     | 147.2312
+Slider           | 156.0000
+Map mutation     | 147.2312
+Slider           | 400.0000
+Slider           | 400.0000
+Map mutation     | 200.0000
+Map mutation     | 200.0000
+Slider           | 400.0000
+Map mutation     | 200.0000
+```
+
+All three mutation values in each group agree. The earlier v4 forward value at UI 400 was 794.3282 (separate run). User clamp before native map update is dynamically corroborated. Stream clamp is still static evidence; final audio command, actual PCM gain, boosted state retention and sync behavior are unverified.
