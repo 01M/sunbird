@@ -75,3 +75,17 @@ All three mutation values in each group agree. The earlier v4 forward value at U
 ## v5 locator preflight (running v4 binary)
 
 Source commit fbee70c adds the optional command probe. Developer reported unique raw pattern hits: AUDIO_TAG 0x59cbfb1, AUDIO_HANDOFF 0x5a39b6f, AUDIO_COPY 0xaf8a6a6. AUDIO_RETURN global scan returned 64 hits (the console result cap); this is a generic epilogue and is checked only inside the resolved handoff target by the Rust locator. Its local bytes and the constructor add-rdx instruction still require direct preflight. Constructor anchor+0x35 and handoff anchor+11 correspond to the expected call sites 0x59cbfe6 and 0x5a39b7a. No full locator run, v5 compile or runtime test has occurred yet.
+
+## v5 startup checkpoint
+
+Developer reported successful console activation after the isolated v5 build/launch:
+
+```text
+enabled: max 400; reopen menu
+forward trace: true
+stream operation trace: true
+user operation trace: true
+audio command probe: true (idle)
+```
+
+This confirms the new locator and call-site hook installed in the running client, alongside the three existing diagnostic hooks. The user has not yet supplied a v5 command trace, modified-command observation or audio measurement. The installed probe is idle, not armed. Next test is ordinary pass-through commands for one controlled target at approximately UI 100/150/200/400, followed by inspection of the numeric journal. Expected internal values 100/141.2538/199.5262/200 after stock clamp are predictions, not measurements. No additional code changes.

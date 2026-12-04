@@ -31,7 +31,8 @@
 - [x] Inspect 0xaf90f43: short context-adjusting thunk to 0xaf943aa.
 - [x] Dynamically verify user slider and native map update route: six hits each, expected mutation caller 0x59cc243.
 - [x] Decode captured snapshot: 156 -> 147.2312 and 400 -> 200.0000, three repetitions each; user clamp confirmed dynamically.
-- [ ] Validate an optional v5 shared command-handoff probe; test pass-through first, then one explicitly armed higher-volume command in a controlled single-target session.
+- [x] Build/start v5 and confirm the shared command-handoff locator and hook install (all diagnostic flags true, probe idle).
+- [ ] Validate pass-through command values before any explicitly armed higher-volume experiment.
 - [ ] Complete insertion/audio-command trace; characterize receiver before permanent native-store extension.
 - [x] Inspect state-update wrapper 0x58139b0; identify descriptor dispatch call 0x62476f0.
 - [x] Inspect A/B callback metadata headers and state dispatch: first methods 0x59cc910 / 0x59cc200; actual indirect call appears to use slot +0x20.
