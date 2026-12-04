@@ -1127,8 +1127,98 @@ Bounds: [0x58139b0, 0x5813be6).
 
 This function obtains and locks a state context, builds a wrapper and unpacks fields of its fifth argument before calling 0x62476f0. It is consistent with a generic state-update wrapper; no direct map-volume write has been identified in its body. The earlier setters construct a descriptor with 0x1e and pointers to a captured target and clamped float, together with distinct static metadata at 0x15ae76a8 (A) / 0x15ae7600 (B). The exact descriptor ABI and metadata type are unresolved. Inspect the callback dispatch and metadata instead of tracing generic lock machinery. Do not equate the event/descriptor tag 0x1e with the immediate command-like tag 0x27.
 
+## Thirteenth downstream inspection: state callback ABI and shared command handoff
+
+Developer-supplied DevTools output on build 2383, 2026-12-04.
+
+### Shared command consumer
+
+Bounds: [0x5a39af0, 0x5a39f2a). This is another asynchronous state machine, dispatching on byte +0xd8 of its second argument. Selected instructions:
+
+```asm
++0x5a39b18 movzx eax,byte ptr [rdx+0D8h]
+...
++0x5a39b39 mov rcx,rdx
++0x5a39b3c mov rdx,[rdx+58h]
++0x5a39b40 mov rax,[rcx+50h]
++0x5a39b44 mov [rbp+70h],rax
++0x5a39b48 movups xmm0,[rcx+40h]
++0x5a39b4c movaps [rbp+60h],xmm0
++0x5a39b50 movups xmm0,[rcx]
++0x5a39b53 movups xmm1,[rcx+10h]
++0x5a39b57 movups xmm2,[rcx+20h]
++0x5a39b5b movups xmm3,[rcx+30h]
++0x5a39b5f movaps [rbp+50h],xmm3
++0x5a39b63 movaps [rbp+40h],xmm2
++0x5a39b67 movaps [rbp+30h],xmm1
++0x5a39b6b movaps [rbp+20h],xmm0
++0x5a39b6f lea rcx,[rbp+108h]
++0x5a39b76 lea r8,[rbp+20h]
++0x5a39b7a call +0xaf8a65b
+```
+
+The initialization path copies 88 bytes beginning with the previously identified tag 0x27, flag and float to a stack buffer passed in R8. RDX is loaded from original object+0x58, RCX points at an output buffer. The float at command+4 is copied without modification along this edge. The call result is subsequently copied into a larger nested state; the rest of the method handles state transitions and cleanup, including call 0x5f7fea0 and result tags 0xfd/0xfe. No evidence yet that 0xaf8a65b is the final voice engine receiver. The command's named enum variant remains unknown.
+
+### Setter state callback metadata
+
+Original bytes, first 32 bytes of each table:
+
+```text
+A 0x15ae76a8:
+00 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 10 c9 e1 ff f6 7f 00 00
+B 0x15ae7600:
+00 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 00 c2 e1 ff f6 7f 00 00
+```
+
+Both have a Rust vtable-like header: null drop pointer, size 8, alignment 8. The first method at +0x18 is A 0x59cc910 / B 0x59cc200. They are consistent with closures capturing a reference-sized value. Do not equate this first method with the actual invoked method.
+
+### State update dispatch
+
+Bounds: [0x62476f0, 0x62478f7).
+
+```asm
++0x6247712 mov r15,r9
++0x6247715 mov ebx,r8d
++0x6247718 mov rdi,rdx
++0x624771b mov rsi,rcx
++0x624771e lea rcx,[rbp-50h]
++0x6247722 call +0x6aebee0
++0x6247727 lea r14,[rbp+560h]
+...
++0x6247746 call +0xb969e0f
+...
++0x6247793 mov rax,[rbp+0E60h]
++0x624779a mov rax,[rax+20h]
++0x624779e mov r8,[module+0x179ece00]
++0x62477a5 mov byte ptr [rbp+0DFFh],1
++0x62477ac mov rcx,r15
++0x62477af mov rdx,r14
++0x62477b2 call r8
++0x62477b5 nop
++0x62477b6 lea rdx,[rdi+810h]
++0x62477bd mov rax,[rdi+810h]
++0x62477c4 test rax,rax
++0x62477c7 cmove rdx,rax
++0x62477cb mov rax,[rbp+560h]
++0x62477d2 test rax,rax
++0x62477d5 cmove r14,rax
++0x62477d9 mov byte ptr [rbp+0DFFh],1
++0x62477e0 lea rcx,[rbp+0DC0h]
++0x62477e7 mov r8,r14
++0x62477ea call +0x75ff470
+...
++0x624783e call +0x6aea4d0
+...
++0x624789e call +0x6216440
+```
+
+RBP+0xe60 corresponds to the fifth argument (entry RSP+0x28). RAX loads its +0x20 method before an indirect call via the same global dispatch pointer used elsewhere in the binary. This is consistent with Control Flow Guard dispatch, not independently verified. RCX receives the capture pointer from incoming R9, RDX receives the temporary state-like object. The actual slot at +0x20 lies outside the 32-byte samples. Read at least 40 bytes, preferably 48, from each table before identifying the called method.
+
+After the callback, code refers to the same context+0x810 region seen in the native volume getters, compares/processes two optional state-like pointers, then calls 0x75ff470 and 0x6aea4d0. This strengthens the connection to native state updates. Their exact semantics (copy/diff/commit/notifications) are not proven. The function itself has no direct identifiable f32 write to a volume bucket. Inspect the callback first, not all generic state-management helpers.
+
 ## Next inspection
 
-- Disassemble 0x5a39af0, the shared immediate command consumer. Follow tag 0x27 and f32 at subobject+4; if it is a generic dispatch, identify relevant branch rather than all variants.
-- Disassemble 0x62476f0, the state-update wrapper call that receives the setter descriptor fields. Read 32 bytes each at 0x15ae76a8 and 0x15ae7600 to classify callback metadata. If recognizable tables, inspect the actual callback(s) rather than generic lock code.
-- Confirm the named command and native write path before choosing any experimental modification. V4 still untouched. No new runtime measurements, patches or audio tests.
+- Read 48 bytes at both callback tables; decode slot +0x20 and inspect its actual function, with first-slot method as fallback evidence only. Check table targets and function bounds before following.
+- Inspect 0xaf8a65b for the common command handoff, especially its R8 input and tag 0x27; avoid tracing unrelated variants or cleanup.
+- Inspect 0x6aea4d0 only if needed to identify how the callback's updated state is committed. Preserve normal native updates; do not directly manipulate map memory.
+- Native write and actual audio gain still need proof. No source/runtime patch or dynamic test was performed.
