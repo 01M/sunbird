@@ -1,0 +1,205 @@
+//! Experimental Windows x64 user/stream volume call sites.
+
+use phoenix_hook::{image::{Format, Image}, pattern::Pattern};
+use crate::Found;
+
+const ROOT: Pattern = Pattern::new("E8 ?? ?? ?? ?? 90 0F 28 F0 4C 8D 85 ?? ?? ?? ?? F3 41 0F 11 00 48 8D 4D ?? 4C 89 FA E8");
+const SLIDER: Pattern = Pattern::new("F3 0F 10 1B F3 0F 10 15 ?? ?? ?? ?? 0F 57 C9 E8 ?? ?? ?? ?? 90 C7 45 7C 00 00 80 3F");
+const INVERSE: Pattern = Pattern::new("48 83 EC 28 F3 0F 5A C0 F2 0F 10 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? F2 0F 5A C0 48 83 C4 28 C3");
+const CONSTRUCTOR: Pattern = Pattern::new("48 83 EC 48 0F 28 E2 F3 0F 5F E1 0F 28 C4 F3 0F C2 C4 03 0F 28 E8 0F 55 EC 0F 54 C2 0F 56 C5 0F 28 E1 F3 0F 5D E0 0F 28 D4 F3 0F C2 D4 03 0F 28 EA 0F 55 EC 0F 54 D1 0F 56 D5 C7 41 14 00 00 80 3F F3 0F 11 51 0C F3 0F 11 41 10 0F 2E C2 72 ?? F3 0F 5F D3 F3 0F 5D C2 C7 01 00 00 00 00 F3 0F 11 41 04 48 89 C8 48 83 C4 48 C3");
+
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct VolumeBoost {
+   pub inverse_call: usize,
+   pub inverse_math: usize,
+   pub slider_call: usize,
+}
+
+fn relative(image: &Image<'_>, disp: usize) -> Option<usize> {
+   let delta = i32::from_le_bytes(image.read(disp, 4)?.try_into().ok()?);
+   disp.checked_add(4)?.checked_add_signed(delta as isize)
+}
+
+fn call(image: &Image<'_>, site: usize) -> Option<usize> {
+   if image.read(site, 1)? != [0xE8] {
+      return None;
+   }
+   let target = relative(image, site.checked_add(1)?)?;
+   image.is_code(target).then_some(target)
+}
+
+fn entry<'a>(image: &'a Image<'_>, at: usize) -> Option<&'a [u8]> {
+   let (start, end) = image.function_bounds(at)?;
+   if start != at { return None; }
+   image.read(start, end.checked_sub(start)?)
+}
+
+fn anchored_label(image: &Image<'_>, start: usize, code: &[u8], label: &[u8]) -> bool {
+   code.windows(7).enumerate().any(|(i, bytes)| {
+      bytes[..3] == [0x48, 0x8D, 0x05]
+         && relative(image, start + i + 3)
+            .and_then(|at| image.read(at, label.len())) == Some(label)
+   })
+}
+
+fn candidate(image: &Image<'_>, site: usize) -> Option<VolumeBoost> {
+   let (parent, end) = image.function_bounds(site)?;
+   if site.checked_add(33)? > end { return None; }
+   let code = image.read(parent, end.checked_sub(parent)?)?;
+   if !anchored_label(image, parent, code, b"User Volume")
+      || !anchored_label(image, parent, code, b"Stream Volume") {
+      return None;
+   }
+   let wrapper = call(image, site)?;
+   if INVERSE.find_in(entry(image, wrapper)?).first().copied() != Some(0) {
+      return None;
+   }
+   let inverse_limit = relative(image, wrapper.checked_add(12)?)?;
+   if image.read(inverse_limit, 8)? != 200.0_f64.to_le_bytes() { return None; }
+   let inverse_math = call(image, wrapper.checked_add(16)?)?;
+   // Independent check of the inverse function's clamp instruction.
+   let math = entry(image, inverse_math)?;
+   if Pattern::new("F2 0F 5D D6").find_in(math).len() != 1 { return None; }
+
+   let builder = call(image, site.checked_add(28)?)?;
+   let offsets = SLIDER.find_in(entry(image, builder)?);
+   let offset = match offsets.as_slice() { [only] => *only, _ => return None };
+   let anchor = builder.checked_add(offset)?;
+   let slider_limit = relative(image, anchor.checked_add(8)?)?;
+   if image.read(slider_limit, 4)? != 200.0_f32.to_le_bytes() { return None; }
+   let slider_call = anchor.checked_add(15)?;
+   let constructor = call(image, slider_call)?;
+   if CONSTRUCTOR.find_in(entry(image, constructor)?).first().copied() != Some(0) {
+      return None;
+   }
+   Some(VolumeBoost { inverse_call: site, inverse_math, slider_call })
+}
+
+/// No fixed RVAs: anchor the shared voice/stream component and validate both
+/// call edges, the original clamp constants and the callee shapes.
+pub fn locate(image: &Image<'_>) -> Found<VolumeBoost> {
+   if !matches!(image.format, Format::Pe) || image.pointer_width != 8 {
+      return Err("volume boost: only PE64 x64 prototype is supported".into());
+   }
+   let root = image.scan(ROOT);
+   let site = crate::one("volume boost root", &root)?;
+   candidate(image, site).ok_or_else(|| "volume boost: call graph or ABI did not match".into())
+}
+
+
+const FORWARD_SITE: Pattern = Pattern::new("66 0F 6F C6 E8 ?? ?? ?? ?? 90 66 0F 6F F0 48 8B 4F 20 48 8B 57 28 80 7F 40 01");
+const FORWARD_WRAPPER: Pattern = Pattern::new("48 83 EC 28 F3 0F 5A C0 E8 ?? ?? ?? ?? F2 0F 5A C0 48 83 C4 28 C3");
+const STREAM_SITE: Pattern = Pattern::new("4C 8D 05 ?? ?? ?? ?? 48 8D 4D D0 6A 46 41 59 E8 ?? ?? ?? ?? 90 48 8B 4D 08 48 8B 41 10 48 8D 55 B0 48 89 42 10 0F 10 01 0F 29 02 48 89 F9 E8 ?? ?? ?? ?? 90");
+const STREAM_COPY: Pattern = Pattern::new("0F 10 00 0F 11 42 08 48 8B 40 10 48 89 42 18 C6 42 41 00");
+
+pub fn locate_forward_trace(image: &Image<'_>) -> Found<usize> {
+    if !matches!(image.format, Format::Pe) || image.pointer_width != 8 {
+        return Err("forward trace: requires PE64".into());
+    }
+
+    let sites: Vec<_> = image.scan(FORWARD_SITE).into_iter().filter_map(|anchor| {
+        let before = image.read(anchor, 4)?;
+        let after = image.read(anchor.checked_add(10)?, 4)?;
+
+        if before != [0x66,0x0F,0x6F,0xC6]
+            && before != [0x66,0x0F,0x7F,0xF0] {
+            return None;
+        }
+        if after != [0x66,0x0F,0x6F,0xF0]
+            && after != [0x66,0x0F,0x7F,0xC6] {
+            return None;
+        }
+
+        let site = anchor.checked_add(4)?;
+        let target = call(image, site)?;
+
+        if FORWARD_WRAPPER.find_in(entry(image, target)?).first().copied() != Some(0) {
+            return None;
+        }
+
+        Some(site)
+    }).collect();
+
+    crate::one("volume boost forward trace", &sites)
+}
+
+pub fn locate_stream_trace(image: &Image<'_>) -> Found<usize> {
+    if !matches!(image.format, Format::Pe) || image.pointer_width != 8 {
+        return Err("stream trace: requires PE64".into());
+    }
+
+    let sites: Vec<_> = image.scan(STREAM_SITE).into_iter().filter_map(|anchor| {
+        let label_at = relative(image, anchor.checked_add(3)?)?;
+        let label = image.read(label_at, 70)?;
+
+        if !label.windows(b"stream_volume".len())
+            .any(|s| s == b"stream_volume") {
+            return None;
+        }
+
+        let site = anchor.checked_add(46)?;
+        let (start, end) = image.function_bounds(site)?;
+
+        if anchor < start || site.checked_add(5)? > end {
+            return None;
+        }
+
+        let target = call(image, site)?;
+
+        if STREAM_COPY.find_in(entry(image, target)?).len() != 1 {
+            return None;
+        }
+
+        Some(site)
+    }).collect();
+
+    crate::one("volume boost stream trace", &sites)
+}
+
+
+const USER_CALL_SITE: Pattern = Pattern::new(
+    "C6 85 77 05 00 00 00 48 8D 8D D8 04 00 00 48 89 C2 4D 89 F9 E8 ?? ?? ?? ?? 90 48 8D BD 50 04 00 00 48 8D B5 D8 04 00 00 B9 88 00 00 00 F3 A4"
+);
+
+const USER_CONSTRUCTOR: Pattern = Pattern::new(
+    "55 56 57 48 81 EC A0 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 18 FE FF FF FF 4C 89 45 08 48 89 D7 48 89 CE C6 45 17 01 4C 89 4C 24 20 4C 8D 05 ?? ?? ?? ??"
+);
+
+const USER_ARGUMENT_COPY: Pattern = Pattern::new(
+    "48 8B 4D 08 48 8B 41 10 48 8D 55 B0 48 89 42 10 0F 10 01 0F 29 02 48 89 F9 E8 ?? ?? ?? ?? 90"
+);
+
+pub fn locate_user_trace(image: &Image<'_>) -> Found<usize> {
+    if !matches!(image.format, Format::Pe) || image.pointer_width != 8 {
+        return Err("user trace: requires PE64".into());
+    }
+
+    let sites: Vec<_> = image.scan(USER_CALL_SITE)
+        .into_iter()
+        .filter_map(|anchor| {
+            let site = anchor.checked_add(20)?;
+            let target = call(image, site)?;
+            let code = entry(image, target)?;
+
+            if USER_CONSTRUCTOR.find_in(code).first().copied() != Some(0) {
+                return None;
+            }
+
+            let label_at = relative(image, target.checked_add(48)?)?;
+            let label = image.read(label_at, 79)?;
+
+            if !label.windows(b"user_volume::slider_for".len())
+                .any(|s| s == b"user_volume::slider_for") {
+                return None;
+            }
+
+            if USER_ARGUMENT_COPY.find_in(code).len() != 1 {
+                return None;
+            }
+
+            Some(site)
+        })
+        .collect();
+
+    crate::one("volume boost user trace", &sites)
+}

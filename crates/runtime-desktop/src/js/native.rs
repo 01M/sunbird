@@ -146,6 +146,8 @@ fn code_refs(image: &Image<'_>, addr: usize, literal: bool) -> Vec<Site> {
 pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
    let native = Object::new(ctx.clone())?;
    native.set("base", format!("{:#x}", base()))?;
+   #[cfg(all(windows, target_arch = "x86_64"))]
+   native.set("volumeBoostTest", Function::new(ctx.clone(), crate::volume_boost::set_test)?)?;
    native.set(
       "scan",
       Function::new(ctx.clone(), |ctx: Ctx<'js>, pattern: String| {

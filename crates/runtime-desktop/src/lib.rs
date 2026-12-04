@@ -62,6 +62,8 @@ mod spotify;
 mod staff;
 mod sticker;
 mod stream;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod volume_boost;
 mod toolbar;
 mod user_panel;
 mod views;
@@ -395,6 +397,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("emoji", || emoji::install(&image, &ix));
    feature("sticker", || sticker::install(&image, &ix));
    feature("stream", || stream::install(&image, &ix));
+   #[cfg(all(windows, target_arch = "x86_64"))]
+   feature("volume_boost_test", || volume_boost::install(&image, &ix));
    #[cfg(target_os = "linux")]
    feature("wheel", || wheel::install(&image, &ix));
    feature("call_buttons", || call_buttons::install(&image, &ix));
