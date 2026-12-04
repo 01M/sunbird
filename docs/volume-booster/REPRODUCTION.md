@@ -67,3 +67,7 @@ If no function bounds are available, treat the disassembly as a bounded excerpt,
 Set target A to a known stock value, B to a different stock value, then change A only. Reopen both menus, record displayed values and journal, repeat with stream independently. Restore values before disabling. Repeat across reconnect and restart in a separate test, watching for sync-induced changes. Do not record user identifiers in public evidence. Current journal cannot distinguish targets by identity.
 
 For acoustic verification, use a repeatable quiet source with consent and unchanged output volume; compare equal-duration samples at 100, 200 and 400 with clipping monitored. Do not use subjective listening alone as proof. Any measured internal argument is not necessarily the effective output gain.
+
+## Next bounded numeric trace (planned, not executed)
+
+See TRANSPORT.md, sixteenth inspection. Temporary native observation at 0x6067f70 (R9+0), 0x68c41b0 (R9+8) and 0xaf8a65b (R8+4, tag 0x27), filter exact expected callers. The debug endpoint GET /events?match=native&limit=256 on localhost:4242 returns newest first. The running isolated test home has its own debug-shell-token; use locally, never print or share it. The native event peek array is RCX/RDX/R8/R9 order, each readable preview 16 bytes. Read the float as little-endian binary32. Ring capacity 256; hook log limits are not hit limits. Restore target setting, unhook only newly installed IDs, preserve raw logs locally, export numeric summaries only. No rebuild or patch is needed for this observation step.

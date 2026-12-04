@@ -1419,9 +1419,57 @@ Bounds: [0xaf90686, 0xaf906e4).
 
 Checks a context predicate, then either calls 0xaf90f43 with the command record in RDX and writes output tag 0xff, or copies 96 bytes unchanged into the output. This looks like transport readiness/ownership handling, not a proven audio-engine setter. No float arithmetic on this edge. The predicate and called helper semantics are unknown.
 
-## Next inspection
+## Sixteenth downstream inspection: confirmed native bucket write
 
-- Inspect insertion/update candidate 0x68c41b0, focusing on the 16-byte R9 record and the actual stored f32. Check the commit path if necessary.
-- Inspect transport target 0xaf90f43, with command record in RDX, to distinguish send/queue/drop/receiver behavior.
-- Prioritize a bounded post-clamp diagnostic experiment over following generic helpers indefinitely. Candidate numeric observation points: 0x6067f70 R9+0, 0x68c41b0 R9+8, 0xaf8a65b R8+4 when tag 0x27. These are entry argument observations, not proof of final write or actual gain. Use validated call sites, keep numeric-only logs, verify dynamic route before changing values.
-- No new dynamic test, runtime code change or audio measurement in this step.
+Developer-supplied DevTools output on build 2383, 2026-12-04.
+
+### Native map insertion
+
+Bounds: [0x68c41b0, 0x68c43e2). Entry preserves the record pointer in R13 (incoming R9), map pointer in R14 (RDX), key in RSI (R8), output pointer in RDI (RCX). Hash lookup uses 0x8569f20 and key comparison 0xcfef90, both also seen in native getters.
+
+Existing-entry replacement:
+
+```asm
++0x68c430d mov rax,[r14]
++0x68c4310 movups xmm0,[rax+rsi*8-10h]
++0x68c4315 movups [rdi],xmm0
++0x68c4318 movups xmm0,[r13]
++0x68c431d movups [rax+rsi*8-10h],xmm0
++0x68c4322 jmp +0x68c4382
+```
+
+New-entry insertion:
+
+```asm
++0x68c4368 neg r9
++0x68c436b lea rcx,[r9+r9*2]
++0x68c436f mov [rax+rcx*8-18h],rsi
++0x68c4374 movups xmm0,[r13]
++0x68c4379 movups [rax+rcx*8-10h],xmm0
++0x68c437e mov byte ptr [rdi+0Dh],2
+```
+
+The key occupies the first 8 bytes of a 24-byte bucket. Both paths copy the entire 16-byte supplied value unchanged into the remaining 16 bytes. The f32 at input record+8 therefore lands at bucket+0x10, exactly the offset read by the native getters. No float arithmetic or upper cap in the shown insertion/update paths. This establishes the native map write format statically, including overwrite and insertion, not dynamic acceptance or retention of boosted values. A later commit/merge or sync may still clamp or replace the state. Preserve default removal, metadata, locking and allocation behavior; never directly write buckets.
+
+### Audio transport thunk
+
+The supplied disassembly at 0xaf90f43 has no function bounds. Only the first three instructions belong to this short tail thunk:
+
+```asm
++0xaf90f43 mov rcx,[rcx]
++0xaf90f46 sub rcx,0FFFFFFFFFFFFFF80h
++0xaf90f4a jmp +0xaf943aa
+```
+
+Adjusts the dereferenced RCX by +0x80 and tail-jumps, leaving RDX (command record) unchanged. Instructions starting at 0xaf90f4f are adjacent code, not part of this thunk. This does not identify a real receiver; prior consumer may be a send, queue, discard or cleanup path. Defer more transport traversal until numeric validation.
+
+## Next inspection: bounded stock-path dynamic trace
+
+On the still-running v4 build 2383, use temporary observation hooks (no argument changes) at:
+- 0x6067f70: incoming float at R9+0, callers 0x59cc957 / 0x59cc243.
+- 0x68c41b0: record float at R9+8, caller 0x6068189.
+- 0xaf8a65b: command float at R8+4 when byte 0 is 0x27, caller 0x5a39b7f.
+
+Use the actual temporary hook IDs, bounded log limits, and local debug ring; native observation modifies code and has stability risk even without changing values. Filter caller and tag; emit only stage/caller and finite float, not raw argument pointers, target IDs, tokens, or complete frames. Test one consenting target at a time, first a distinct stock-range value then above-stock UI 400, with a quiet source or muted output if measuring numbers only. Restore previous setting and remove only the temporary hooks. Expected (not measured): 400 -> forward 794.3282 -> mutation/insertion <=200 -> command <=200. A repeated above-cap selection may skip insertion because the clamped value is unchanged. Absence of a trace is not proof of no call: log limit, ring eviction, caller filtering and equal-value skips must be considered.
+
+If the stock-path trace corroborates the clamp, design a scoped v5 experiment with explicit disable/rollback and stock sync boundaries. Do not patch shared constants or claim final engine acceptance. No runtime source change or dynamic result in this step.
