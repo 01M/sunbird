@@ -147,3 +147,7 @@ Run `pwsh -NoProfile -File .\scripts\volume-engine-route-capture.ps1` in existin
 ## Engine receiver search
 
 With current v10, probe inactive and ordinary volume restored, run `pwsh -NoProfile -File .\scripts\volume-engine-receiver-capture.ps1`. Static scans for queue geometry, groups hits by function, prioritizes stride/copy with matching geometry, excludes known sender from selected candidates, reads up to 16 candidate bodies and geometry-matching refs, plus exact name-reference parent. Saves partial volume-engine-receiver-capture.json. No hooks, gain changes or rebuild. Pattern coverage and native scan limit 64 may omit receiver; Windows execution unverified. If no good candidate, use narrower encoding variants or dynamic tracing, not blind cap changes.
+
+## Targeted dequeue capture
+
+Do not repeat broad scan. Run `pwsh -NoProfile -File .\scripts\volume-engine-dequeue-capture.ps1` with existing v10, probe inactive and ordinary volume restored. Reads six exact geometry candidates and up to ten unique caller bodies, saves caller references and a bounded call-site window if a parent body is truncated before its reference. Partial report saved after each body. Output volume-engine-dequeue-capture.json. No hooks, rebuild, gain change or audio recording. Source reviewed, not Windows-tested. General scan selector also fixed to include multiple rare geometry matches.

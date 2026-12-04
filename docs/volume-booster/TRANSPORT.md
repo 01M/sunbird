@@ -1589,3 +1589,7 @@ The attenuation result supports actual audible influence beyond the third clamp.
 ## SetParticipantGain queue geometry
 
 The validated naming function maps outer tag 0x8000000000000002, inner tag 0x0b to SetParticipantGain. Producer 0xfb7df20 uses 32*0x1b8=0x3700 bytes of slots, followed by sequence +0x3700, next pointer +0x3708, atomic readiness +0x3710, metadata +0x3718. Copy site 0xfb7df89, publish 0xfb7dfac. Search executable code for imul immediate 0x1b8, copy size and geometry displacements; group by function, inspect full bodies for reader candidates and callers. Signature scan cap 64 can truncate; encoding variants and inlining may evade patterns. Exact name reference 0xb597710 may be formatting rather than receiver. No assumption of another cap until dataflow established.
+
+## Targeted receiver candidates
+
+Rare displacement scans (not capped) suggest complementary queue functions near producer 0xfb7df20: 0xfb805c0..0xfb806fb has all three geometry fields, 0xfb95550..0xfb9586c has ready/next, 0xfb7e190..0xfb7e37a base/next, and 0xfb80700, 0xfb98740, 0xfb7b190 next. A prior filter omitted these because broad stride/copy hits were truncated. Read exact roots and bounded callers; verify copy direction and sentinel handling before classifying a dequeue. Exact name-reference parent is not reliable as a handler because actual LEA 0xb597824 points to 0x1683f009, not name 0x1683f068. No new mutation.

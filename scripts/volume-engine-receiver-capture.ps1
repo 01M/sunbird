@@ -130,7 +130,7 @@ foreach($p in $patterns){
 # The known sender is a useful positive control but not the receiver.
 # Rank stride/copy candidates first, not weak displacement-only matches.
 $selected=@($candidates.Values | Where-Object {
-    $_.at -ne '+0xfb7df20' -and ('stride' -in $_.labels -or 'copy' -in $_.labels)
+    $_.at -ne '+0xfb7df20' -and ('stride' -in $_.labels -or 'copy' -in $_.labels -or @($_.labels | Where-Object {$_ -in 'block base','ready word','next block'}).Count -ge 2)
 } | Sort-Object -Property @{Expression={$_.score};Descending=$true},at | Select-Object -First 16)
 foreach($candidate in $selected){
     try{
