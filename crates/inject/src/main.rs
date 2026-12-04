@@ -160,7 +160,7 @@ mod windows {
       if !site_allowed(&site) {
          misstep::bail!("SUNBIRD_SITE must be https:// or a localhost server, not {site}");
       }
-      Ok(site)
+      Ok(site.trim_end_matches('/').to_owned())
    }
 
    fn site_allowed(site: &str) -> bool {
