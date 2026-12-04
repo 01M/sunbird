@@ -757,10 +757,135 @@ Original 32 bytes at 0x15b0cd48:
 
 Decoded: candidate drop 0x590fd70, size 56, alignment 8, candidate method 0x5a40520. Size matches the preceding allocation at 0x5b7b368. Method identity and deferred destination not yet proven. The immediate and deferred paths use the same generic construction helper 0x5889c30 with different metadata and different DL values (1 versus 0); the meaning of that flag is unknown.
 
+## Tenth downstream inspection: deferred telemetry and immediate volume tasks
+
+Developer-supplied 592-line DevTools output on build 2383, 2026-12-04. Selected original instructions, normalized to RVAs.
+
+### B getter wrapper
+
+Bounds: [0x577fc40, 0x577fdb9).
+
+```asm
++0x577fc5b mov rbx,rdx
++0x577fc5e mov rax,[rcx]
++0x577fc61 mov rdx,[rax+6E8h]
++0x577fc68 add rdx,10h
++0x577fc6c lea rcx,[rbp-38h]
++0x577fc70 call +0x60ad690
++0x577fc75 mov rsi,[rbp-38h]
++0x577fc79 lea rdi,[rsi+10h]
++0x577fc7d mov r14,[rbx]
++0x577fc80 mov rcx,rdi
++0x577fc83 mov rdx,r14
++0x577fc86 call +0x6aea3a0
++0x577fc8b nop
++0x577fc8c mov bl,al
++0x577fc8e mov rcx,rdi
++0x577fc91 mov rdx,r14
++0x577fc94 call +0x6aeb1a0
++0x577fc99 nop
++0x577fc9a movaps xmm6,xmm0
+...
++0x577fd67 mov eax,ebx
++0x577fd69 movaps xmm0,xmm6
++0x577fd6c movaps xmm6,[rbp-10h]
+```
+
+This wrapper obtains the state context, dereferences the target-like argument, calls the flag-like getter 0x6aea3a0 and float getter 0x6aeb1a0, and returns both in EAX and XMM0. This observed internal ABI must not be replaced with a guessed ordinary C struct-return signature. Whether the underlying float getter returns stored volume without further normalization remains to be determined. Prefer tracing a simple float-returning call edge or the immediate task's captured f32 instead of hooking the dual-register return wrapper.
+
+### Deferred method and telemetry correlation
+
+Bounds: [0x5a40520, 0x5a409d6). Async state dispatch via byte +0x30. Initial call 0x5270350 appears to poll a nested object (timer identity not confirmed). It later calls the same state accessor 0x5884a90 as the producer.
+
+```asm
++0x5a40629 call +0x5884a90
+...
++0x5a4064e mov rax,[r12+18h]
++0x5a40653 mov rcx,[rbp+78h]
++0x5a40657 cmp rax,[rcx+18h]
++0x5a4065b jne +0x5a4072c
++0x5a40661 mov r14,[r12+20h]
++0x5a40666 mov rdi,[r12+28h]
++0x5a4066b mov r13,[r12+30h]
++0x5a40670 movss xmm6,[r12+38h]
++0x5a40677 movzx esi,byte ptr [r12+3Ch]
++0x5a4067d mov byte ptr [r12+3Ch],2
+...
++0x5a406a8 cmp sil,2
++0x5a406ac je +0x5a408b5
+...
++0x5a40819 cvtss2sd xmm0,xmm6
++0x5a4081d movq rax,xmm0
++0x5a40822 mov rcx,7FFFFFFFFFFFFFFFh
++0x5a4082c and rcx,rax
++0x5a4082f mov rax,7FF0000000000000h
++0x5a40839 xor edx,edx
++0x5a4083b cmp rcx,rax
++0x5a4083e setl dl
+...
++0x5a40879 mov [rbp-18h],rdx
++0x5a4087d movsd [rbp-10h],xmm0
+...
++0x5a40891 lea rcx,[rax+88h]
++0x5a40898 lea r8,[rbp-28h]
++0x5a4089c mov edx,esi
++0x5a4089e call +0x6551d80
+```
+
+The counter comparison at 0x5a40657 skips superseded operations; flag 2 also bypasses event construction. This supports the previously inferred debounce. The float is widened to f64 and accompanied by a finite-value indicator before being packaged.
+
+Crucially, the call target 0x6551d80 matches the earlier string-search result for user_volume_setting_updated (references 0x6551da5 and 0x6551dfd; see DISCOVERY_INDEX.md). This is strong static evidence that the deferred path emits a volume telemetry event. It is not proof that all storage/sync side effects are absent, or that the event is transmitted over a particular network route. The separate conditional B consumer remains unresolved. Leave the deferred path unchanged for the first local-gain experiment.
+
+### A immediate handler
+
+Bounds: [0x5b79930, 0x5b79c7f).
+
+```asm
++0x5b79983 mov r15,[rbp-50h]
++0x5b79987 lea rcx,[r15+10h]
++0x5b7998b mov rdx,rdi
++0x5b7998e call +0x6af0130
++0x5b79993 nop
++0x5b79994 mov r14d,eax
+...
++0x5b79a83 mov r12,[rbp-50h]
++0x5b79a87 lea rcx,[r12+10h]
++0x5b79a8c mov rdx,rdi
++0x5b79a8f call +0x6af1680
++0x5b79a94 nop
++0x5b79a95 movaps xmm6,xmm0
+...
++0x5b79b4e call +0x5f03900
++0x5b79b53 mov [rbp+88h],rdi
++0x5b79b5a mov [rbp+19Ch],r14b
++0x5b79b61 movss [rbp+198h],xmm6
++0x5b79b69 mov byte ptr [rbp+19Dh],0
+...
++0x5b79b75 mov ecx,1F0h
++0x5b79b7a mov edx,8
+...
++0x5b79bb3 lea r9,[module+0x15b0ccc8]
++0x5b79bba mov rcx,rsi
++0x5b79bbd mov dl,1
++0x5b79bbf mov r8,rdi
++0x5b79bc2 call +0x5889c30
+```
+
+A obtains flag and float through separate getters 0x6af0130 and 0x6af1680. Its 496-byte capture starts at rbp-0x50, so target-like value is at +0xd8, float at +0x1e8, flag at +0x1ec and state byte at +0x1ed. These offsets match B. The table at 0x15b0ccc8 is a candidate for the A execution method, not yet read.
+
+### B immediate task table
+
+Original 32 bytes at 0x15b0cb70:
+
+```text
+c0 f4 d5 ff f6 7f 00 00 f0 01 00 00 00 00 00 00 08 00 00 00 00 00 00 00 20 ef e8 ff f6 7f 00 00
+```
+
+Decoded drop 0x590f4c0, size 496, alignment 8, method 0x5a3ef20. Size matches allocation. Its method is the next user-side execution lead.
+
 ## Next inspection
 
-- Read 32 bytes at 0x15b0cb70 and inspect the method for the immediate B task if the table has the expected shape.
-- Inspect getter-like 0x577fc40 and A handler 0x5b79930 to identify the actual value consumed by the immediate path.
-- Inspect deferred method 0x5a40520 for destination/call edges, not generic timer mechanics.
-- Prefer the immediate B path for the first controlled test (per-user volume); the stream path can follow after the local-vs-sync split is understood. Avoid patching shared constants or assuming all post-clamp writes are local-only.
-- No new runtime modifications or objective audio measurements in this step.
+- Read 32 bytes at A task metadata 0x15b0ccc8; compare with the B task layout.
+- Inspect B method 0x5a3ef20 and underlying float getter 0x6aeb1a0. Inspect A float getter 0x6af1680 in the same pass if feasible. For a long state machine, focus on accesses to +0x1e8 and calls using its value; do not assume the capture offset remains unchanged after state transitions.
+- Determine the actual local audio command boundary; deferred telemetry is no longer the main investigation target.
+- Plan an opt-in, per-object, finite-value local gain diagnostic/extension without modifying the shared stock cap, telemetry or unclassified sync paths. No new runtime modifications or objective audio measurements in this step.
