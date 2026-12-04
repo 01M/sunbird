@@ -151,3 +151,7 @@ With current v10, probe inactive and ordinary volume restored, run `pwsh -NoProf
 ## Targeted dequeue capture
 
 Do not repeat broad scan. Run `pwsh -NoProfile -File .\scripts\volume-engine-dequeue-capture.ps1` with existing v10, probe inactive and ordinary volume restored. Reads six exact geometry candidates and up to ten unique caller bodies, saves caller references and a bounded call-site window if a parent body is truncated before its reference. Partial report saved after each body. Output volume-engine-dequeue-capture.json. No hooks, rebuild, gain change or audio recording. Source reviewed, not Windows-tested. General scan selector also fixed to include multiple rare geometry matches.
+
+## Engine consumer capture
+
+Run `pwsh -NoProfile -File .\scripts\volume-engine-consumer-capture.ps1` in existing v10. Reads exact reader parents 0xfb972f0 and 0xfb95980, up to 12 bodies and 15000 instructions, bounded direct caller ancestry, call-site windows and candidate jump tables. Saves partial volume-engine-consumer-capture.json. No hooks, rebuild, gain change or audio recording. Source reviewed, not executed on Windows. Indirect callers and large/truncated dispatch bodies can require further focused inspection.

@@ -1593,3 +1593,7 @@ The validated naming function maps outer tag 0x8000000000000002, inner tag 0x0b 
 ## Targeted receiver candidates
 
 Rare displacement scans (not capped) suggest complementary queue functions near producer 0xfb7df20: 0xfb805c0..0xfb806fb has all three geometry fields, 0xfb95550..0xfb9586c has ready/next, 0xfb7e190..0xfb7e37a base/next, and 0xfb80700, 0xfb98740, 0xfb7b190 next. A prior filter omitted these because broad stride/copy hits were truncated. Read exact roots and bounded callers; verify copy direction and sentinel handling before classifying a dequeue. Exact name-reference parent is not reliable as a handler because actual LEA 0xb597824 points to 0x1683f009, not name 0x1683f068. No new mutation.
+
+## Engine command readers
+
+0xfb95550 returns 0x1b8 command record on success; queue readiness check at 0xfb9567d/0xfb9576c, stride at 0xfb95683/0xfb95776, payload copy and final output at 0xfb957e3. Only direct caller 0xfb972f0 (0xfb9745e). 0xfb80700 nonblocking variant returns record or high-bit sentinel, callers 0xfb95980 at two sites. Distinguish from block recycling, closure and drain paths. Inspect the two actual reader parents and bounded caller ancestry, collecting dispatch tables where detected. No new mutation or confirmed final consumer.
