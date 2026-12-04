@@ -139,3 +139,7 @@ Close client, back up v9 DLL, rebuild and launch as v9. Enable test, require all
 ## Engine command capture
 
 Use existing v10, no rebuild. Repeat normal arm after cancel, restore 100 then 200, clear trace, click 400 once. Report journal and listening result, cancel and restore 100. Then run `pwsh -NoProfile -File .\scripts\volume-engine-command-capture.ps1`. Read-only bounded static capture of 0xb596370 (record submission candidate) and 0xb595f30 (diagnostic/enum candidate), up to 12 related functions and 16 separate string anchor queries. Output volume-engine-command-capture.json. String matches are candidate leads only; calls and constants are heuristic, unresolved indirect calls possible. Existing report prefix verifies executable and method slot. Source reviewed, not Windows-tested.
+
+## Engine route capture
+
+Run `pwsh -NoProfile -File .\scripts\volume-engine-route-capture.ps1` in existing v10 client, probe cancelled, ordinary volume restored. Decodes expected naming-table entry with outer branch validation and bounded reads, captures independent named anchor contexts and queue producer 0xfb7df20, chooses unique eligible callees before applying limit. Report volume-engine-route-capture.json. No hooks, rebuild, gain change or audio recording. Source reviewed, not Windows-tested. The exact v10 4x listening outcome is still needed.

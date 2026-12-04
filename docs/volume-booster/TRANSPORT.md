@@ -1581,3 +1581,7 @@ Keep v9 scoped conversion, add distinct experimental input token 350 (within rec
 ## Engine command investigation after v10
 
 The attenuation result supports actual audible influence beyond the third clamp. Command record 0x8000000000000002 / inner 0x0b, f32 +0x28 confirmed at 0x86b2acf for 0.5. Need verify 4.0 there too. 0x86a6f90 invokes 0xb596370 with copied 0x1a8 bytes at 0x86a7164; its alternate diagnostic paths call 0xb595f30 with command pointer, potentially enum formatting. Focus on these two functions and independent string anchors, not broad global cap search. Their exact roles beyond current observed call contexts remain unverified. If engine-level gain saturates, distinguish range check from audio limiter before changing anything.
+
+## Engine queue and naming tables
+
+0xb596370 normal branch copies full 0x1a8 record and metadata to 0x1b8 bytes, submits via 0xfb7df20 and wakes. 0xb595f30 name dispatch table 0x16847018 uses cleared high-bit index for negative discriminator, 1 otherwise. For outer tag 0x8000000000000002 validate index 2 resolves to 0xb596119 before inner name lookup. At 0xb598a70 nested normalization is inner tag minus 4 for tags >=4, else index 20; pointer table 0x16846718, length table 0x16846610. Candidate inner 0x0b -> index 7. Exact name must be read/validated, not guessed. Next focus 0xfb7df20 and named operation anchors, bounded static capture. No proof of subsequent numeric cap or audio effect from 4.0 in v10.
