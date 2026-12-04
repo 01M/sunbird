@@ -1605,3 +1605,7 @@ Rare displacement scans (not capped) suggest complementary queue functions near 
 ## Connection-specific command routing
 
 0xb5accf0 normal processing table 0x168471d8 index 2 -> 0xb5aff6f -> matching connection branch 0xb5b6535 -> call 0xfae7210 at 0xb5b65e6. Nested record begins at original command+8, length 0x120; original gain field +0x28 corresponds to nested +0x20. RDX is selected connection object, R8 nested record, RCX output, R9 engine context. No float arithmetic on this route. State-dependent alternate outer table is a cleanup route. Follow internal discriminator 0x0b in connection dispatcher, not unrelated outer result-table cases. Candidate index 7 (name-table normalization) or 11 (raw tag) are hypotheses only.
+
+## Fourth clamp (SetParticipantGain execution)
+
+0xfae7210 nested tag 0x0b -> index 7 of 0x1705c378 -> 0xfae818c, XMM6=[R8+0x20] at 0xfae81b6. Matching participant lookup jumps from 0xfae825c to 0xfae985c. Clamp [0,2] at 0xfae985f..0xfae986f, old constant 0x13020074=2.0f32, store 0xfae9873 to [RSI-0x1bc], optional associated object lookup and call 0xfc827b0 with scalar in XMM1. v11 redirects only local MOVSS disp32 to immutable 4.0f32; lower clamp, store and other cases unchanged. No global literal modification. The cap remains raised for this experimental process even if disabled; restart stock to restore. No final PCM proof, downstream callee ABI not verified and not hooked. Signature bytes inferred from disassembly, not checked against binary yet.

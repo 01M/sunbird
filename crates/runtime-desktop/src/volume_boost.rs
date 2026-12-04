@@ -40,6 +40,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    install_audio_probe(image, ix.image());
    install_receiver_clamp(image, ix.image());
    install_gain_conversion(image, ix.image());
+   install_participant_cap(image, ix.image());
    log::info!("volume boost test: ready (disabled; max {LIMIT})");
 }
 
@@ -75,6 +76,7 @@ pub fn set_test(enabled: bool) -> String {
     report.push_str(&format!("receiver input trace: {}\nreceiver post-clamp trace: {}\n", RECEIVER_INPUT.get().is_some(), RECEIVER_POST.get().is_some()));
     report.push_str(&format!("gain conversion trace: {}\n", GAIN_CONVERSION.get().is_some()));
     report.push_str(&format!("gain command trace: {}\n", GAIN_COMMAND.get().is_some()));
+    report.push_str(&format!("participant cap 4x: {}\n", PARTICIPANT_CAP_READY.load(Ordering::Acquire)));
     for t in trace.iter() {
         match t.output {
             Some(out) => report.push_str(&format!("#{:04} {}: {:.4} -> {:.4}\n", t.seq, t.stage, t.input, out)),
@@ -352,6 +354,33 @@ extern "C" fn gain_command(context: *mut u8, command: *mut u8) {
    unsafe { GAIN_COMMAND.wait()(context, command) }
 }
 
+// v11: change only the upper bound in the verified SetParticipantGain
+// branch. Do not hook the unknown downstream callee until its ABI is read.
+static PARTICIPANT_CAP_READY: AtomicBool = AtomicBool::new(false);
+
+fn install_participant_cap(image: &Image<'static>, index_image: &Image<'_>) {
+   if GAIN_COMMAND.get().is_none() { return; }
+   let found = match phoenix_sigs::locate::volume_boost::locate_participant_cap(index_image) {
+      Ok(found) => found,
+      Err(err) => return log::warn!("volume participant cap: {err}"),
+   };
+   if image.read(found.patch.site,4) != Some(found.patch.shipped.as_slice())
+      || image.read(found.old_limit,4) != Some(2.0_f32.to_le_bytes().as_slice())
+      || image.read(found.new_limit,4) != Some(4.0_f32.to_le_bytes().as_slice()) {
+      return log::warn!("volume participant cap: live bytes differ; not installed");
+   }
+   match unsafe { phoenix_sigs::locate::apply_all(image, &[found.patch], true) } {
+      Ok(()) => {
+         if image.read(found.patch.site,4) != Some(found.patch.patched.as_slice()) {
+            return log::warn!("volume participant cap: verification failed");
+         }
+         PARTICIPANT_CAP_READY.store(true, Ordering::Release);
+         log::info!("volume participant cap: 2 -> 4 at verified participant branch");
+      }
+      Err(err) => log::warn!("volume participant cap: {err}"),
+   }
+}
+
 fn experimental_gain(input: f32, stock: f32, enabled: bool) -> f32 {
    if enabled && stock == 2.0 {
       if input == PROBE_VOLUME { return 4.0; }
@@ -451,15 +480,15 @@ pub fn audio_probe(action: String) -> String {
          *probe = Probe::Idle;
          format!("audio probe: cancelled ({previous}); restore stock volume manually")
       }
-      "arm" | "arm-zero" | "arm-half" if !RECEIVER_CAP_READY.load(Ordering::Acquire) || RECEIVER_INPUT.get().is_none() || RECEIVER_POST.get().is_none() || GAIN_CONVERSION.get().is_none() || GAIN_COMMAND.get().is_none() =>
-         "unavailable: v10 receiver/gain/command trace not ready".to_owned(),
+      "arm" | "arm-zero" | "arm-half" if !RECEIVER_CAP_READY.load(Ordering::Acquire) || RECEIVER_INPUT.get().is_none() || RECEIVER_POST.get().is_none() || GAIN_CONVERSION.get().is_none() || GAIN_COMMAND.get().is_none() || !PARTICIPANT_CAP_READY.load(Ordering::Acquire) =>
+         "unavailable: v11 receiver/gain/participant cap not ready".to_owned(),
       "arm" | "arm-zero" | "arm-half" if ENABLED.load(Ordering::Acquire) && ready() => {
          if matches!(*probe, Probe::Armed { .. } | Probe::Burst { .. }) {
             return format!("audio probe: {}; cancel before rearming", probe.describe());
          }
          let output = match action.as_str() { "arm-zero" => 0.0, "arm-half" => HALF_PROBE_VOLUME, _ => PROBE_VOLUME };
          *probe = Probe::Armed { until: now + ARM_WINDOW, output };
-         format!("audio probe v10: armed for {}s; 200 -> {output}, {}s burst, max {MAX_COMMANDS} commands; single-target test only", ARM_WINDOW.as_secs(), BURST_WINDOW.as_secs())
+         format!("audio probe v11: armed for {}s; 200 -> {output}, {}s burst, max {MAX_COMMANDS} commands; single-target test only", ARM_WINDOW.as_secs(), BURST_WINDOW.as_secs())
       }
       "arm" | "arm-zero" | "arm-half" => "unavailable: enable volumeBoostTest first".to_owned(),
       "clear" if !matches!(*probe, Probe::Armed { .. } | Probe::Burst { .. }) => {

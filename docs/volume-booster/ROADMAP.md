@@ -119,3 +119,8 @@ v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-c
 
 - [x] Windows runtime v10 gain command trace ready; attenuation test 350 -> 0.5 -> command 0.5 audible decrease, three modifications. First arm timeout was a no-op.
 - [ ] Repeat normal arm in same build and check gain command 4.0; use a quiet source if practical and record subjective comparison. Investigate engine queue consumer, possible range restriction, clipping/limiter or overwrite. No increased gain amplitude or new patch.
+
+## v11 checkpoint
+
+- [x] Fourth clamp located in exact nested SetParticipantGain case; upper coefficient 2.0.
+- [ ] Verify v11 locator/build and compare 200 vs bounded 400 token (gain command 4), restore stock manually. If no audible difference, inspect 0xfc827b0 and use an objective quiet-source comparison; no higher gain.

@@ -436,3 +436,89 @@ pub fn locate_gain_command(image: &Image<'_>, conversion_site: usize) -> Found<u
    };
    candidate().ok_or_else(|| "gain command: setter record or handoff differs".into())
 }
+
+// SetParticipantGain (nested tag 0x0b), normalizes tag by subtracting 4.
+// Validate the actual table entry, input load, and conditional edge from
+// that branch into the cap block, rather than a global float constant.
+const PARTICIPANT_DISPATCH: Pattern = Pattern::new(
+   "49 8B 00 48 83 E8 04 B9 14 00 00 00 48 0F 4D C8 4C 8B A5 50 07 00 00 48 8D 05 ?? ?? ?? ?? 48 63 0C 88 ?? ?? ?? 48 89 95 78 06 00 00 FF E1"
+);
+const PARTICIPANT_CAP: Pattern = Pattern::new(
+   "66 0F EF C0 F3 0F 5F C6 F3 0F 10 35 ?? ?? ?? ?? F3 0F 5D F0 F3 0F 11 B6 44 FE FF FF 48 83 BE C0 FE FF FF 00"
+);
+const PARTICIPANT_SEND: Pattern = Pattern::new(
+   "48 8B 08 48 83 C1 40 0F 28 CE E8 ?? ?? ?? ?? 90"
+);
+#[derive(Clone, Copy, Debug)]
+pub struct ParticipantCap {
+   pub patch: super::CodePatch,
+   pub old_limit: usize,
+   pub new_limit: usize,
+   pub post_call: usize,
+}
+
+fn participant_candidate(image: &Image<'_>, at: usize) -> Option<(usize, usize, usize)> {
+   let (start, end) = image.function_bounds(at)?;
+   let body = entry(image, start)?;
+   let hits = PARTICIPANT_DISPATCH.find_in(body);
+   let [offset] = hits.as_slice() else { return None };
+   let dispatch = start.checked_add(*offset)?;
+   let add = image.read(dispatch.checked_add(34)?, 3)?;
+   if add != [0x48,0x01,0xc1] && add != [0x48,0x03,0xc8] { return None; }
+   let table = relative(image, dispatch.checked_add(26)?)?;
+   let delta = i32::from_le_bytes(image.read(table.checked_add(7*4)?,4)?.try_into().ok()?);
+   let branch = table.checked_add_signed(delta as isize)?;
+   if branch < start || branch >= at || at >= end { return None; }
+   if Pattern::new("F3 41 0F 10 70 20").find_in(image.read(branch, 64)?).len() != 1 {
+      return None;
+   }
+   // Matched participant lookup branches to add rsi,r13 immediately
+   // before the cap. Require the exact conditional edge in this case.
+   let cap_block = at.checked_sub(3)?;
+   let add = image.read(cap_block, 3)?;
+   if add != [0x4c,0x01,0xee] && add != [0x49,0x03,0xf5] { return None; }
+   let region = image.read(branch, at.checked_sub(branch)?)?;
+   let edges = region.windows(6).enumerate().filter(|(i,w)| {
+      w[..2] == [0x0f,0x85] && relative(image, branch+*i+2) == Some(cap_block)
+   }).count();
+   if edges != 1 { return None; }
+   let site = at.checked_add(12)?;
+   let old_limit = relative(image, site)?;
+   if image.read(old_limit,4)? != 2.0_f32.to_le_bytes() { return None; }
+   let tail = image.read(at, 74)?;
+   let hits = PARTICIPANT_SEND.find_in(tail);
+   let [off] = hits.as_slice() else { return None };
+   let post_call = at.checked_add(*off)?.checked_add(10)?;
+   call(image, post_call)?;
+   Some((site,old_limit,post_call))
+}
+
+pub fn locate_participant_cap(image: &Image<'_>) -> Found<ParticipantCap> {
+   if !matches!(image.format, Format::Pe) || image.pointer_width != 8 {
+      return Err("participant cap: requires PE64".into());
+   }
+   let sites: Vec<_> = image.scan(PARTICIPANT_CAP).into_iter()
+      .filter_map(|at| participant_candidate(image, at)).collect();
+   let (site,old_limit,post_call) = crate::one("participant cap", &sites)?;
+   let next = site.checked_add(4).ok_or("participant cap: overflow")?;
+   let mut found = None;
+   for segment in &image.segments {
+      if segment.executable || segment.writable { continue; }
+      for offset in (0..segment.bytes.len().saturating_sub(3)).step_by(4) {
+         if segment.bytes[offset..offset+4] != 4.0_f32.to_le_bytes() { continue; }
+         let at = segment.addr + offset;
+         if at % 4 != 0 { continue; }
+         let Ok(delta) = i32::try_from(at as i128-next as i128) else { continue };
+         found = Some((at,delta));
+         break;
+      }
+      if found.is_some() { break; }
+   }
+   let (new_limit,delta) = found.ok_or("participant cap: no immutable in-range 4.0 literal")?;
+   let shipped = image.read(site,4).and_then(|b| b.try_into().ok())
+      .ok_or("participant cap: missing displacement")?;
+   Ok(ParticipantCap {
+      patch: super::CodePatch {site,len:4,shipped,patched:delta.to_le_bytes()},
+      old_limit,new_limit,post_call,
+   })
+}

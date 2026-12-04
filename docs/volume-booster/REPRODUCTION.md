@@ -163,3 +163,7 @@ Run `pwsh -NoProfile -File .\scripts\volume-engine-dispatch-capture.ps1` in exis
 ## Participant dispatcher capture
 
 Run `pwsh -NoProfile -File .\scripts\volume-participant-dispatch-capture.ps1` in existing v10. Checks common wrapper and nested handoff call targets. Reads 0xfae7210 up to 22000 instructions, tables/constant candidates and bounded static control-flow windows at candidate indices 7/11 (120 instructions each), optionally captures up to eight unique direct float-nearby callees within a 30000-instruction overall budget. Saves volume-participant-dispatch-capture.json. Candidate path selection is heuristic, linear context can include adjacent blocks, no claim of actual dispatch index or dynamic execution; Windows execution unverified. No hooks, rebuild, gain change or audio recording.
+
+## v11 participant cap experiment
+
+Close client, back up v10 DLL, build and launch same GNU environment and original injector. Enable test and require participant cap 4x true along with prior flags. Set 100 then 200, clear inactive trace, arm, click 400 once within 15s, listen and report volumeBoostTest(true) output. Expect gain command 4; cap patch verification only, not a dynamic post-clamp trace. Cancel, restore 100, disable or restart stock. Cap patch stays installed in experimental process. Windows build/locator unverified; stop if false or unstable. Downstream call ABI not yet inspected, so no additional typed hook.
