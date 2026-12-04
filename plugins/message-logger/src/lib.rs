@@ -254,6 +254,13 @@ fn excluded_id(list: &str, id: Option<u64>) -> bool {
    })
 }
 
+fn desktop() -> bool {
+   matches!(
+      running_on(),
+      Platform::Windows | Platform::Linux | Platform::Macos
+   )
+}
+
 fn excluded(
    options: &Options,
    author: Option<u64>,
@@ -624,10 +631,7 @@ fn mark_deleted(id: u64, channel: Option<u64>, guild: Option<u64>) -> bool {
    // Desktop draws the deleted mark on rows Phoenix loaded from its cache,
    // which never passed through this plugin, so it keeps those without an
    // author.
-   let desktop = matches!(
-      running_on(),
-      Platform::Windows | Platform::Linux | Platform::Macos
-   );
+   let desktop = desktop();
    let history = STATE.with_borrow_mut(|state| {
       // Mobile shows the saved copy, so an entry without one lets the delete through.
       let (author, bot, channel, guild) = match state.seen.get(&id) {
@@ -668,6 +672,28 @@ fn mark_deleted(id: u64, channel: Option<u64>, guild: Option<u64>) -> bool {
       });
    }
    true
+}
+
+/// Takes back a deleted mark when a delete this client started did not reach
+/// the server.
+fn unmark_deleted(id: u64) {
+   let unmarked = STATE.with_borrow_mut(|state| {
+      state
+         .seen
+         .get_mut(&id)
+         .is_some_and(|entry| entry.deleted_at.take().is_some())
+   });
+   if !unmarked {
+      return;
+   }
+   for decorator in [&HISTORY, &DELETED] {
+      decorator.with_borrow(|decorator| {
+         if let Some(decorator) = decorator.as_ref() {
+            decorator.invalidate(Some(id));
+         }
+      });
+   }
+   save();
 }
 
 fn clear_saved() {
@@ -803,7 +829,7 @@ struct MessageLogger;
 #[sunbird_sdk::plugin(
    grants: [rewrite, discord_write],
    description: "Keeps deleted messages and edit history",
-   version: "0.4.7",
+   version: "0.4.8",
    author: "amaanq",
    tags: Hook,
    settings: Options,
@@ -1152,20 +1178,37 @@ impl Plugin for MessageLogger {
          },
          Hook::DeleteConfirm => {
             let options = Options::load();
-            if !(200..300).contains(&status) || !options.keep_deleted {
+            if !options.keep_deleted {
                return None;
             }
             let path = request.path.split('?').next().unwrap_or("");
             let parts = path.split('/').collect::<Vec<_>>();
             let channel_id = parts.get(2).and_then(|text| text.parse::<u64>().ok())?;
             let message_id = parts.get(4).and_then(|text| text.parse::<u64>().ok())?;
-            if parts.len() != 5 {
+            if parts.len() != 5 || parts.get(3) != Some(&"messages") {
+               return None;
+            }
+            if !(200..300).contains(&status) {
+               // The optimistic delete hook kept the row. A refused delete
+               // did not happen, so take the mark back unless the server says
+               // the message is gone.
+               if status != 404 {
+                  unmark_deleted(message_id);
+               }
                return None;
             }
             let message = STATE.with_borrow(|state| state.seen.get(&message_id).cloned())?;
             if message.channel != Some(channel_id) || message.message.is_none() {
                return None;
             }
+            // The optimistic delete hook already kept the row in place and
+            // marked it red, so putting it back would move it to the bottom.
+            let kept = STATE.with_borrow(|state| {
+               state
+                  .seen
+                  .get(&message_id)
+                  .is_some_and(|entry| entry.deleted_at.is_some())
+            });
             let guild = if message.guild.is_none() && !options.ignore_guilds.trim().is_empty() {
                let account = STATE.with_borrow(|state| state.account);
                let guild = channel_guild(channel_id).await?;
@@ -1181,6 +1224,9 @@ impl Plugin for MessageLogger {
                return None;
             }
             save();
+            if kept {
+               return None;
+            }
             // Phoenix drops the message when it reads this 204, after the
             // handler returns, so the copy goes back once it has.
             defer(Hook::Restore.into(), message_id);
