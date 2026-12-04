@@ -109,3 +109,21 @@ Developer supplied 184 sequential numeric journal events (#0001–#0184), with p
 | 186 | 181.1340 | 181.1340 |
 
 Representative exact trace excerpts: #0014–#0022 show three 175 operations/commands; #0023–#0031 show three 228 operations/commands capped at 200; #0068–#0073 show two 400 operations/commands capped at 200; #0137–#0142 show 201 capped at 200 followed by 199 unchanged. Last observed setting 186 -> 181.1340 (#0182–#0184). Repeated commands are a material confounder for a one-shot probe: a later stock command may replace the modified command. The idle probe validates command handoff numerically, not the final engine, acoustic gain, or exclusive local destination. No arm/boost result yet. No runtime source change.
+
+## v5 one-shot command mutation
+
+Developer armed the probe and selected UI 400. Exact new events:
+
+```text
+#0185 forward: 400.0000 -> 794.3282
+#0186 user operation: 794.3282
+#0187 forward: 400.0000 -> 794.3282
+#0188 user operation: 794.3282
+#0189 audio probe: 200.0000 -> 400.0000
+#0190 audio command: 200.0000 -> 200.0000
+#0191 forward: 400.0000 -> 794.3282
+#0192 user operation: 794.3282
+#0193 audio command: 200.0000 -> 200.0000
+```
+
+Probe cancellation reported success (does not undo a submitted command). The hook modified one command at the handoff; two subsequent stock commands followed. They may supersede the modified command downstream; actual receiver application and timing are not measured. No listening outcome, final engine acceptance, or manual stock restoration was reported in this message. This confirms the duplicate-command confounder, not audible amplification.

@@ -33,7 +33,8 @@
 - [x] Decode captured snapshot: 156 -> 147.2312 and 400 -> 200.0000, three repetitions each; user clamp confirmed dynamically.
 - [x] Build/start v5 and confirm the shared command-handoff locator and hook install (all diagnostic flags true, probe idle).
 - [x] Validate v5 pass-through command values: 184-event journal; stock-range values preserved, above-cap user values arrive at handoff as 200.
-- [ ] Controlled one-shot probe; examine whether duplicate stock commands immediately supersede it. Measure audio separately.
+- [x] Controlled v5 one-shot probe: 200 -> 400 at #0189, followed by two stock 200 commands; actual gain unverified.
+- [ ] Build/test v6 bounded burst against duplicate commands; compare audible and preferably objective output with unchanged source. Inspect trace for later stock commands.
 - [ ] Complete insertion/audio-command trace; characterize receiver before permanent native-store extension.
 - [x] Inspect state-update wrapper 0x58139b0; identify descriptor dispatch call 0x62476f0.
 - [x] Inspect A/B callback metadata headers and state dispatch: first methods 0x59cc910 / 0x59cc200; actual indirect call appears to use slot +0x20.

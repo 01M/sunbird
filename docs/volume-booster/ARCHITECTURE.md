@@ -58,3 +58,7 @@ Commit fbee70c introduces the optional shared command-handoff probe; UI/store/st
 ### v5 runtime installation checkpoint
 
 The developer reports all four diagnostic readiness flags true, including `audio command probe: true (idle)`. Locator/hook installation has therefore been observed; command execution and actual amplification are not yet established. Keep the probe idle for the first stock-path trace.
+
+## v6 bounded duplicate-command experiment
+
+Code commit ecfd1de replaces the one-shot probe state with a mutex-protected idle/armed/burst/done state machine. Arming expires after 15 seconds if no eligible internal 200 command arrives. The first eligible command starts a fixed two-second window; at most 16 exact-200 tag-0x27 commands become 400. A different volume command terminates an active burst and passes through unchanged. Deadline/count are checked on command processing and status inspection; no background timer or thread. Cancel and disable stop further substitutions, but do not retract commands already handed off. Probe and trace locks are not held together by the detour. The verified locator, call-site ABI, stock state maps, inverse/forward math, and sync code are unchanged. Added two unit tests for limits, timeout and pass-through termination; not yet compiled or run. This remains a non-identity-scoped experiment for a controlled single-target session, not a production feature. Receiver/network semantics and acoustic gain are unresolved. Later stock commands after expiry can still supersede a boosted command.
