@@ -119,3 +119,7 @@ The revised downstream script decoded both roots, but silently produced no edges
 ## Apply dispatcher capture
 
 Run `pwsh -NoProfile -File .\scripts\volume-apply-capture.ps1` with existing test client. Reads 0x8b2b2f4, 0xaf8330b and 0x8afe59d; captures up to 12 candidate signed rel32 jump-table windows (32 entries each, targets verified against decoded instruction boundaries). Does not infer actual table index or table length. Bounded separate reads, partial report, no hooks, rebuild or volume change. Output volume-apply-capture.json. Windows execution unverified.
+
+## Concrete method capture
+
+Run `pwsh -NoProfile -File .\scripts\volume-method-capture.ps1` with v8 running, probe inactive and ordinary volume restored. Change one audible source from 100 to about 150 after NOW. Three temporary observation hooks; reject existing target hooks, exclude prior identical snapshots, remove only newly installed hooks in finally. Resolve the 0x12 subtype's table slot within the matched main module, then bounded disassembly of up to four concrete method candidates. Report volume-method-capture.json; no raw identity/args/peek or token exported. Table read after event is non-atomic; no float at record+0x20 captured by 16-byte peek. Hook risk remains. Source-reviewed, not Windows-tested. No build required.
