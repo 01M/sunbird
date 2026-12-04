@@ -1,0 +1,23 @@
+# Phoenix Volume Booster
+
+Experimental native per-user and per-stream volume extension for Discord Phoenix through Sunbird, inspired by [Vencord VolumeBooster](https://github.com/Vendicated/Vencord/tree/main/src/plugins/volumeBooster).
+
+**Status: research prototype, 2026-12-04. Not a released plugin.**
+
+- Native sliders extended to 400%.
+- Forward conversion and elevated arguments in both user and stream operation constructors verified dynamically.
+- Effective audio amplification above the stock range remains unverified.
+- Per-object persistence, settings synchronization, SDK and WASM integration are unfinished.
+
+Code checkpoint: [fd9a439](https://github.com/01M/sunbird/commit/fd9a439477cf56fe269ed4c60894aa2c117ef27f). Upstream baseline: [d488d63](https://github.com/sunbird-tools/sunbird/commit/d488d63f44a4e8658833d35ca1d6d3c65acf7efc). Upstream version observed during builds: 0.6.7.
+
+The experiment is compile-time opt-in (`SUNBIRD_VOLUME_BOOST_TEST=1`) and runtime-disabled by default.
+
+## Research index
+
+- [Architecture](ARCHITECTURE.md)
+- [Reverse engineering](REVERSE_ENGINEERING.md)
+- [Test results](TEST_RESULTS.md)
+- [Raw numeric trace](TRACE_V4.md)
+- [Development](DEVELOPMENT.md)
+- [Roadmap and resume point](ROADMAP.md)

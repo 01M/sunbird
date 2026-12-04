@@ -46,6 +46,8 @@
 !docs/
 !docs/phoenix-*.json
 !docs/phoenix-*.md
+!docs/volume-booster/
+!docs/volume-booster/*.md
 
 !wit/
 !wit/*.wit

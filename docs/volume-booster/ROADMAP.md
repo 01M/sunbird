@@ -1,0 +1,40 @@
+# Roadmap and resume point
+
+## 1. UI and diagnostics
+
+- [x] Locate shared user/stream control and slider constructor.
+- [x] Recover math and extend UI with scoped hooks.
+- [x] Confirm 400% UI.
+- [x] Instrument inverse, forward, user and stream operations.
+- [x] Confirm elevated numeric operation arguments.
+- [ ] Record exact tested Phoenix binary version and hash.
+- [ ] Explicit journal reset and privacy-preserving object correlation.
+
+## 2. Voice engine (current blocker)
+
+- [ ] Inspect user downstream target 0x32ae03b.
+- [ ] Inspect stream dispatch target 0xdc8018e.
+- [ ] Determine common transport, actual receiver and gain representation.
+- [ ] Measure gain at engine boundary and distinguish clamp from dynamic processing.
+- [ ] Verify effective amplification objectively (quiet repeatable input, fixed output settings, no clipping).
+
+These downstream functions have not yet been disassembled in this iteration. Start with read-only DevTools disassembly on the same binary; handle missing function bounds for thunks. Do not keep raising the UI maximum. Avoid blind patches or a lengthy walk through unrelated async bookkeeping.
+
+## 3. Correct semantics
+
+- [ ] Verify independent per-user and per-stream volumes with multiple targets.
+- [ ] Verify reopening, reconnect, restart and account sync.
+- [ ] Decide local-only persistence and stock sync behavior if required.
+- [ ] Design predictable above-stock scale, preserving stock behavior below 200.
+- [ ] Verify rollback and disabled behavior, including boosted stored settings.
+
+## 4. Upstream integration
+
+- [ ] Review native API design and ABI/locator robustness.
+- [ ] Implement a Rust/WASM plugin and configuration.
+- [ ] Automated regression tests and cross-build sigscan validation.
+- [ ] Prepare clean upstream PR; separate research-only instrumentation.
+
+## Checkpoint
+
+Code fd9a439 (diagnostics v4) is the observed working research checkpoint. All three added trace status flags true. Forward 400 -> 794.3282 -> user operation 794.3282; stream 270 -> 323.5937 -> stream operation 323.5937. Actual audible boost unverified. Keep the existing prototype intact while investigating the next boundary.

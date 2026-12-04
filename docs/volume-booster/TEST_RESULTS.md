@@ -1,0 +1,44 @@
+# Test results — 2026-12-04
+
+Windows x64; Sunbird 0.6.7 experimental code checkpoint fd9a439. Exact Phoenix executable fingerprint pending. Local GNU Rust check/build and diagnostic activation succeeded; not independently reproduced on another system.
+
+## UI and diagnostics
+
+- 250% initial UI extension and reopening a boosted menu observed; subsequently extended to 400% for user and stream.
+- Disabling returned stock-range behavior in earlier testing.
+- Diagnostic v2 compiled (cargo check 6.44 s) but both forward and stream locator installation failed.
+- v3 forward/stream locators installed after correcting signatures; forward result at 400% measured as 794.3282.
+- User-only hook experiment: 0x31ca716: 0 hits; 0x6d98d25: 0 -> 27 -> 57; 0x6d9d253: 0 hits. Does not characterize stream traffic.
+- v4: forward, stream operation and user operation trace all true. Inverse also records.
+
+## Measured v4 pairs
+
+| Type | Slider | Forward result | Operation argument |
+| --- | ---: | ---: | ---: |
+| Stream | 78 | 49.8729 | 49.8729 |
+| Stream | 80 | 53.5367 | 53.5367 |
+| Stream | 83 | 59.3497 | 59.3497 |
+| Stream | 85 | 63.4414 | 63.4414 |
+| Stream | 87 | 67.7102 | 67.7102 |
+| Stream | 89 | 72.1592 | 72.1592 |
+| Stream | 270 | 323.5937 | 323.5937 |
+| User | 149 | 140.2814 | 140.2814 |
+| User | 198 | 196.7886 | 196.7886 |
+| User | 199 | 198.1527 | 198.1527 |
+| User | 202 | 202.3019 | 202.3019 |
+| User | 289 | 368.9776 | 368.9776 |
+| User | 291 | 374.1106 | 374.1106 |
+| User | 398 | 783.4296 | 783.4296 |
+| User | 400 | 794.3282 | 794.3282 |
+
+All paired values in this trace match to the printed precision. Inverse observations: 18.0000 -> 54.2033 and 100.0000 -> 100.0000. These are not evidence of boosted-value persistence. See [complete numeric journal](TRACE_V4.md).
+
+## Subjective audio tests
+
+Music bot, live voice participants and stream audio were tested. Increasing toward 200 sometimes produced a change that diminished during louder/bass-heavy music. Above 200 (including 400) no clear audible improvement was reported. No calibrated RMS, PCM or repeatable-source measurement was performed.
+
+Hypotheses: downstream clamp, dynamic limiter/compression, or different gain path. None confirmed.
+
+## Conclusion
+
+The UI ceiling and forward math are not the only obstacles. Elevated values reach operation constructors intact. Engine receipt, actual gain, per-object isolation, sync and restart persistence are unresolved.
