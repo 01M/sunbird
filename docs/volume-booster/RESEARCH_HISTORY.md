@@ -1,6 +1,6 @@
 # Research history and negative results
 
-This is a consolidated research notebook reconstructed from the project conversation through 2026-12-04. It is not a full transcript. Exact byte excerpts and directly reported numeric results are distinguished from earlier analytical notes. All Phoenix offsets refer to the investigated build, whose SHA-256 is still pending.
+This is a consolidated research notebook reconstructed from the project conversation through 2026-12-04. It is not a full transcript. Exact byte excerpts and directly reported numeric results are distinguished from earlier analytical notes. All Phoenix offsets refer to the investigated build, whose current SHA-256 is recorded in [BUILD_FINGERPRINT.md](BUILD_FINGERPRINT.md).
 
 ## Discovery
 
@@ -44,4 +44,4 @@ The user did not want to install a virtual audio cable for these initial tests. 
 
 ## Current reproducible checkpoint
 
-Git fd9a439 includes all five Rust source changes. The v4 numeric trace demonstrates matching forward and operation arguments. The next functions (0x32ae03b and 0xdc8018e) have not yet been inspected in the planned follow-up. Begin there, after identifying the running binary. See [roadmap](ROADMAP.md) and [binary evidence](BINARY_EVIDENCE.md).
+Git fd9a439 includes all five Rust source changes. The v4 numeric trace demonstrates matching forward and operation arguments. The planned follow-up was completed: 0x32ae03b and 0xdc8018e were disassembled on the fingerprinted build. Continue at the next calls in [TRANSPORT.md](TRANSPORT.md). See [roadmap](ROADMAP.md) and [binary evidence](BINARY_EVIDENCE.md).

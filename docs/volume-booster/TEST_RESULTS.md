@@ -1,6 +1,6 @@
 # Test results — 2026-12-04
 
-Windows x64; Sunbird 0.6.7 experimental code checkpoint fd9a439. Exact Phoenix executable fingerprint pending. Local GNU Rust check/build and diagnostic activation succeeded; not independently reproduced on another system.
+Windows x64; Sunbird 0.6.7 experimental code checkpoint fd9a439. The currently inspected Phoenix executable is version 0.1.0.2383, fingerprinted after the v4 test; see [BUILD_FINGERPRINT.md](BUILD_FINGERPRINT.md). Local GNU Rust check/build and diagnostic activation succeeded; not independently reproduced on another system.
 
 ## UI and diagnostics
 

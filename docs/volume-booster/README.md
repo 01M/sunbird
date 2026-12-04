@@ -30,4 +30,7 @@ The experiment is compile-time opt-in (`SUNBIRD_VOLUME_BOOST_TEST=1`) and runtim
 - [Vencord reference and upstream requirements](REFERENCE_IMPLEMENTATION.md)
 - [Reproduction and next inspection](REPRODUCTION.md)
 
-The retained evidence is a consolidated subset of available conversation results, not a complete raw archive. Exact tested Phoenix fingerprint remains missing.
+The retained evidence is a consolidated subset of available conversation results, not a complete raw archive. The inspected executable is Phoenix 0.1.0.2383; see [BUILD_FINGERPRINT.md](BUILD_FINGERPRINT.md).
+
+- [Build fingerprint and upstream synchronization](BUILD_FINGERPRINT.md)
+- [Downstream transport investigation](TRANSPORT.md)

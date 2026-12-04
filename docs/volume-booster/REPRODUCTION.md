@@ -2,9 +2,9 @@
 
 The current checkpoint is diagnostics v4. Do not rebuild just to inspect the running instance, and do not assume any old RVA is valid after an update. The actual Windows machine is controlled by the developer; GitHub access alone does not provide live process access.
 
-## Environment record (incomplete)
+## Environment record
 
-Known: Windows 11 x64, GNU Rust toolchain, MSYS2 MinGW64, upstream Sunbird 0.6.7. Previously reported desktop Phoenix builds from other conversations are not a verified fingerprint for this experiment. Keep exact tested version, build/channel and SHA-256 marked unknown until collected. No account data or absolute user-home paths needed.
+Known: Windows 11 x64, GNU Rust toolchain, MSYS2 MinGW64, upstream Sunbird 0.6.7. The current executable version and SHA-256 have now been collected; see [BUILD_FINGERPRINT.md](BUILD_FINGERPRINT.md). Full DevTools commit/channel are still pending. The running v4 runtime remains based on 0.6.7; the source branch has merged upstream 0.6.8 but has not been built or launched. No account data or absolute user-home paths needed.
 
 While the tested Phoenix is still running, use PowerShell to identify candidates without dumping command lines or credentials:
 
@@ -23,7 +23,7 @@ Get-Process Discord -ErrorAction SilentlyContinue |
     }
 ```
 
-Confirm the relevant process if multiple different binaries appear. Record the version and hash, not the PID, in project evidence; also copy the build/channel from the client's About/DevTools if available. If no match is returned, inspect the actual process name and path locally rather than assuming a hash. This command has not yet been run on the tested machine.
+Confirm the relevant process if multiple different binaries appear. Record the version and hash, not the PID, in project evidence; also copy the build/channel from the client's About/DevTools if available. If no match is returned, inspect the actual process name and path locally rather than assuming a hash. An equivalent command was run and returned the main executable and crash handler; results are recorded in BUILD_FINGERPRINT.md.
 
 ## DevTools reference
 
@@ -36,9 +36,9 @@ Pinned native implementation: [native.rs](https://github.com/sunbird-tools/sunbi
 - Native observation logs integer argument registers, caller and short pointer previews, not XMM register values. Do not infer float arguments from absent register data.
 - Prefer numeric-only diagnostic records. Never publish raw invocation/dispatch frames, auth headers, debug-shell tokens or private logs.
 
-## Immediate next inspection
+## Completed initial downstream inspection
 
-Only on the same verified binary. The user had not executed this planned command at the checkpoint. Do not present its output as observed.
+The command below was executed after fingerprinting the current executable. Output is retained in [TRANSPORT.md](TRANSPORT.md), which also lists the next inspection targets.
 
 ```js
 (() => {

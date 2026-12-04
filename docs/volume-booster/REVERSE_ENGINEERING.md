@@ -1,6 +1,6 @@
 # Reverse engineering notes — 2026-12-04
 
-All RVAs are build-specific evidence, not addresses for production locators. Exact tested Phoenix executable version and SHA-256 have not been recorded; do not assume these addresses apply to another build. Example observed module base: 0x7ff6fa450000.
+All RVAs are build-specific evidence, not addresses for production locators. The currently inspected executable is Phoenix 0.1.0.2383; see [BUILD_FINGERPRINT.md](BUILD_FINGERPRINT.md). Do not assume these addresses apply to another build. Example observed module base: 0x7ff6fa450000.
 
 ## UI and math
 
@@ -38,7 +38,8 @@ Constants recovered: 100, 1, 2.8, -1, 6, 20, 10. Formula matches dynamic observa
 | 0x6d98db4 | User constructor call |
 | 0x6da7c1c | User operation constructor, label user_volume::slider_for |
 | 0x6da7c77 | Downstream call |
-| 0x32ae03b | Next downstream candidate |
+| 0x32ae03b | Disassembled helper; copies argument into larger structure at +8 |
+| 0x32b5f11 | Next user call candidate |
 | 0xdba24a0 | Poll for observed 544-byte future; mostly state handling |
 | 0x4b32716 | Nested poll candidate; not proven engine boundary |
 
@@ -55,7 +56,9 @@ The constructor receives the 24-byte argument through R8 and copies it. The f32 
 | 0x322edcc | Further async task construction |
 | 0x32b16aa | Stream helper; copies 24-byte argument into larger structure at +8 |
 | 0x32b612d | Short thunk; adds R8 metadata and tail-jumps |
-| 0xdc8018e | Target of thunk; next stream candidate |
+| 0xdc8018e | Disassembled target of stream thunk |
+| 0xdc7c42d | First call in stream dispatch |
+| 0xb00ae51 | Second call in stream dispatch |
 
 Source file recovered: discord-desktop-voice/src/voice/stream_volume.rs. Stream constructor passes the 24-byte argument to its helper; volume at +0x10 moves to +0x18 in the copied structure. Measured stream helper argument matches forward output up to 323.5937. Queue functions store and copy f32 unchanged in the analyzed branches, but the complete queue-to-engine path is not dynamically confirmed.
 
@@ -83,3 +86,5 @@ User constructor call anchor starts at 0x6d98da0; CALL at +20. User constructor 
 See [measurements](TEST_RESULTS.md) and [resume plan](ROADMAP.md).
 
 For original selected byte excerpts see [BINARY_EVIDENCE.md](BINARY_EVIDENCE.md). For earlier string/reference candidates, getter paths and queue notes see [DISCOVERY_INDEX.md](DISCOVERY_INDEX.md).
+
+New downstream disassembly and inference boundaries: [TRANSPORT.md](TRANSPORT.md).

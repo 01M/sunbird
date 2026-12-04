@@ -7,18 +7,19 @@
 - [x] Confirm 400% UI.
 - [x] Instrument inverse, forward, user and stream operations.
 - [x] Confirm elevated numeric operation arguments.
-- [ ] Record exact tested Phoenix binary version and hash.
+- [x] Record exact tested Phoenix executable version and SHA-256 (2383); full DevTools commit/channel still pending.
 - [ ] Explicit journal reset and privacy-preserving object correlation.
 
 ## 2. Voice engine (current blocker)
 
-- [ ] Inspect user downstream target 0x32ae03b.
-- [ ] Inspect stream dispatch target 0xdc8018e.
+- [x] Disassemble user downstream target 0x32ae03b.
+- [x] Disassemble stream dispatch target 0xdc8018e.
+- [ ] Inspect user next call 0x32b5f11 and stream calls 0xdc7c42d / 0xb00ae51.
 - [ ] Determine common transport, actual receiver and gain representation.
 - [ ] Measure gain at engine boundary and distinguish clamp from dynamic processing.
 - [ ] Verify effective amplification objectively (quiet repeatable input, fixed output settings, no clipping).
 
-These downstream functions have not yet been disassembled in this iteration. Start with read-only DevTools disassembly on the same binary; handle missing function bounds for thunks. Do not keep raising the UI maximum. Avoid blind patches or a lengthy walk through unrelated async bookkeeping.
+The two first downstream functions have been disassembled. Continue from [TRANSPORT.md](TRANSPORT.md), using read-only DevTools on the fingerprinted binary; handle missing function bounds for thunks. Do not keep raising the UI maximum. Avoid blind patches or a lengthy walk through unrelated async bookkeeping.
 
 ## 3. Correct semantics
 

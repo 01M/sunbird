@@ -1,6 +1,6 @@
 # Selected original binary evidence
 
-Selected excerpts from the user-reported DevTools output on 2026-12-04. This is not a full disassembly archive. Addresses apply only to the investigated build; executable hash pending. No proprietary executable, user IDs, live pointer dumps or private audio are included.
+Selected excerpts from the user-reported DevTools output on 2026-12-04. This is not a full disassembly archive. Addresses apply only to the investigated build; see [BUILD_FINGERPRINT.md](BUILD_FINGERPRINT.md) for the current executable fingerprint. No proprietary executable, user IDs, live pointer dumps or private audio are included.
 
 ## Forward conversion site and wrapper
 
@@ -69,7 +69,7 @@ Selected disassembly (RVA targets normalized from the supplied machine bytes):
 +0x6da7c7c nop
 ```
 
-The user hook at the caller's CALL logs the input f32 at R8+0x10; the native constructor copies it unchanged. The constructor's next callee remains an unexamined lead, not a proven engine setter.
+The user hook at the caller's CALL logs the input f32 at R8+0x10; the native constructor copies it unchanged. The constructor's next callee was subsequently disassembled; see [TRANSPORT.md](TRANSPORT.md). It is not a proven engine setter.
 
 ## Dynamic hook counts
 
