@@ -88,6 +88,17 @@ The debug shell answers anyone on loopback and `/eval` runs JS with the Discord 
 - Comments: say why, and only when the reason isn't obvious from the code (a host quirk, a measured number, a version). No comments that restate code or narrate history, and no em dashes in comments, docstrings, or commit messages (use commas, colons, or parentheses).
 - Commits: subjects read `area: lowercase imperative` (for example `runtime: add select settings`). Bodies are optional and explain why. Never add AI co-author trailers.
 
+## Review
+
+Changes land through Gerrit at https://review.sunbird.tools, which replicates `main` and tags to GitHub. GitHub `main` takes only that replication push (the `main` ruleset lets deploy keys update it and nobody else, admins included), so a GitHub PR or direct push never merges. Port useful GitHub PRs into Gerrit changes.
+
+- Sign in with GitHub and upload with `jj gerrit upload -r <rev> --remote gerrit --remote-branch main`. Over SSH the remote is `ssh://<github user>@review-ssh.sunbird.tools:67/sunbird` with a key added under Settings. Over HTTPS it is `https://review.sunbird.tools/a/sunbird` with a token from Settings as the password. Gerrit needs a `Change-Id` trailer, and `jj gerrit upload` adds one when it's missing.
+- Submitting needs Code-Review +2 and Verified +1. Gerrit rebases the change onto `main` at submit, so only a conflict needs a manual rebase.
+- Verified comes from the `sunbird-ci` bot. It pushes the current patchset of each open change to `sunbird-tools/sunbird-ci` as `review/<change>/<patchset>`, where `ci.yml` runs without sunbird's secrets, and votes once `Required Checks` finishes.
+- CI runs only on changes owned by a `ci-trusted` member, or after a `ci-trusted` member gives the current patchset Code-Review +1. A +1 from anyone else starts nothing, and a patchset with new code drops the +1.
+- Patchsets that touch `.github/` get the CI link but no vote, since they can rewrite their own checks, so a maintainer sets Verified by hand.
+- `discord.yml` and Dependabot still open GitHub PRs, and those have to be ported by hand.
+
 ## Replies
 
 - Verdict first: open with the answer, outcome, blocker, or side-effect boundary (`done locally, nothing committed or pushed`). Never open with greetings, validation, or process narration.
