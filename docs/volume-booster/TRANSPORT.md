@@ -263,9 +263,152 @@ Decoded as four little-endian 64-bit words:
 
 Strong structural evidence of a Rust trait-object vtable; size and alignment match the earlier allocation arguments. The method is a candidate operation body, not yet identified as Future::poll. The actual operation has not been traced dynamically at this boundary.
 
+## Fourth downstream inspection
+
+### Stream operation method
+
+Bounds: [0xdcc9f50, 0xdcca0e3). State dispatch through byte +0x41 and a jump table at 0x16c0997c is consistent with a Rust async state machine. Selected original instructions, normalized to RVAs:
+
+```asm
++0xdcc9f6c movzx eax,byte ptr [rcx+41h]
++0xdcc9f70 lea rdx,[module+0x16c0997c]
++0xdcc9f77 movsxd rax,[rdx+rax*4]
++0xdcc9f7b add rax,rdx
++0xdcc9f7e jmp rax
++0xdcc9f80 mov byte ptr [rcx+40h],1
++0xdcc9f84 mov rax,[rcx]
++0xdcc9f87 mov [rcx+20h],rax
++0xdcc9f8b movups xmm0,[rcx+8]
++0xdcc9f8f movups [rcx+28h],xmm0
++0xdcc9f93 mov rax,[rcx+18h]
++0xdcc9f97 mov [rcx+38h],rax
++0xdcc9f9b lea rax,[rcx+28h]
++0xdcc9f9f mov [rbp+0B0h],rax
++0xdcc9fa6 movzx eax,byte ptr [rcx+3Ch]
++0xdcc9faa test eax,eax
++0xdcc9fac mov [rbp+0B8h],rcx
++0xdcc9fb3 jne +0xdcca0a4
++0xdcc9fb9 cmp byte ptr [rcx+3Dh],0
++0xdcc9fbd je +0xdcca00e
++0xdcc9fbf mov rax,[rbp+0B8h]
++0xdcc9fc6 movss xmm0,[rax+38h]
++0xdcc9fcb xorps xmm1,xmm1
++0xdcc9fce ucomiss xmm0,xmm1
++0xdcc9fd1 jbe +0xdcca00e
++0xdcc9fd3 mov rax,[rbp+0B8h]
++0xdcc9fda lea rsi,[rax+30h]
++0xdcc9fde mov rdx,[rax+28h]
++0xdcc9fe2 mov r8b,[rax+3Eh]
++0xdcc9fe6 mov rcx,rsi
++0xdcc9fe9 call +0x31ca708
++0xdcc9fee nop
++0xdcc9fef test al,al
++0xdcc9ff1 je +0xdcca00e
++0xdcc9ff3 mov rax,[rbp+0B8h]
++0xdcc9ffa mov rdx,[rax+28h]
++0xdcc9ffe mov r8b,[rax+3Eh]
++0xdcca002 mov rcx,rsi
++0xdcca005 xor r9d,r9d
++0xdcca008 call +0x31cac5e
++0xdcca00d nop
++0xdcca00e mov rax,[rbp+0B8h]
++0xdcca015 lea rsi,[rax+30h]
++0xdcca019 mov rdx,[rax+28h]
++0xdcca01d mov r8b,[rax+3Eh]
++0xdcca021 movss xmm3,[rax+38h]
++0xdcca026 mov al,[rax+3Fh]
++0xdcca029 mov [rsp+20h],al
++0xdcca02d mov rcx,rsi
++0xdcca030 call +0x31cadc4
++0xdcca035 nop
++0xdcca036 mov rcx,rsi
++0xdcca039 call +0x3c490
++0xdcca03e nop
++0xdcca03f mov rax,[rbp+0B8h]
++0xdcca046 mov byte ptr [rax+3Ch],1
++0xdcca04a or dword ptr [rbp-50h],0FFFFFFFFh
++0xdcca04e mov rcx,[rbp+0B0h]
++0xdcca055 call +0x6d80630
++0xdcca05a nop
++0xdcca05b mov rax,[rbp+0B8h]
++0xdcca062 mov byte ptr [rax+40h],0
++0xdcca066 mov rdx,[rax+20h]
++0xdcca06a lea rcx,[rbp+30h]
++0xdcca06e lea r8,[rbp-50h]
++0xdcca072 call +0x5f848b0
++0xdcca077 nop
++0xdcca078 mov rax,[rbp+0B8h]
++0xdcca07f mov byte ptr [rax+40h],0
++0xdcca083 lea rcx,[rbp+30h]
++0xdcca087 call +0xdc690ce
++0xdcca08c nop
++0xdcca08d mov rax,[rbp+0B8h]
++0xdcca094 mov byte ptr [rax+41h],1
++0xdcca098 xor eax,eax
++0xdcca09a add rsp,148h
++0xdcca0a1 pop rsi
++0xdcca0a2 pop rbp
++0xdcca0a3 ret
+```
+
+The remaining instructions in the supplied function are exceptional-state branches ending in UD2. The normal state copies the captured f32 from +0x18 to +0x38 and later loads it into XMM3 for 0x31cadc4, along with context/identifier-like arguments in RCX/RDX, a byte in R8 and another byte on the stack. The exact meanings of these non-float arguments are not established. A comparison with zero gates a preceding conditional path; no upper bound arithmetic is visible in this method. The callee is not yet identified as the engine setter. The float flow is statically traced, not dynamically measured at this new boundary.
+
+### User conversion
+
+Bounds: [0xdc7a4a9, 0xdc7a52c). Same allocation and copying pattern as stream conversion.
+
+```asm
++0xdc7a4a9 push rbp
++0xdc7a4aa push r14
++0xdc7a4ac push rsi
++0xdc7a4ad push rdi
++0xdc7a4ae push rbx
++0xdc7a4af sub rsp,0B0h
++0xdc7a4b6 lea rbp,[rsp+80h]
++0xdc7a4be mov qword ptr [rbp+28h],0FFFFFFFFFFFFFFFEh
++0xdc7a4c6 mov r14,r8
++0xdc7a4c9 mov [rbp+20h],rdx
++0xdc7a4cd mov rbx,rcx
++0xdc7a4d0 push 8
++0xdc7a4d2 pop rcx
++0xdc7a4d3 push 48h
++0xdc7a4d5 pop rdx
++0xdc7a4d6 call +0x127dd0
++0xdc7a4db nop
++0xdc7a4dc push 48h
++0xdc7a4de pop rcx
++0xdc7a4df mov rdi,rax
++0xdc7a4e2 mov rsi,[rbp+20h]
++0xdc7a4e6 rep movsb [rdi],[rsi]
++0xdc7a4e8 lea r8,[module+0x16bffbf0]
++0xdc7a4ef lea rsi,[rbp-18h]
++0xdc7a4f3 mov rcx,rsi
++0xdc7a4f6 mov rdx,rax
++0xdc7a4f9 call +0x400b9b5
++0xdc7a4fe lea rdi,[rbp-58h]
++0xdc7a502 mov rcx,rdi
++0xdc7a505 mov rdx,rsi
++0xdc7a508 call +0xb03cc12
++0xdc7a50d mov rcx,rbx
++0xdc7a510 mov rdx,rdi
++0xdc7a513 mov r8,r14
++0xdc7a516 call +0xb0144b3
++0xdc7a51b mov rax,rbx
++0xdc7a51e add rsp,0B0h
++0xdc7a525 pop rbx
++0xdc7a526 pop rdi
++0xdc7a527 pop rsi
++0xdc7a528 pop r14
++0xdc7a52a pop rbp
++0xdc7a52b ret
+```
+
+The only semantic difference visible from the stream conversion is the static metadata pointer, now 0x16bffbf0. Read its first four words to identify the user operation method; do not assume the method pointer before reading.
+
 ## Next inspection
 
-- Inspect candidate stream method 0xdcc9f50, preferably function bounds plus initial 180 instructions (if larger, locate relevant calls and state/argument accesses).
-- Inspect user conversion 0xdc7a4a9 to recover its corresponding object metadata and method pointer.
-- Compare execution bodies rather than follow more generic allocation or scheduling helpers.
-- No new dynamic trace, engine clamp determination, or runtime patch in this step.
+- Read 32 bytes at 0x16bffbf0 (user candidate vtable).
+- Disassemble 0x31cadc4, which receives the stream volume as f32 in XMM3.
+- Identify the user operation method from its table, then compare the actual downstream setters.
+- Only use typed diagnostic traces after confirming relevant signatures and ABI. The integer-register-only observation hook does not expose XMM3.
+- No new dynamic measurement or code change. Effective audio boost and any downstream clamp remain unverified.

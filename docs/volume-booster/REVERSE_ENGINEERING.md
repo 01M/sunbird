@@ -41,7 +41,8 @@ Constants recovered: 100, 1, 2.8, -1, 6, 20, 10. Formula matches dynamic observa
 | 0x32ae03b | Disassembled helper; copies argument into larger structure at +8 |
 | 0x32b5f11 | User thunk, loads shared metadata and jumps to 0xdc7f7e3 |
 | 0xdc7f7e3 | User dispatch, calls 0xdc7a4a9 then shared 0xb00ae51 |
-| 0xdc7a4a9 | User conversion, next inspection |
+| 0xdc7a4a9 | User conversion, copies 72 bytes and supplies metadata 0x16bffbf0 |
+| 0x16bffbf0 | Candidate user operation vtable, not yet read |
 | 0xdba24a0 | Poll for observed 544-byte future; mostly state handling |
 | 0x4b32716 | Nested poll candidate; not proven engine boundary |
 
@@ -62,7 +63,9 @@ The constructor receives the 24-byte argument through R8 and copies it. The f32 
 | 0xdc7c42d | Copies 72-byte structure; passes candidate metadata 0x16c00190 to 0x400b9b5 |
 | 0xb00ae51 | Shared user/stream helper; copies 120 bytes, calls 0x406b0 and 0xb00a6e5 |
 | 0x16c00190 | Candidate stream trait vtable: drop 0xdc6c380, size 72, align 8, method 0xdcc9f50 |
-| 0xdcc9f50 | Candidate operation method, next inspection |
+| 0xdcc9f50 | Stream async state machine; copies f32 from +0x18 to +0x38 |
+| 0xdcca030 | Calls 0x31cadc4 with volume in XMM3 |
+| 0x31cadc4 | Candidate downstream stream setter, not yet inspected |
 
 Source file recovered: discord-desktop-voice/src/voice/stream_volume.rs. Stream constructor passes the 24-byte argument to its helper; volume at +0x10 moves to +0x18 in the copied structure. Measured stream helper argument matches forward output up to 323.5937. Queue functions store and copy f32 unchanged in the analyzed branches, but the complete queue-to-engine path is not dynamically confirmed.
 
