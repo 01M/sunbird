@@ -127,3 +127,23 @@ Developer armed the probe and selected UI 400. Exact new events:
 ```
 
 Probe cancellation reported success (does not undo a submitted command). The hook modified one command at the handoff; two subsequent stock commands followed. They may supersede the modified command downstream; actual receiver application and timing are not measured. No listening outcome, final engine acceptance, or manual stock restoration was reported in this message. This confirms the duplicate-command confounder, not audible amplification.
+
+## v6 bounded burst — runtime result
+
+Developer reported successful v6 activation with all four diagnostic flags true. Exact numeric journal:
+
+```text
+audio command probe: true (done; modified 3; burst timeout)
+#0001 inverse: 131.8257 -> 140.0000
+#0002 forward: 400.0000 -> 794.3282
+#0003 user operation: 794.3282
+#0004 forward: 400.0000 -> 794.3282
+#0005 user operation: 794.3282
+#0006 audio probe: 200.0000 -> 400.0000
+#0007 audio probe: 200.0000 -> 400.0000
+#0008 forward: 400.0000 -> 794.3282
+#0009 user operation: 794.3282
+#0010 audio probe: 200.0000 -> 400.0000
+```
+
+All three observed duplicate commands were modified at the handoff; no later stock command is present in the supplied journal. The burst terminated with the expected timeout and count. This confirms v6 runtime behavior and successful build/installation, but not final engine receipt, durable gain or actual acoustic amplification. No subjective listening outcome or manual stock restoration was reported. The expiry does not send a restoration command. Next establish actual output change using the same source, comparing with stock 200 internal units, then explicitly restore the previous volume. No new code change or claim of unit-test execution.
