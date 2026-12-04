@@ -144,3 +144,8 @@ v7 negative. Add scoped pass-through receiver input (sixth f32) and first post-c
 - [x] Live fourth cap 4.0 verified; downstream leaf and second caller located. Independent anchor results insufficient to prove PCM processing.
 - [ ] Build separate minimal mode and require both hooks ready. Confirm ordinary 100/200 update events, compare 4x substitution at stock 200 with same source, observe selected replay/ordinary overwrite. No extra cap patches.
 - [ ] If no audible increase despite direct update, check second multiplier/effective field consumers and controlled loopback RMS, not another speculative upstream patch. If success, simplify architecture and investigate persistent per-target identity/state.
+
+## v13 checkpoint
+
+- [x] v12 both call-site hooks working on build 2383; direct 4x setter inputs observed; subjective first increase, repeated tests confounded by timer/stock writes.
+- [ ] Verify v13 build and repeated stock/boost A/B (199 -> 200 per mode switch). Compare consistent quiet source, inspect full journal and replay. No timers in minimal mode. If unclear, measure loopback RMS; if negative despite verified updates, inspect effective coefficient fields/consumers. No additional caps.

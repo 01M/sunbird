@@ -639,14 +639,43 @@ type ParticipantGain = unsafe extern "C" fn(*mut u8, f32);
 static MINIMAL_UPDATE: OnceLock<ParticipantGain> = OnceLock::new();
 static MINIMAL_REPLAY: OnceLock<ParticipantGain> = OnceLock::new();
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MinimalMode {
+   Stock,
+   Boost,
+   Half,
+   Zero,
+}
+
+impl MinimalMode {
+   fn name(self) -> &'static str {
+      match self {
+         Self::Stock => "stock",
+         Self::Boost => "boost",
+         Self::Half => "half",
+         Self::Zero => "zero",
+      }
+   }
+
+   fn replacement(self) -> Option<f32> {
+      match self {
+         Self::Stock => None,
+         Self::Boost => Some(4.0),
+         Self::Half => Some(0.5),
+         Self::Zero => Some(0.0),
+      }
+   }
+}
+
 struct MinimalState {
-   probe: Probe,
+   mode: MinimalMode,
+   modified: u64,
    // Ephemeral address equality only. Never dereference a retained address
    // or export it. Not a stable identity; controlled single-target test.
    target: Option<usize>,
 }
 static MINIMAL: Mutex<MinimalState> = Mutex::new(MinimalState {
-   probe: Probe::Idle, target: None,
+   mode: MinimalMode::Stock, modified: 0, target: None,
 });
 
 fn minimal_ready() -> bool {
@@ -676,17 +705,22 @@ fn install_minimal(image: &Image<'static>, index_image: &Image<'_>) {
    log::info!("volume minimal: ready; stock UI and caps retained");
 }
 
-fn minimal_replacement(state: &mut MinimalState, now: Instant, context: usize, input: f32) -> f32 {
-   state.probe.expire(now);
-   if context == 0 { return input; }
-   if matches!(state.probe, Probe::Armed { .. }) && (1.99..=2.0).contains(&input) {
-      state.target = Some(context);
-   }
+fn minimal_replacement(state: &mut MinimalState, context: usize, input: f32) -> f32 {
+   // No timer. Only near-stock maximum updates may select a context.
+   // Preserve all lower values, mute, invalid inputs and other contexts.
+   let Some(output) = state.mode.replacement() else { return input };
+   if context == 0 || !(1.99..=2.0).contains(&input) { return input; }
+   if state.target.is_none() { state.target = Some(context); }
    if state.target != Some(context) { return input; }
-   // Reuse bounded state machine, translating only normal stock maximum.
-   // 200 is a probe sentinel, not a gain in this method.
-   let token = if (1.99..=2.0).contains(&input) { STOCK } else { f32::NAN };
-   state.probe.apply(now, token).unwrap_or(input)
+   state.modified = state.modified.saturating_add(1);
+   output
+}
+
+fn minimal_status(state: &MinimalState) -> String {
+   format!("mode: {}; target: {}; modified: {}; no timeout",
+      state.mode.name(),
+      if state.target.is_some() { "selected" } else { "not selected" },
+      state.modified)
 }
 
 extern "C" fn minimal_update(context: *mut u8, input: f32) {
@@ -698,7 +732,7 @@ extern "C" fn minimal_update(context: *mut u8, input: f32) {
    let sent = {
       let mut state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
       if ENABLED.load(Ordering::Acquire) {
-         minimal_replacement(&mut state,Instant::now(),context as usize,input)
+         minimal_replacement(&mut state,context as usize,input)
       } else { input }
    };
    record("participant update",input,Some(sent));
@@ -726,18 +760,18 @@ fn minimal_report(enabled: bool) -> String {
    if !enabled {
       ENABLED.store(false,Ordering::Release);
       let mut state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
-      state.probe = Probe::Idle;
+      state.mode = MinimalMode::Stock;
       state.target = None;
-      return "minimal disabled; restore ordinary volume manually".to_owned();
+      state.modified = 0;
+      return "minimal disabled; reapply ordinary slider value to restore gain".to_owned();
    }
    let mut trace = TRACE.lock().unwrap_or_else(|e| e.into_inner());
    if !ENABLED.swap(true,Ordering::AcqRel) { trace.clear(); }
    let status = {
-      let mut state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
-      state.probe.expire(Instant::now());
-      state.probe.describe()
+      let state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
+      minimal_status(&state)
    };
-   let mut report = format!("minimal v12: stock UI 200; no cap patches\nparticipant update trace: true\nparticipant replay trace: true\nparticipant probe: {status}\n");
+   let mut report = format!("minimal v13: stock UI 200; no cap patches\nparticipant update trace: true\nparticipant replay trace: true\nparticipant {status}\n");
    for t in trace.iter() {
       match t.output {
          Some(out) => report.push_str(&format!("#{:04} {}: {:.4} -> {:.4}\n",t.seq,t.stage,t.input,out)),
@@ -750,47 +784,84 @@ fn minimal_report(enabled: bool) -> String {
 fn minimal_action(action: String) -> String {
    if !minimal_ready() { return "unavailable: minimal hooks not ready".to_owned(); }
    let mut state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
-   let now = Instant::now();
-   state.probe.expire(now);
    match action.as_str() {
-      "status" => state.probe.describe(),
-      "cancel" => {
-         state.probe = Probe::Idle;
-         state.target = None;
-         "participant probe cancelled; restore ordinary volume manually".to_owned()
+      "status" => minimal_status(&state),
+      "stock" | "cancel" => {
+         state.mode = MinimalMode::Stock;
+         state.modified = 0;
+         if action == "cancel" { state.target = None; }
+         format!("{}; reapply 199 -> 200 to restore ordinary gain", minimal_status(&state))
       }
-      "clear" if !matches!(state.probe, Probe::Armed { .. } | Probe::Burst { .. }) => {
+      "clear" => {
+         // Clear journal only, not selection or mode. Never take TRACE
+         // while holding MINIMAL (minimal_report takes the reverse order).
          drop(state);
          TRACE.lock().unwrap_or_else(|e| e.into_inner()).clear();
-         "participant trace cleared".to_owned()
+         "participant trace cleared; mode unchanged".to_owned()
       }
-      "arm" | "arm-half" | "arm-zero" if ENABLED.load(Ordering::Acquire) => {
-         if matches!(state.probe, Probe::Armed { .. } | Probe::Burst { .. }) {
-            return "cancel before rearming".to_owned();
-         }
-         let output = match action.as_str() { "arm-half" => 0.5, "arm-zero" => 0.0, _ => 4.0 };
-         state.target = None;
-         state.probe = Probe::Armed { until: now + ARM_WINDOW, output };
-         format!("minimal v12 armed; stock maximum -> {output}; 15s arm, 2s burst; single target only")
+      "boost" | "half" | "zero" | "arm" | "arm-half" | "arm-zero"
+         if ENABLED.load(Ordering::Acquire) => {
+         state.mode = match action.as_str() {
+            "half" | "arm-half" => MinimalMode::Half,
+            "zero" | "arm-zero" => MinimalMode::Zero,
+            _ => MinimalMode::Boost,
+         };
+         state.modified = 0;
+         format!("{}; reapply 199 -> 200; single target only; cancel before leaving call",
+            minimal_status(&state))
       }
-      _ => "enable volumeBoostTest first; use arm, arm-half, arm-zero, cancel, clear or status".to_owned(),
+      _ => "enable volumeBoostTest first; use stock, boost, half, zero, cancel, clear or status".to_owned(),
    }
 }
 
 #[cfg(test)]
 mod minimal_tests {
    use super::*;
+
+   fn state() -> MinimalState {
+      MinimalState { mode: MinimalMode::Boost, modified: 0, target: None }
+   }
+
    #[test]
-   fn bounded_selected_context_only() {
-      let now = Instant::now();
-      let mut state = MinimalState {
-         probe: Probe::Armed { until: now + ARM_WINDOW, output: 4.0 },
-         target: None,
-      };
-      assert_eq!(minimal_replacement(&mut state,now,1,1.0),1.0);
-      assert_eq!(minimal_replacement(&mut state,now,1,1.995262),4.0);
-      assert_eq!(minimal_replacement(&mut state,now,2,2.0),2.0);
-      assert_eq!(minimal_replacement(&mut state,now,1,2.0),4.0);
-      assert_eq!(minimal_replacement(&mut state,now+BURST_WINDOW,1,2.0),2.0);
+   fn persistent_selected_context_and_stock_values() {
+      let mut s = state();
+      assert_eq!(minimal_replacement(&mut s,1,1.0),1.0);
+      assert_eq!(s.target,None);
+      assert_eq!(minimal_replacement(&mut s,1,1.995262),4.0);
+      assert_eq!(s.target,Some(1));
+      assert_eq!(minimal_replacement(&mut s,2,2.0),2.0);
+      for _ in 0..100 {
+         assert_eq!(minimal_replacement(&mut s,1,1.9815),1.9815);
+         assert_eq!(minimal_replacement(&mut s,1,1.995262),4.0);
+      }
+      assert_eq!(s.modified,101);
+   }
+
+   #[test]
+   fn mode_switch_and_reselection() {
+      let mut s = state();
+      assert_eq!(minimal_replacement(&mut s,1,2.0),4.0);
+      s.mode = MinimalMode::Stock;
+      assert_eq!(minimal_replacement(&mut s,1,2.0),2.0);
+      s.mode = MinimalMode::Half;
+      assert_eq!(minimal_replacement(&mut s,1,2.0),0.5);
+      s.mode = MinimalMode::Zero;
+      assert_eq!(minimal_replacement(&mut s,1,2.0),0.0);
+      assert_eq!(minimal_replacement(&mut s,2,2.0),2.0);
+      s.target = None;
+      s.mode = MinimalMode::Boost;
+      assert_eq!(minimal_replacement(&mut s,2,2.0),4.0);
+      assert_eq!(minimal_replacement(&mut s,1,2.0),2.0);
+   }
+
+   #[test]
+   fn invalid_and_null_inputs_pass_through() {
+      let mut s = state();
+      assert_eq!(minimal_replacement(&mut s,0,2.0),2.0);
+      assert!(minimal_replacement(&mut s,1,f32::NAN).is_nan());
+      assert_eq!(minimal_replacement(&mut s,1,f32::INFINITY),f32::INFINITY);
+      assert_eq!(minimal_replacement(&mut s,1,0.0),0.0);
+      assert_eq!(s.target,None);
+      assert_eq!(s.modified,0);
    }
 }
