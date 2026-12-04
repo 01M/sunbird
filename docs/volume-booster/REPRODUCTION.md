@@ -159,3 +159,7 @@ Run `pwsh -NoProfile -File .\scripts\volume-engine-consumer-capture.ps1` in exis
 ## Focused engine dispatch capture
 
 Run `pwsh -NoProfile -File .\scripts\volume-engine-dispatch-capture.ps1` in existing v10. Verifies three known call sites, reads 0xb5c4380 and 0xb5accf0 (up to 12000 instructions each), candidate relative jump tables (up to 64 entries, may include adjacent tables; confirm actual bounds), scalar constant candidates and refs. Output volume-engine-dispatch-capture.json. No hooks, rebuild, gain change or audio recording. Source reviewed, not Windows-tested. Tables may use other encodings or exceed cap; indirect targets not resolved automatically.
+
+## Participant dispatcher capture
+
+Run `pwsh -NoProfile -File .\scripts\volume-participant-dispatch-capture.ps1` in existing v10. Checks common wrapper and nested handoff call targets. Reads 0xfae7210 up to 22000 instructions, tables/constant candidates and bounded static control-flow windows at candidate indices 7/11 (120 instructions each), optionally captures up to eight unique direct float-nearby callees within a 30000-instruction overall budget. Saves volume-participant-dispatch-capture.json. Candidate path selection is heuristic, linear context can include adjacent blocks, no claim of actual dispatch index or dynamic execution; Windows execution unverified. No hooks, rebuild, gain change or audio recording.

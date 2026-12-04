@@ -1601,3 +1601,7 @@ Rare displacement scans (not capped) suggest complementary queue functions near 
 ## Actual engine command dispatch candidates
 
 0xfb79490 -> 0xb5c2f40 (site 0xfb7975e). 0xb5c2f40 copies record then invokes 0xb5c4380 with RCX=context, RDX=record, R8 and R9 time-like metadata; both first and subsequent commands go there. Alternate 0xb5accf0 receives 0x1a8 command from shutdown/drain route 0xb5bf030. Inspect both bodies and jump table candidates, specifically trace known outer tag 0x8000000000000002 / inner 0x0b SetParticipantGain and f32 field +0x28. Do not equate transport completion with audio gain application.
+
+## Connection-specific command routing
+
+0xb5accf0 normal processing table 0x168471d8 index 2 -> 0xb5aff6f -> matching connection branch 0xb5b6535 -> call 0xfae7210 at 0xb5b65e6. Nested record begins at original command+8, length 0x120; original gain field +0x28 corresponds to nested +0x20. RDX is selected connection object, R8 nested record, RCX output, R9 engine context. No float arithmetic on this route. State-dependent alternate outer table is a cleanup route. Follow internal discriminator 0x0b in connection dispatcher, not unrelated outer result-table cases. Candidate index 7 (name-table normalization) or 11 (raw tag) are hypotheses only.
