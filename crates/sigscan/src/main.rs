@@ -59,7 +59,7 @@ use phoenix_sigs::{
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check | strings <text> | refs <addr> [end] | dis <addr> \
-                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate | volume-command-census | volume-command-detail]";
+                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate | volume-command-census | volume-command-detail | volume-command-path]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -101,6 +101,13 @@ fn main() -> misstep::Result<()> {
          };
          let ix = Index::new(image, isa_of(image, parsed.machine()));
          check(image, &ix, family, parsed.machine(), macho)
+      },
+      Some("volume-command-path") => {
+         if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
+            || image.pointer_width != 8 {
+            return Err(misstep::Report::msg("volume-command-path requires Windows x64 PE"));
+         }
+         tools.volume_command_path()
       },
       Some("volume-command-detail") => {
          if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
@@ -1242,6 +1249,135 @@ impl Tools<'_> {
          for load in loads.iter().take(16) { self.print_site(load); }
       }
       println!("End detail. Static evidence only; JSON fields, locality and first-poll completion still require review.");
+      Ok(())
+   }
+
+   /// Reference-build offline evidence. Capture the explicit handler even
+   /// if it has no unwind entry, and the complementary getter's future.
+   fn volume_command_path(&self) -> misstep::Result<()> {
+      use std::collections::BTreeSet;
+      let fail=|why:&str| misstep::Report::msg(why.to_owned());
+      let at=|rva:usize| self.base+rva;
+      let setter=at(0xafb3e30);
+      let user=at(0xa769415);
+      let volume=at(0xa77250e);
+      let call=|site:usize| -> Option<usize> {
+         let bytes=self.image.read(site,5)?;
+         if bytes[0]!=0xe8 {return None;}
+         x86::call_target(self.image,bytes,site).map(|(_,target)|target)
+      };
+      for (poll, user_call, volume_call, setter_call, user_str, volume_str) in [
+         (0xa4e88b0,0xa4e88fd,0xa4e8927,0xa4e899f,0x17013415,0x170148a1),
+         (0xa91a9a0,0xa91a9ed,0xa91aa17,0xa91aa8f,0x1706b7a3,0x1706a3c2),
+      ] {
+         if self.image.function_bounds(at(poll))!=Some((at(poll),at(poll)+300)
+         ) || call(at(user_call))!=Some(user)
+            || call(at(volume_call))!=Some(volume)
+            || call(at(setter_call))!=Some(setter)
+            || self.image.read(at(user_str),7)!=Some(b"user_id".as_slice())
+            || self.image.read(at(volume_str),6)!=Some(b"volume".as_slice())
+         {
+            return Err(fail("reference poll or call/field anchors differ"));
+         }
+      }
+      println!("volume-command-path revision 1; reference PE; static only");
+      let capture=|root:usize, label:&str| -> Option<Vec<x86::Line>> {
+         if !self.image.is_code(root) {
+            println!("MISS {label}: target is not code");
+            return None;
+         }
+         let bounds=self.image.function_bounds(root);
+         let exact=bounds.filter(|&(start,end)|start==root && end>start && end-start<=65536);
+         let size=exact.map(|(start,end)|end-start).unwrap_or_else(|| {
+            let available=self.image.segments.iter().find(|seg|seg.contains(root))
+               .map_or(0,|seg|seg.addr+seg.bytes.len()-root);
+            bounds.filter(|&(_,end)|end>root).map_or(available,|(_,end)|available.min(end-root)).min(512)
+         });
+         if size==0 {println!("MISS {label}: no bounded bytes");return None;}
+         let bytes=self.image.read(root,size)?;
+         let lines=x86::disasm(bytes,root,if exact.is_some(){size}else{128});
+         println!("{label}: {} bounds={bounds:x?} capture_bytes={size} decoded={} complete={}",
+            self.at(root),lines.len(),exact.is_some_and(|(_,end)|lines.last().is_some_and(|l|l.addr+l.len==end)));
+         if exact.is_none() {
+            println!("   UNBOUNDED ENTRY PREVIEW: may include neighboring code; no inferred function end.");
+         }
+         for line in &lines {
+            println!("   {}  {}",self.at(line.addr),line.text);
+         }
+         let data:BTreeSet<_>=lines.iter().filter_map(|l|l.target)
+            .filter(|&t|t>=self.base && !self.image.is_code(t)).collect();
+         println!("Data references: {} (at most 48)",data.len());
+         for target in data.into_iter().take(48) {
+            if let Some(bytes)=self.image.read(target,64).or_else(||self.image.read(target,8)) {
+               let ascii:String=bytes.iter().map(|&b|if b.is_ascii_graphic()||b==b' ' {char::from(b)}else{'.'}).collect();
+               println!("   {} raw {:02x?} ascii {:?}",self.at(target),bytes,ascii);
+            }
+         }
+         println!("Direct call candidates:");
+         for line in &lines {
+            if let Some((_,target))=self.image.read(line.addr,line.len)
+               .and_then(|bytes|x86::call_target(self.image,bytes,line.addr))
+               .filter(|&(_,t)|self.image.is_code(t)) {
+               println!("   {} -> {} bounds={:x?}",self.at(line.addr),self.at(target),self.image.function_bounds(target));
+            }
+         }
+         Some(lines)
+      };
+      let mut seen=BTreeSet::new();
+      for (root,label) in [(user,"user_id parser"),(volume,"volume parser"),(setter,"shared volume handler")] {
+         let mut target=root;
+         for depth in 0..=3 {
+            if !seen.insert(target) {break;}
+            let Some(lines)=capture(target,label) else {break;};
+            // Follow only a decoded direct/slot jump at entry. Do not
+            // traverse calls discovered in unbounded previews.
+            let Some(first)=lines.first() else {break;};
+            let next=self.image.read(first.addr,first.len)
+               .and_then(|bytes|x86::jump_target(self.image,bytes,first.addr))
+               .filter(|&t|self.image.is_code(t));
+            let Some(next)=next else {break;};
+            println!("Entry jump {depth}: {} -> {}",self.at(target),self.at(next));
+            if depth==3 {println!("Entry jump depth capped");break;}
+            target=next;
+         }
+      }
+      for (row,entry) in [(0x1705ab78,0xa6c97f0),(0x170ad048,0xab1e090)] {
+         let row=at(row);
+         let entry=at(entry);
+         let ptr=self.image.read_usize(row).ok_or_else(||fail("getter name pointer"))?;
+         if self.image.read_usize(row+8)!=Some(b"local_volume".len())
+            || self.image.read(ptr,b"local_volume".len())!=Some(b"local_volume".as_slice())
+            || self.image.read_usize(row+16)!=Some(entry) {
+            return Err(fail("getter registry row differs"));
+         }
+         let (start,end)=self.image.function_bounds(entry).ok_or_else(||fail("getter entry bounds"))?;
+         if start!=entry || end<=start || end-start>1024 {return Err(fail("getter entry size differs"));}
+         let lines=capture(entry,"local_volume constructor").ok_or_else(||fail("getter entry capture"))?;
+         let mut candidates=BTreeSet::new();
+         for line in &lines {
+            if self.image.read(line.addr,3)!=Some(&[0x48,0x8d,0x15]) {continue;}
+            let Some(table)=line.target else {continue;};
+            if self.image.is_code(table) {continue;}
+            let (Some(size),Some(align),Some(poll))=(self.image.read_usize(table+8),
+               self.image.read_usize(table+16),self.image.read_usize(table+24)) else {continue;};
+            if !(1..=4096).contains(&size)||!align.is_power_of_two()||align>64
+               || !self.image.is_code(poll)
+               || !self.image.function_bounds(poll).is_some_and(|(start,end)|start==poll&&end>start&&end-start<=65536) {
+               continue;
+            }
+            println!("Getter future candidate {} size={size:#x} align={align} poll {}",self.at(table),self.at(poll));
+            candidates.insert((table,poll));
+         }
+         if candidates.len()!=1 {
+            println!("MISS unique getter vtable: {} candidates",candidates.len());
+            continue;
+         }
+         let (_,poll)=*candidates.iter().next().expect("unique candidate");
+         if seen.insert(poll) {
+            let _=capture(poll,"local_volume poll");
+         }
+      }
+      println!("End path capture. No requests executed. Bounds, JSON scalar types, units, account and reapply semantics need review.");
       Ok(())
    }
 
