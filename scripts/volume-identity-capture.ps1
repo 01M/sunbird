@@ -69,23 +69,35 @@ function Peek-Bytes($e,[int]$index){
     try{return ,([byte[]]($e.peek[$index].Trim() -split '\s+' | ForEach-Object {[Convert]::ToByte($_,16)}))}
     catch{return ,([byte[]]@())}
 }
+# Equality aliases for captured content, distinct from address/word aliases.
+# Do not read from retained heap addresses: use entry-time snapshots only.
+function Peek-Aliases($e,[int]$index){
+    $b=Peek-Bytes $e $index
+    if($b.Length -lt 8){return $null}
+    $w0=Word-Alias ([BitConverter]::ToUInt64($b,0).ToString('x16'))
+    $w1=if($b.Length -ge 16){Word-Alias ([BitConverter]::ToUInt64($b,8).ToString('x16'))}else{$null}
+    return @{first=$w0;second=$w1}
+}
 $phases=@(
-    @{name='A1';instruction='Participant A: click volume from 100% to 150% once.'},
-    @{name='B1';instruction='Participant B: click volume from 100% to 150% once.'},
-    @{name='A2';instruction='Participant A: click volume from 150% to 100% once.'},
-    @{name='B2';instruction='Participant B: click volume from 150% to 100% once.'}
+    @{name='A1';instruction='Участник A (первый человек): немного измени его громкость.'},
+    @{name='B1';instruction='Участник B (ДРУГОЙ человек): немного измени его громкость.'},
+    @{name='A2';instruction='Снова участник A (тот же, что в A1): измени его громкость.'},
+    @{name='B2';instruction='Снова участник B (тот же, что в B1): измени его громкость.'}
 )
+Write-Host 'Выбери двух разных участников одного звонка. Запомни, кто A и кто B. Исходная громкость и точные проценты не важны.'
 $results=[System.Collections.Generic.List[object]]::new()
-$output=Join-Path (Get-Location) 'volume-identity-capture.json'
+$output=Join-Path (Get-Location) 'volume-identity-capture-v2.json'
 function Save-Report {
     [ordered]@{
-        build=2383;mode='stock';phases=$results.ToArray()
-        limitations='Aliases represent exact 64-bit equality only, not semantic identity. Generic observer peeks only first 16 bytes, not complete participant keys. Phase labels are user-controlled, unrelated asynchronous events may appear. Deduplication may suppress identical fresh events; event ring and hook caps may omit hits. No final leaf correlation or reconnect proof. Temporary observer hooks record raw snapshots locally; report exports aliases only.'
+        build=2383;revision=2;mode='stock';phases=$results.ToArray()
+        limitations='Aliases represent exact 64-bit equality only, not semantic identity. Generic observer peeks only first 16 bytes, not complete participant keys. Peek aliases describe only existing 8-byte chunks, not decoded IDs; pointer equality is not identity. Phase labels are user-controlled, unrelated asynchronous events may appear. Deduplication may suppress identical fresh events; event ring and hook caps may omit hits. No final leaf correlation or reconnect proof. Temporary observer hooks record raw snapshots locally; report exports aliases only.'
     } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
     Move-Item -LiteralPath "$output.tmp" -Destination $output -Force
 }
 foreach($phase in $phases){
-    [void](Read-Host "Prepare $($phase.name): select the correct participant and open volume menu. Press Enter BEFORE changing volume")
+    Write-Host ""
+    Write-Host "Следующая фаза: $($phase.name) — $($phase.instruction)"
+    [void](Read-Host 'Нажми Enter здесь для начала записи. Только потом переходи в Discord')
     if(@(Get-Hooks | Where-Object at -in $targets).Count){throw 'Existing target hook found; do not remove another observer.'}
     $ids=@{}
     $seen=[System.Collections.Generic.HashSet[string]]::new()
@@ -100,8 +112,9 @@ foreach($phase in $phases){
     }
     try {
         foreach($at in $targets){$ids[$at]=(Invoke-NativeJson "({id:phoenix.native.hook('$at',64)})").id}
-        Write-Host "NOW $($phase.instruction)"
-        [void](Read-Host 'After the single click and a short pause, press Enter')
+        Write-Host "ЗАПИСЬ ИДЁТ: $($phase.instruction)"
+        Write-Host 'Открой меню нужного человека, немного сдвинь ползунок. Любое новое значение. Других участников не трогай.'
+        [void](Read-Host 'Вернись в PowerShell и нажми Enter после изменения')
         # Snapshot while hooks remain installed, then take counts. No raw
         # event content is printed or stored to the report.
         foreach($e in (Get-Snapshot)){
@@ -111,9 +124,9 @@ foreach($phase in $phases){
                 if($e.caller -notin @('+0x59cc243','+0x59cc957')){continue}
                 $bytes=Peek-Bytes $e 3
                 $v=if($bytes.Length -ge 4){[BitConverter]::ToSingle($bytes,0)}else{[float]::NaN}
-                $events.Add(@{stage='native-map';kind=if($e.caller -eq '+0x59cc243'){'default'}else{'stream'};key=(Word-Alias $e.args[1]);value=if([float]::IsFinite($v)){$v}else{$null}})
+                $events.Add(@{stage='native-map';kind=if($e.caller -eq '+0x59cc243'){'default'}else{'stream'};key=(Word-Alias $e.args[1]);keyPeek=(Peek-Aliases $e 1);value=if([float]::IsFinite($v)){$v}else{$null}})
             } elseif($e.at -eq '+0x86b2a10'){
-                $events.Add(@{stage='gain-constructor';word1=(Word-Alias $e.args[1]);word2=(Word-Alias $e.args[2])})
+                $events.Add(@{stage='gain-constructor';word1=(Word-Alias $e.args[1]);word2=(Word-Alias $e.args[2]);word1Peek=(Peek-Aliases $e 1);word2Peek=(Peek-Aliases $e 2)})
             } elseif($e.at -eq '+0xfae7210'){
                 if($e.caller -ne '+0xb5b65eb'){continue}
                 $bytes=Peek-Bytes $e 2
@@ -134,7 +147,8 @@ foreach($phase in $phases){
     }
     $results.Add(@{phase=$phase.name;events=$events.ToArray();counts=$counts;cleanup=$cleanup.ToArray();error=$errorStage})
     Save-Report
-    Write-Host "$($phase.name): $($events.Count) sanitized observations"
+    Write-Host "$($phase.name): $($events.Count) записей без исходных идентификаторов"
+    if(-not @($events | Where-Object stage -eq 'native-map').Count){Write-Warning 'Нет наблюдений native-map в этой фазе. Продолжить можно, но фаза может оказаться неполной.'}
     if($errorStage -or @($cleanup | Where-Object { -not $_.removed }).Count){throw 'Capture or cleanup incomplete; stop and inspect report. Restart client if an observer remains.'}
 }
 Write-Host "Report: $output"

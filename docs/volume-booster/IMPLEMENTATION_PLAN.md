@@ -85,3 +85,5 @@ Windows 2383 then pinned 2498; verify binary hash, locator output, stack/argumen
 - [Our transport evidence](TRANSPORT.md), [test results](TEST_RESULTS.md), [fingerprint](BUILD_FINGERPRINT.md), [reproduction](REPRODUCTION.md)
 
 No new runtime code in this plan commit. Windows merged build, objective measurement and native identity semantics still pending.
+
+**Identity capture v1 checkpoint:** all hooks cleaned up, exact key words identical across phases; target distinction not established. Revision 2 uses Russian prompts, arbitrary volume changes, A/B/A/B target labels and aliases of existing pointer snapshots; static/dynamic key semantics still need proof. No gain changes.

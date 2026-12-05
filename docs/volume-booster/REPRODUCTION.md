@@ -187,3 +187,7 @@ Close client; rebuild minimal target with both compile-time env flags as in v12,
 ## v14 phase 1 — identity aliases (no rebuild)
 
 Use merged minimal v13, set stock/cancel, restore ordinary values. Two consenting participants A/B in one call; prepare both at 100%. Run scripts/volume-identity-capture.ps1, follow four prompts with one click each (A150, B150, A100, B100). Temporary generic entry observers for native map, gain constructor, participant dispatch, limit 64 each per phase. Report volume-identity-capture.json, equality aliases only, numeric volume and counts/cleanup. Raw argument snapshots remain in local DevTools event ring; do not share raw events. No direct leaf observation, no complete key proof from 16-byte peeks, no dynamic identity claim yet. Hooks change code temporarily, potential client crash, restart if cleanup fails. Source reviewed, not Windows-tested. No new DLL needed.
+
+### Identity capture revision 2 (supersedes exact-percent instructions)
+
+Two different people A/B, any initial volume. Start each phase in PowerShell, press Enter to arm, then open the correct user's menu in Discord and change volume slightly, return to PowerShell and press Enter. A, B, A, B. No required percentages, no opening menu before arming. Output volume-identity-capture-v2.json. Added aliases of existing observer peeks, no new read operations. Do not share raw event logs. Report if same target was used; no identity proof yet.

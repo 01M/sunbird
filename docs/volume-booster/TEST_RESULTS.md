@@ -265,3 +265,7 @@ Developer reports updated client launched and Ctrl+Shift+X opened DevTools. Both
 ## Gate 0 closed — verified fingerprint and unit tests
 
 Developer reports exact Discord.exe SHA-256 2A88FBC673A73937C3995C189B8127B3477AFEE468479BBF14D9C30D1E0A2945, matching build 2383 baseline. Windows GNU cargo test -p phoenix-runtime-desktop --lib minimal_tests --profile dev-fast: 3 passed, 0 failed, 36 filtered. All three named tests passed (invalid_and_null_inputs_pass_through, mode_switch_and_reselection, persistent_selected_context_and_stock_values). Combined with successful merged 0.6.9 A/B/A, gate 0 passed. No objective RMS claim or product identity proof.
+
+## Identity capture v1 — inconclusive
+
+Four phases A1/B1/A2/B2 completed with no errors, all twelve temporary hooks removed. Native-map/gain-constructor hit counts 3/3, 6/6, 29/29, 3/3; participant-dispatch total hits 18,21,47,12 (all tags, not volume counts). All exported map keys K004, constructor word2 and dispatcher firstKeyWord K002, connection K001. Constructor word1 changes in each recorded event. Developer reports confusing instructions and imprecise volume adjustments. No distinct target established; identical key words may be shared metadata, incomplete key representation or same target. Exact volume is irrelevant for identity. v2 simplifies prompts and aliases already-captured pointer peeks for map key and constructor words; no extra native reads or hooks. Cannot prove user identity from equal machine words alone. Windows execution pending.
