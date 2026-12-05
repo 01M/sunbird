@@ -59,7 +59,7 @@ use phoenix_sigs::{
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check | strings <text> | refs <addr> [end] | dis <addr> \
-                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check]";
+                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -101,6 +101,13 @@ fn main() -> misstep::Result<()> {
          };
          let ix = Index::new(image, isa_of(image, parsed.machine()));
          check(image, &ix, family, parsed.machine(), macho)
+      },
+      Some("volume-scope-capture") => {
+         if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
+            || image.pointer_width != 8 {
+            return Err(misstep::Report::msg("volume-scope-capture requires Windows x64 PE"));
+         }
+         tools.volume_scope_capture()
       },
       Some("volume-check") => {
          if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
@@ -837,6 +844,109 @@ impl Tools<'_> {
          }
       }
       println!("End volume-check. MISS and raw matches require review; no compatibility verdict.");
+   }
+
+   /// Build-2498 evidence capture, not a locator or runtime compatibility
+   /// verdict. Read the file only, and reject mismatched known call edges.
+   fn volume_scope_capture(&self) -> misstep::Result<()> {
+      let at = |rva: usize| self.base + rva;
+      let leaf = at(0xfc47640);
+      let update = at(0xcda71e9);
+      let replay = at(0xcda8e06);
+      let lookup = at(0xcda71d4);
+      let lookup_fn = at(0xfc9faf0);
+      let dispatch = at(0xcda4590);
+      let end = at(0xcdac9d3);
+      let call = |site: usize| -> Option<usize> {
+         let bytes = self.image.read(site, 5)?;
+         if bytes[0] != 0xe8 { return None; }
+         let delta = i32::from_le_bytes(bytes[1..5].try_into().ok()?);
+         site.checked_add(5)?.checked_add_signed(delta as isize)
+      };
+      let leaf_pattern = Pattern::new("0F 57 C0 F3 0F 5F C8 F3 0F 11 89 A0 02 00 00 F3 0F 59 89 A4 02 00 00 F3 0F 11 89 98 02 00 00 C3");
+      if self.image.scan(leaf_pattern).as_slice() != [leaf]
+         || call(update) != Some(leaf) || call(replay) != Some(leaf)
+         || call(lookup) != Some(lookup_fn)
+         || self.image.function_bounds(update) != Some((dispatch,end))
+         || self.image.function_bounds(replay) != Some((dispatch,end))
+         || self.image.function_bounds(lookup) != Some((dispatch,end))
+      {
+         return Err(misstep::Report::msg("2498 scope evidence differs; stop"));
+      }
+      println!("volume-scope-capture revision 1; image base {:#x}", self.base);
+      println!("Exact leaf and three call edges validated; no hooks or execution.");
+      let cap = at(0x12ae7ea0);
+      match self.image.read(cap,4).and_then(|b| <[u8;4]>::try_from(b).ok()) {
+         Some(bytes) => println!("Update cap literal: {} bits {:08x} value {:?}", self.at(cap), u32::from_le_bytes(bytes), f32::from_le_bytes(bytes)),
+         None => println!("MISS update cap literal"),
+      }
+      println!("Full dispatcher body ({} bytes):",end-dispatch);
+      // One byte per possible instruction is an upper bound for x86.
+      self.dis(dispatch,end-dispatch);
+      println!("Lookup function:");
+      if let Some((start,stop)) = self.image.function_bounds(lookup_fn) {
+         if start == lookup_fn && stop > start && stop-start <= 65536 {
+            self.dis(start,stop-start);
+         } else {
+            println!("MISS bounded lookup entry; showing first 100 instructions");
+            self.dis(lookup_fn,100);
+         }
+      } else {
+         println!("MISS lookup unwind bounds; showing first 100 instructions");
+         self.dis(lookup_fn,100);
+      }
+      println!("Dispatcher references:");
+      self.refs(dispatch,None);
+      let refs = x86::code_refs(self.image,dispatch..dispatch+1);
+      let direct: Vec<_> = refs.iter().filter(|r| call(r.line.addr)==Some(dispatch)).collect();
+      println!("Direct dispatcher calls: {} (showing at most 16 contexts)",direct.len());
+      for r in direct.into_iter().take(16) {
+         let site=r.line.addr;
+         println!("Caller context at {}",self.at(site));
+         let Some((start,stop))=self.image.function_bounds(site) else {
+            println!("MISS caller bounds"); continue;
+         };
+         println!("Caller bounds: {} .. {}",self.at(start),self.at(stop));
+         let Some(limit)=site.checked_add(5).map(|p| p.min(stop)) else { continue; };
+         let Some(size)=limit.checked_sub(start).filter(|n| *n>0 && *n<=262144) else {
+            println!("MISS bounded caller prefix"); continue;
+         };
+         let Some(bytes)=self.image.read(start,size) else {
+            println!("MISS caller bytes"); continue;
+         };
+         let lines=x86::disasm(bytes,start,size);
+         if lines.last().map(|l| l.addr)!=Some(site) {
+            println!("MISS linear decode did not reach exact call"); continue;
+         }
+         for line in lines.iter().skip(lines.len().saturating_sub(48)) {
+            println!("   {}  {}",self.at(line.addr),line.text);
+         }
+         if site+5<stop { self.dis(site+5,16); }
+      }
+      println!("Gain conversion / command candidate:");
+      if let Ok(site)=locate::volume_boost::locate_gain_conversion(self.image) {
+         if let Some((start,stop))=self.image.function_bounds(site) {
+            if stop>start && stop-start<=65536 { self.dis(start,stop-start); }
+         }
+         // The existing conversion locator proves an E9 tail at +24
+         // relative to the conversion CALL. Validate before decoding.
+         let jump=site+24;
+         if let Some(bytes)=self.image.read(jump,5) {
+            if bytes[0]==0xe9 {
+               let delta=i32::from_le_bytes(bytes[1..5].try_into().expect("five-byte jump"));
+               if let Some(target)=jump.checked_add(5).and_then(|p| p.checked_add_signed(delta as isize)) {
+                  println!("Conversion tail candidate: {}",self.at(target));
+                  if let Some((start,stop))=self.image.function_bounds(target) {
+                     if start==target && stop>start && stop-start<=65536 {
+                        self.dis(start,stop-start);
+                     } else { println!("MISS bounded command entry"); }
+                  } else { println!("MISS command bounds"); }
+               }
+            } else { println!("MISS conversion tail encoding"); }
+         }
+      }
+      println!("End capture; tag table, key layout, replay and ABI require review.");
+      Ok(())
    }
 
    fn at(&self, addr: usize) -> String {
