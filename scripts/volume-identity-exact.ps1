@@ -1,6 +1,9 @@
 # VolumeBooster research: build 2383 only. Temporary observation hooks only; no gain substitutions.
 [CmdletBinding()]
-param()
+param(
+    [ValidateSet('A1','B1','A2','B2','A3','B3')]
+    [string]$StartPhase = 'A1'
+)
 
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix'
@@ -74,10 +77,14 @@ $phases=@(
     @{name='B3';instruction='После переподключения: второй (B)'}
 )
 $results=[System.Collections.Generic.List[object]]::new()
-$output=Join-Path (Get-Location) 'volume-identity-exact-v3.json'
+# A continuation is a separate report, never a silent merge with an old
+# capture. Compare aliases offline only when the process has not restarted.
+$runId=[guid]::NewGuid().ToString('N').Substring(0,8)
+$output=Join-Path (Get-Location) "volume-identity-exact-v3-from-$StartPhase-$runId.json"
+Write-Host "Report: $output"
 function Save-Report {
     [ordered]@{
-        build=2383;revision=3;validatorRevision=2;mode='stock';phases=$results.ToArray()
+        build=2383;revision=3;validatorRevision=3;mode='stock';startPhase=$StartPhase;phases=$results.ToArray()
         limitations='Exact local u64 comparison for map and canonical decimal string keys; only A/B/other/null labels exported. Other aliases remain process-local hashes and may collide. Reconnect is operator-performed, not independently detected. Consecutive non-overlapping triples in each thread, with interleaved other-thread events allowed, are correlation, not causal proof. No gain changes.'
     } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
     Move-Item -LiteralPath "$output.tmp" -Destination $output -Force
@@ -90,13 +97,21 @@ if($idA -notmatch '^[1-9][0-9]{0,19}$' -or $idB -notmatch '^[1-9][0-9]{0,19}$' -
 $idAJson = ConvertTo-Json -InputObject $idA -Compress
 $idBJson = ConvertTo-Json -InputObject $idB -Compress
 Write-Host 'Оба участника в одном звонке. Один-два коротких изменения ползунка на фазу, не перетаскивай долго. Все фазы в штатном режиме.'
+$started=$false
 foreach($phase in $phases){
+    if($phase.name -eq $StartPhase){$started=$true}
+    if(-not $started){continue}
     if($phase.name -eq 'A3'){
         [void](Read-Host 'Выйди из голосового канала и зайди снова к тем же A/B. Нажми Enter после подключения')
     }
+    $attempt=0
+    do {
+    $attempt++
     Write-Host ""
-    Write-Host "$($phase.name): $($phase.instruction)"
+    Write-Host "$($phase.name): $($phase.instruction) (попытка $attempt)"
     [void](Read-Host 'Enter для начала записи')
+    $state=Invoke-Native 'phoenix.native.volumeBoostProbe("status")'
+    if($state -notmatch 'mode: stock;' -or $state -match 'unavailable'){throw 'Stock mode required for each attempt.'}
     if(@(Get-Hooks | Where-Object at -in $sites).Count){throw 'Existing target observer found.'}
     $before=@(Get-Snapshot | Where-Object source -eq 'volumeIdentity' | ForEach-Object {[long]$_.seq})
     $floor=if($before.Count){($before | Measure-Object -Maximum).Maximum}else{0}
@@ -179,12 +194,13 @@ foreach($phase in $phases){
     $mapCount=@($identity | Where-Object stage -eq 'map-default').Count
     $ctorCount=@($identity | Where-Object stage -eq 'constructor').Count
     $capped=@($counts | Where-Object possiblyCapped).Count -gt 0
-    $passed=($dispatchCount -gt 0 -and $mapCount -eq $dispatchCount -and $ctorCount -eq $dispatchCount -and
+    $otherwisePassed=($dispatchCount -gt 0 -and $mapCount -eq $dispatchCount -and $ctorCount -eq $dispatchCount -and
         $wrong.Count -eq 0 -and $lookup.Count -eq $dispatchCount -and $leaf.Count -eq $dispatchCount -and
-        $triples -eq $dispatchCount -and $correlationOk -and $counts.Count -eq 4 -and -not $capped -and -not $errorStage -and
+        $triples -eq $dispatchCount -and $correlationOk -and $counts.Count -eq 4 -and -not $errorStage -and
         $expectationCleared -and $cleanup.Count -eq 4 -and @($cleanup | Where-Object {-not $_.removed}).Count -eq 0)
+    $passed=$otherwisePassed -and -not $capped
     $verification=@{expected=$expectedLabel;identityEvents=$identity.Count;mismatches=$wrong.Count;triples=$triples;correlationOk=$correlationOk;capturedDispatch=$dispatchCount;capped=$capped;passed=$passed}
-    $results.Add(@{phase=$phase.name;events=$ordered;counts=$counts;cleanup=$cleanup.ToArray();expectationCleared=$expectationCleared;verification=$verification;error=$errorStage})
+    $results.Add(@{phase=$phase.name;attempt=$attempt;events=$ordered;counts=$counts;cleanup=$cleanup.ToArray();expectationCleared=$expectationCleared;verification=$verification;error=$errorStage})
     Save-Report
     Write-Host "$($phase.name): $($events.Count) записей"
     foreach($stage in @('map-default','constructor','participant-dispatch','audio-lookup','gain-update')){
@@ -193,7 +209,15 @@ foreach($phase in $phases){
     }
     if(-not @($events | Where-Object stage -eq 'participant-dispatch').Count){Write-Warning 'Нет событий нужной команды; фаза неполная.'}
     Write-Host "  exact ID: $($identity.Count-$wrong.Count)/$($identity.Count); triples: $triples/$dispatchCount; passed: $passed"
-    if($errorStage -or -not $expectationCleared -or @($cleanup | Where-Object {-not $_.removed}).Count){throw 'Capture or cleanup incomplete; restart client if an observer remains.'}
-    if(-not $passed){throw 'Phase not verified. Report saved; do not enable gain modifications.'}
+    if($errorStage -or -not $expectationCleared -or $cleanup.Count -ne 4 -or @($cleanup | Where-Object {-not $_.removed}).Count){throw 'Capture or cleanup incomplete; restart client if an observer remains.'}
+    if(-not $passed){
+        if(-not ($capped -and $otherwisePassed)){
+            throw 'Phase not verified. Report saved; do not enable gain modifications.'
+        }
+        Write-Warning 'Лимит записи достигнут. Попытка сохранена как непройденная.'
+        $retry=Read-Host 'Enter — повторить только эту фазу (один клик по ползунку); Q — закончить'
+        if($retry -ne ''){throw 'Capture stopped; partial report saved.'}
+    }
+    } while(-not $passed)
 }
 Write-Host "Report: $output"
