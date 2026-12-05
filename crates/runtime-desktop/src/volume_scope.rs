@@ -23,6 +23,9 @@ static REPLAY_LOOKUP: OnceLock<Lookup> = OnceLock::new();
 pub(crate) fn shadow_2498_mode() -> bool {
    option_env!("SUNBIRD_VOLUME_SCOPE_2498_SHADOW") == Some("1")
 }
+fn active_2498_requested() -> bool {
+   option_env!("SUNBIRD_VOLUME_SCOPE_2498_ACTIVE") == Some("1")
+}
 pub(crate) fn lifecycle_mode() -> bool {
    option_env!("SUNBIRD_VOLUME_SCOPE_LIFECYCLE") == Some("1")
 }
@@ -30,12 +33,20 @@ pub(crate) fn lifecycle_mode() -> bool {
 pub(crate) fn mode() -> bool {
    option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") == Some("1")
       || option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1")
-      || lifecycle_mode() || shadow_2498_mode()
+      || lifecycle_mode() || shadow_2498_mode() || active_2498_requested()
+}
+// Require explicit matching build opt-in; accidental combinations are
+// rejected, not silently redirected to a different experiment.
+fn active_flags(shadow: bool, active: bool, lifecycle: bool, family2498: bool, active2498: bool) -> bool {
+   shadow && active && !lifecycle && (family2498 == active2498)
 }
 pub(crate) fn active_mode() -> bool {
-   option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") == Some("1")
-      && option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1")
-      && !lifecycle_mode() && !shadow_2498_mode()
+   active_flags(option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") == Some("1"),
+      option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1"),
+      lifecycle_mode(), shadow_2498_mode(), active_2498_requested())
+}
+pub(crate) fn active_2498_mode() -> bool {
+   shadow_2498_mode() && active_mode()
 }
 fn ready() -> bool {
    let dispatch_ready = if shadow_2498_mode() { DISPATCH_2498.get().is_some() }
@@ -135,8 +146,9 @@ fn validated_replay_lookup(image: &Image<'_>) -> Option<usize> {
 // Keep an exact reference-build allowlist during shadow.
 pub(crate) fn evidence_2498(image: &Image<'_>) -> Option<ScopeEvidence2498> {
    if !shadow_2498_mode() || option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") != Some("1")
-      || option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1") || lifecycle_mode() {
-      log::warn!("volume 2498: requires stock-only shadow flags");
+      || lifecycle_mode()
+      || (option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1")) != active_2498_requested() {
+      log::warn!("volume 2498: inconsistent experiment flags");
       return None;
    }
    let found = match locate_scope_evidence_2498(image) {
@@ -158,7 +170,8 @@ pub(crate) fn evidence_2498(image: &Image<'_>) -> Option<ScopeEvidence2498> {
    Some(found)
 }
 pub(crate) fn install_2498(image: &Image<'static>, found: ScopeEvidence2498) {
-   if !shadow_2498_mode() || active_mode() || lifecycle_mode()
+   if !shadow_2498_mode() || lifecycle_mode()
+      || (active_2498_requested() && !active_2498_mode())
       || call_target(image,found.lookup)!=Some(found.lookup_fn)
       || call_target(image,found.dispatcher_call)!=Some(found.dispatcher) {
       return log::warn!("volume 2498: remaining call edges differ");
@@ -171,11 +184,11 @@ pub(crate) fn install_2498(image: &Image<'static>, found: ScopeEvidence2498) {
       image, found.dispatcher_call, dispatch_call_2498 as *const () as usize, "volume 2498 shadow dispatch"
    ) }) else { return };
    let _ = DISPATCH_2498.set(original);
-   log::info!("volume 2498: stock-only shadow ready");
+   log::info!("volume 2498: scoped hooks ready; active={}", active_2498_mode());
 }
 
 pub(crate) fn install(image: &Image<'static>, update: usize, replay: usize, leaf: usize) {
-   if !mode() || shadow_2498_mode() { return; }
+   if !mode() || shadow_2498_mode() || active_2498_requested() { return; }
    if option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") != Some("1") {
       return log::warn!("volume scope: extra modes require shadow flag");
    }
@@ -659,6 +672,17 @@ pub(crate) fn observe_replay(object: usize, gain: f32) {
 #[cfg(test)]
 mod volume_scope_tests {
    use super::*;
+   #[test]
+   fn active_flags_require_matching_family_opt_in() {
+      for bits in 0u8..32 {
+         let shadow=bits&1!=0;
+         let active=bits&2!=0;
+         let lifecycle=bits&4!=0;
+         let family=bits&8!=0;
+         let opt=bits&16!=0;
+         assert_eq!(active_flags(shadow,active,lifecycle,family,opt), bits==3 || bits==27);
+      }
+   }
    #[test]
    fn output_tag_2498_requires_complete_tag_two() {
       assert!(output_tag_ok(&2u32.to_le_bytes()));

@@ -342,6 +342,9 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
       }
       if crate::volume_scope::active_mode() {
          native.set("volumeScopeActiveRevision", 1)?;
+         if crate::volume_scope::active_2498_mode() {
+            native.set("volumeScope2498ActiveRevision", 1)?;
+         }
          native.set("volumeScopeSnapshotRevision", 1)?;
          native.set("volumeScopeSnapshot", Function::new(ctx.clone(), |ctx: Ctx<'js>| {
             crate::volume_scope::snapshot().map_err(|err| Exception::throw_type(&ctx,err))
