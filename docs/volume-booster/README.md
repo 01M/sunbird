@@ -42,3 +42,5 @@ The subsequent native map lookups show separate keyed volume tables returning st
 **Latest checkpoint:** reported merged 0.6.9 runtime A/B/A passes, stock restoration via slider confirmed. Exact executable fingerprint recheck and minimal unit tests pending before v14. See TEST_RESULTS.md and IMPLEMENTATION_PLAN.md.
 
 **Gate 0 closed:** SHA-256 matched and all 3 targeted minimal tests passed on Windows. Next: stock-only identity correlation, see IMPLEMENTATION_PLAN.md.
+
+**Upstream/prior-art audit:** [UPSTREAM_AND_PRIOR_ART.md](UPSTREAM_AND_PRIOR_ART.md). Source merged to cf53563; Windows regression pending. GitHub PR import into Gerrit supported. Prior macOS attempt and PhoeCord implementation identified.
