@@ -77,8 +77,8 @@ $results=[System.Collections.Generic.List[object]]::new()
 $output=Join-Path (Get-Location) 'volume-identity-exact-v3.json'
 function Save-Report {
     [ordered]@{
-        build=2383;revision=3;mode='stock';phases=$results.ToArray()
-        limitations='Exact local u64 comparison for map and canonical decimal string keys; only A/B/other/null labels exported. Other aliases remain process-local hashes and may collide. Reconnect is operator-performed, not independently detected. Adjacency is correlation, not causal proof. No gain changes.'
+        build=2383;revision=3;validatorRevision=2;mode='stock';phases=$results.ToArray()
+        limitations='Exact local u64 comparison for map and canonical decimal string keys; only A/B/other/null labels exported. Other aliases remain process-local hashes and may collide. Reconnect is operator-performed, not independently detected. Consecutive non-overlapping triples in each thread, with interleaved other-thread events allowed, are correlation, not causal proof. No gain changes.'
     } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
     Move-Item -LiteralPath "$output.tmp" -Destination $output -Force
 }
@@ -143,16 +143,36 @@ foreach($phase in $phases){
     $dispatch=@($ordered | Where-Object stage -eq 'participant-dispatch')
     $lookup=@($ordered | Where-Object stage -eq 'audio-lookup')
     $leaf=@($ordered | Where-Object stage -eq 'gain-update')
-    $bySeq=@{}
-    foreach($e in $ordered){$bySeq[[long]$e.seq]=$e}
+    # Global sequence numbers can interleave unrelated worker threads.
+    # Require complete, non-overlapping triples in each thread's own event
+    # order; do not skip unexpected events on that thread or reuse a leaf.
     $triples=0
-    foreach($e in $dispatch){
-        $l=$bySeq[([long]$e.seq+1)]
-        $g=$bySeq[([long]$e.seq+2)]
-        if($l.stage -eq 'audio-lookup' -and $g.stage -eq 'gain-update' -and
-           $l.thread_alias -eq $e.thread_alias -and $g.thread_alias -eq $e.thread_alias -and
-           $null -ne $e.value -and $g.value -eq $e.value -and $l.handle_alias -and $g.object_alias){
+    $sequenceUnique=(@($ordered | Group-Object seq | Where-Object Count -ne 1).Count -eq 0)
+    $correlationOk=$sequenceUnique
+    foreach($group in ($ordered | Group-Object thread_alias)){
+        $threadEvents=@($group.Group | Sort-Object seq)
+        $i=0
+        while($i -lt $threadEvents.Count){
+            $e=$threadEvents[$i]
+            if($e.stage -in @('map-default','constructor')){
+                $i++
+                continue
+            }
+            if($e.stage -ne 'participant-dispatch' -or ($i+2) -ge $threadEvents.Count){
+                $correlationOk=$false
+                break
+            }
+            $l=$threadEvents[$i+1]
+            $g=$threadEvents[$i+2]
+            if(-not ($e.thread_alias -and $l.stage -eq 'audio-lookup' -and
+                $g.stage -eq 'gain-update' -and $e.expected_match -ceq $expectedLabel -and
+                $e.connection_alias -and $null -ne $e.value -and $null -ne $g.value -and
+                $g.value -eq $e.value -and $l.handle_alias -and $g.object_alias)){
+                $correlationOk=$false
+                break
+            }
             $triples++
+            $i+=3
         }
     }
     $dispatchCount=$dispatch.Count
@@ -161,9 +181,9 @@ foreach($phase in $phases){
     $capped=@($counts | Where-Object possiblyCapped).Count -gt 0
     $passed=($dispatchCount -gt 0 -and $mapCount -eq $dispatchCount -and $ctorCount -eq $dispatchCount -and
         $wrong.Count -eq 0 -and $lookup.Count -eq $dispatchCount -and $leaf.Count -eq $dispatchCount -and
-        $triples -eq $dispatchCount -and -not $capped -and -not $errorStage -and
+        $triples -eq $dispatchCount -and $correlationOk -and $counts.Count -eq 4 -and -not $capped -and -not $errorStage -and
         $expectationCleared -and $cleanup.Count -eq 4 -and @($cleanup | Where-Object {-not $_.removed}).Count -eq 0)
-    $verification=@{expected=$expectedLabel;identityEvents=$identity.Count;mismatches=$wrong.Count;triples=$triples;capturedDispatch=$dispatchCount;capped=$capped;passed=$passed}
+    $verification=@{expected=$expectedLabel;identityEvents=$identity.Count;mismatches=$wrong.Count;triples=$triples;correlationOk=$correlationOk;capturedDispatch=$dispatchCount;capped=$capped;passed=$passed}
     $results.Add(@{phase=$phase.name;events=$ordered;counts=$counts;cleanup=$cleanup.ToArray();expectationCleared=$expectationCleared;verification=$verification;error=$errorStage})
     Save-Report
     Write-Host "$($phase.name): $($events.Count) записей"
