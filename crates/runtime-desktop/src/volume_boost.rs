@@ -18,14 +18,14 @@ static MATH: OnceLock<InverseMath> = OnceLock::new();
 static SLIDER: OnceLock<Slider> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
-pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
+pub fn install(image: &Image<'static>) {
    // Cargo tracks option_env!. Normal builds install no experimental hooks.
    if option_env!("SUNBIRD_VOLUME_BOOST_TEST") != Some("1") { return; }
    if minimal_mode() {
-      install_minimal(image, ix.image());
+      install_minimal(image, image);
       return;
    }
-   let found = match phoenix_sigs::locate::volume_boost::locate(ix.image()) {
+   let found = match phoenix_sigs::locate::volume_boost::locate(image) {
       Ok(found) => found,
       Err(err) => return log::warn!("volume boost: {err}"),
    };
@@ -39,12 +39,12 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    let slider = unsafe { crate::hook_call::<Slider>(image, found.slider_call, slider as *const () as usize, "volume boost slider") };
    let Some(slider) = slider else { return; };
    let _ = SLIDER.set(slider);
-   install_diagnostics(image, ix.image());
-   install_user_diagnostics(image, ix.image());
-   install_audio_probe(image, ix.image());
-   install_receiver_clamp(image, ix.image());
-   install_gain_conversion(image, ix.image());
-   install_participant_cap(image, ix.image());
+   install_diagnostics(image, image);
+   install_user_diagnostics(image, image);
+   install_audio_probe(image, image);
+   install_receiver_clamp(image, image);
+   install_gain_conversion(image, image);
+   install_participant_cap(image, image);
    log::info!("volume boost test: ready (disabled; max {LIMIT})");
 }
 

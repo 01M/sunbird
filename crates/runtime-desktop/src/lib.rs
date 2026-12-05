@@ -402,7 +402,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("sticker", || sticker::install(&image, &ix));
    feature("stream", || stream::install(&image, &ix));
    #[cfg(all(windows, target_arch = "x86_64"))]
-   feature("volume_boost_test", || volume_boost::install(&image, &ix));
+   feature("volume_boost_test", || volume_boost::install(&image));
    #[cfg(target_os = "linux")]
    feature("wheel", || wheel::install(&image, &ix));
    feature("call_buttons", || call_buttons::install(&image, &ix));
