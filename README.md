@@ -75,7 +75,6 @@ The bundled plugins live in [`plugins/`](plugins/). CI bundles them with esbuild
 | [`translate`](plugins/translate) | Translates messages from the message menu, or every message in selected channels, using Kagi or Google |
 | [`unsuppress-embeds`](plugins/unsuppress-embeds) | Suppresses or unsuppresses embeds on messages from the message menu |
 | [`view-raw`](plugins/view-raw) | Opens a message's raw text and JSON in a viewer |
-| [`voice-download`](plugins/voice-download) | Opens a voice message's audio in your browser to save it, or copies its link |
 
 **People and servers**
 
@@ -284,7 +283,7 @@ The site itself lives in [sunbird-tools/site](https://github.com/sunbird-tools/s
 
 Questions and bug reports are welcome in [Discord](https://discord.gg/HuJbSbZctZ) and [GitHub Issues](https://github.com/sunbird-tools/sunbird/issues). For a bug report, include your platform, the Sunbird version shown in Settings, the plugin involved if there is one, and what you did before it happened. Logs help, but remove tokens, message content, and anything private first.
 
-If you are changing code, read [AGENTS.md](AGENTS.md) first. It is the detailed map of the crates, build and debug workflows, signing and privacy rules, and code style. For Phoenix internals, start with the generated schema in [`docs/phoenix-356207.md`](docs/phoenix-356207.md) before decompiling anything again.
+If you are changing code, read [CONTRIBUTING.md](CONTRIBUTING.md) for how changes are reviewed, and [AGENTS.md](AGENTS.md) before touching code. AGENTS.md is the detailed map of the crates, build and debug workflows, signing and privacy rules, and code style. For Phoenix internals, start with the generated schema in [`docs/phoenix-356207.md`](docs/phoenix-356207.md) before decompiling anything again.
 
 ## Contributors
 

@@ -20,7 +20,6 @@ use crate::{
    locate::{
       entry_hookable,
       regs_of,
-      stack_arity,
    },
    one,
 };
@@ -30,9 +29,17 @@ const START_SEND_PANIC: &[u8] = b"assertion failed: this.state.is_none()";
 const DISPATCH_OBSERVER_PANIC: &[u8] = b"dispatch observer panicked";
 const START_SEND_SLOT: usize = 32;
 const POLL_NEXT_SLOT: usize = 24;
-/// `(subs_ptr, subs_len, store, event_ptr, event_len, data_ptr, data_len,
-/// effects_ptr, effects_len)`.
-const DISPATCH_OBSERVERS_ARITY: usize = 9;
+/// `RwLock<Vec<_>>` puts the `Vec`'s capacity, pointer and length after its
+/// lock word.
+const OBSERVERS_PTR: isize = 0x10;
+const OBSERVERS_LEN: isize = 0x18;
+const REGISTER_HEAD: usize = 24;
+const VTABLE_REACH: usize = 16;
+/// Each observer type registers through its own generic wrapper, 28 on 2498.
+const MIN_OBSERVERS: usize = 10;
+/// `DispatchObserver::on_dispatch`'s vtable slot, after `drop_in_place`,
+/// size, align and the event filter.
+pub const ON_DISPATCH_SLOT: usize = 0x20;
 
 /// `WsMessage::Text(String)`'s tag in `libdiscord_gateway::transport`.
 pub const WS_MESSAGE_TEXT_TAG: u64 = 2;
@@ -58,45 +65,142 @@ pub struct GatewayRecv {
    pub streams: Vec<GatewayStream>,
 }
 
-/// `libdiscord`'s per-event dispatch observer fan-out, called right after the
-/// gateway registry reducer runs.
+/// `libdiscord`'s `RwLock<Vec<Arc<dyn DispatchObserver>>>` registration,
+/// taking the client, the observer's `ArcInner` and its vtable.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct DispatchObservers {
-   pub func:  usize,
-   pub arity: usize,
+   pub register: usize,
+   /// The list's lock word in the client, ahead of the `Vec`.
+   pub lock:     isize,
 }
 
-/// Locates `libdiscord`'s dispatch observer fan-out by its exact panic log
-/// (`"dispatch observer panicked\0"`, distinct from the batch-end and
-/// local-state-event observers) and verifies its 9-argument ABI.
+/// Finds where `libdiscord` registers its dispatch observers.
+///
+/// The list is the one the fan-out after each gateway reducer reads. Linux
+/// inlines that fan-out into the dispatcher, so the registration is the one
+/// hook every OS has.
 pub fn dispatch_observers(ix: &Index<'_>) -> Found<DispatchObservers> {
-   let anchors: Vec<usize> = ix
+   // The batch-end and local-state-event panics go on with " at a " and
+   // " on a ".
+   let anchors = ix
       .text(DISPATCH_OBSERVER_PANIC)
       .into_iter()
-      .filter(|&addr| ix.image.read(addr + DISPATCH_OBSERVER_PANIC.len(), 1) == Some(&[0]))
-      .collect();
+      .filter(|&addr| {
+         ix.image
+            .read(addr + DISPATCH_OBSERVER_PANIC.len(), 1)
+            .is_some_and(|next| next[0] != b' ')
+      })
+      .collect::<Vec<usize>>();
    let anchor = one("dispatch observer panicked anchor", &anchors)?;
-   let mut funcs: Vec<usize> = ix
-      .loads_of(anchor..anchor + 1)
-      .into_iter()
-      .filter_map(|(site, _)| ix.function(site).map(|func| func.start))
-      .collect();
-   funcs.sort_unstable();
-   funcs.dedup();
-   let func = ix.func(one("dispatch observers function", &funcs)?)?;
-   entry_hookable(ix, func.start)?;
-   let arity = stack_arity(ix, &func)
-      .ok_or_else(|| format!("dispatch observers at {:#x} reads no stack arguments", func.start))?;
-   if arity != DISPATCH_OBSERVERS_ARITY {
-      return Err(format!(
-         "dispatch observers at {:#x} has {arity} arguments, expected {DISPATCH_OBSERVERS_ARITY}",
-         func.start
-      ));
+   let fan_outs = ix.loaders(anchor..anchor + 1);
+   let mut locks = fan_outs
+      .iter()
+      .flat_map(|func| list_locks(&func.steps()))
+      .collect::<Vec<isize>>();
+   if locks.is_empty() {
+      locks = fan_outs
+         .iter()
+         .flat_map(|func| func.callers().into_iter().collect::<Vec<_>>())
+         .flat_map(|caller| list_locks(&caller.steps()))
+         .collect();
    }
-   Ok(DispatchObservers {
-      func: func.start,
-      arity,
-   })
+   locks.sort_unstable();
+   locks.dedup();
+   // Other lists sit beside the observers. The registration is the one
+   // function pushing to one of them that each observer type's wrapper calls
+   // with its own vtable.
+   let touches = |step: &Step| {
+      match step.op {
+         Op::Offset { offset, .. } | Op::Load { offset, .. } => locks.binary_search(&offset).ok(),
+         Op::Imm { value, .. } => {
+            isize::try_from(value)
+               .ok()
+               .and_then(|value| locks.binary_search(&value).ok())
+         },
+         _ => None,
+      }
+   };
+   let found = ix
+      .heads(REGISTER_HEAD, |head| {
+         head.iter().any(|step| touches(step).is_some())
+      })
+      .into_iter()
+      .filter_map(|func| {
+         let steps = func.steps();
+         let lock = locks[steps.iter().find_map(touches)?];
+         let pushes = steps.iter().any(|step| {
+            matches!(step.op, Op::Store { offset, size: 8, .. } if offset == lock + OBSERVERS_LEN)
+         });
+         (pushes && vtables_passed(ix, &func) >= MIN_OBSERVERS).then_some((func.start, lock))
+      })
+      .collect::<Vec<(usize, isize)>>();
+   let (register, lock) = one("dispatch observer registration", &found)?;
+   entry_hookable(ix, register)?;
+   Ok(DispatchObservers { register, lock })
+}
+
+/// How many distinct addresses `func`'s callers load into its third argument
+/// just before calling it.
+fn vtables_passed(ix: &Index<'_>, func: &Func<'_>) -> usize {
+   let Some(vtable_arg) = ix.isa.arg(2) else {
+      return 0;
+   };
+   let mut vtables = func
+      .flat_call_sites()
+      .into_iter()
+      .filter_map(|site| {
+         let steps = ix.function(site)?.steps();
+         let at = steps.iter().position(|step| step.at == site)?;
+         steps[at.saturating_sub(VTABLE_REACH)..at]
+            .iter()
+            .rev()
+            .find_map(|step| {
+               match step.op {
+                  Op::Addr { reg, target } if reg == vtable_arg => Some(target),
+                  _ => None,
+               }
+            })
+      })
+      .collect::<Vec<usize>>();
+   vtables.sort_unstable();
+   vtables.dedup();
+   vtables.len()
+}
+
+/// The lock word of each `RwLock<Vec<_>>` whose pointer and length `steps`
+/// load back to back after touching the lock.
+fn list_locks(steps: &[Step]) -> Vec<isize> {
+   steps
+      .windows(2)
+      .enumerate()
+      .filter_map(|(at, pair)| {
+         let (
+            Op::Load {
+               reg,
+               base,
+               offset: ptr,
+               size: 8,
+            },
+            Op::Load {
+               base: len_base,
+               offset: len,
+               size: 8,
+               ..
+            },
+         ) = (pair[0].op, pair[1].op)
+         else {
+            return None;
+         };
+         let lock = ptr - OBSERVERS_PTR;
+         (reg != base && base == len_base && len == lock + OBSERVERS_LEN && lock > 0)
+            .then_some(lock)
+            .filter(|&lock| {
+               steps[..at].iter().any(|step| {
+                  matches!(step.op, Op::Offset { offset, .. } | Op::Load { offset, .. } if offset == lock)
+               })
+            })
+      })
+      .collect()
 }
 
 /// `SocketSink::start_send`, every vtable slot holding it, and its `Ok(())`.

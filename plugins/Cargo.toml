@@ -15,6 +15,7 @@ members  = [
   "favorite-anything",
   "fix-embeds",
   "font-changer",
+  "gif-provider-switcher",
   "global-badges",
   "hide-composer-buttons",
   "keyword-notify",
@@ -51,7 +52,6 @@ members  = [
   "valid-user",
   "view-icons",
   "view-raw",
-  "voice-download",
 ]
 resolver = "3"
 
