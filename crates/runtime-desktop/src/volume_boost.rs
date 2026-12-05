@@ -21,6 +21,9 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 pub fn install(image: &Image<'static>) {
    // Cargo tracks option_env!. Normal builds install no experimental hooks.
    if option_env!("SUNBIRD_VOLUME_BOOST_TEST") != Some("1") { return; }
+   if crate::volume_scope::mode() && !minimal_mode() {
+      return log::warn!("volume scope requires minimal mode");
+   }
    if minimal_mode() {
       install_minimal(image, image);
       return;
@@ -702,6 +705,7 @@ fn install_minimal(image: &Image<'static>, index_image: &Image<'_>) {
       image, found.replay, minimal_replay as *const () as usize, "volume minimal replay"
    ) }) else { return };
    let _ = MINIMAL_REPLAY.set(replay);
+   crate::volume_scope::install(image, found.update, found.replay, found.leaf);
    log::info!("volume minimal: ready; stock UI and caps retained");
 }
 
@@ -725,6 +729,11 @@ fn minimal_status(state: &MinimalState) -> String {
 
 extern "C" fn minimal_update(context: *mut u8, input: f32) {
    let original = MINIMAL_UPDATE.wait();
+   if crate::volume_scope::mode() {
+      crate::volume_scope::observe_update(context as usize, input);
+      unsafe { original(context,input) };
+      return;
+   }
    if !ENABLED.load(Ordering::Acquire) || !minimal_ready() || context.is_null() {
       unsafe { original(context,input) };
       return;
@@ -746,6 +755,11 @@ extern "C" fn minimal_update(context: *mut u8, input: f32) {
 }
 
 extern "C" fn minimal_replay(context: *mut u8, input: f32) {
+   if crate::volume_scope::mode() {
+      crate::volume_scope::observe_replay();
+      unsafe { MINIMAL_REPLAY.wait()(context,input) };
+      return;
+   }
    if ENABLED.load(Ordering::Acquire) && minimal_ready() {
       let same = {
          let state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -786,6 +800,9 @@ fn minimal_report(enabled: bool) -> String {
 fn minimal_action(action: String) -> String {
    if !minimal_ready() { return "unavailable: minimal hooks not ready".to_owned(); }
    let mut state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
+   if crate::volume_scope::mode() && !matches!(action.as_str(), "status" | "stock" | "cancel" | "clear") {
+      return "shadow build: gain substitutions disabled".to_owned();
+   }
    match action.as_str() {
       "status" => minimal_status(&state),
       "stock" | "cancel" => {

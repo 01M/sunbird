@@ -325,6 +325,19 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
          })?,
       )?;
    }
+   #[cfg(all(windows, target_arch = "x86_64"))]
+   if crate::volume_scope::mode() {
+      native.set("volumeScopeRevision", 1)?;
+      native.set("volumeScopeStart", Function::new(ctx.clone(), |ctx: Ctx<'js>, a: String, b: String| {
+         crate::volume_scope::start(&a,&b).map_err(|err| Exception::throw_type(&ctx,err))
+      })?)?;
+      native.set("volumeScopeFinish", Function::new(ctx.clone(), |ctx: Ctx<'js>| {
+         crate::volume_scope::finish().map_err(|err| Exception::throw_type(&ctx,err))
+      })?)?;
+      native.set("volumeScopeCancel", Function::new(ctx.clone(), |ctx: Ctx<'js>| {
+         crate::volume_scope::cancel().map_err(|err| Exception::throw_type(&ctx,err))
+      })?)?;
+   }
    native.set(
       "unhook",
       Function::new(ctx.clone(), |ctx: Ctx<'js>, id: usize| {

@@ -67,6 +67,8 @@ mod sticker;
 mod stream;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod volume_boost;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod volume_scope;
 mod toolbar;
 mod user_panel;
 mod views;
