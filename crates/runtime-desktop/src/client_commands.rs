@@ -241,6 +241,43 @@ pub fn run(request: &str) -> Result<String, Error> {
    run_on(client().ok_or(Error::Unavailable)?, request)
 }
 
+// A missing preference is permitted ONLY for the explicitly account-bound
+// getter experiment. A malformed file/key or another account is not.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn volume_read_pref(prefs: &serde_json::Value, account: &str) -> Result<bool, &'static str> {
+   let object = prefs.as_object().ok_or("device prefs not a JSON object")?;
+   match object.get("desktop.main_account") {
+      None => Ok(false),
+      Some(value) => match value.as_str() {
+         Some(id) if id == account => Ok(true),
+         Some(_) => Err("main account mismatch"),
+         None => Err("main account preference not a string"),
+      },
+   }
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn volume_read_pref_state(account: &str) -> Result<bool, &'static str> {
+   let state = phoenix_runtime::state().ok_or("runtime not started")?;
+   let bytes = std::fs::read(state.files_dir().join("device_prefs.json"))
+      .map_err(|_| "device prefs unreadable")?;
+   let prefs: serde_json::Value = serde_json::from_slice(&bytes)
+      .map_err(|_| "device prefs invalid JSON")?;
+   volume_read_pref(&prefs, account)
+}
+
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+#[test]
+fn volume_read_pref_policy() {
+   use serde_json::json;
+   assert_eq!(volume_read_pref(&json!({}), "123"), Ok(false));
+   assert_eq!(volume_read_pref(&json!({"desktop.main_account":"123"}), "123"), Ok(true));
+   assert!(volume_read_pref(&json!({"desktop.main_account":"456"}), "123").is_err());
+   assert!(volume_read_pref(&json!({"desktop.main_account":123}), "123").is_err());
+   assert!(volume_read_pref(&json!({"desktop.main_account":null}), "123").is_err());
+   assert!(volume_read_pref(&json!([]), "123").is_err());
+}
+
 /// Research-only, read-only named volume command. Never select a fallback
 /// account or expose the raw get_state/command reply. The string ID encoding
 /// is a hypothesis to be tested by this probe, not a production contract.
@@ -249,21 +286,19 @@ pub(crate) fn volume_read_probe(account: &str, user: &str) -> Result<f64, &'stat
    fn canonical_id(id: &str) -> bool {
       id.parse::<u64>().ok().is_some_and(|n| n != 0 && n.to_string() == id)
    }
-   fn main_is(account: &str) -> bool {
-      phoenix_runtime::state()
-         .and_then(|state| phoenix_runtime::store::main_account(&state.files_dir()))
-         .as_deref() == Some(account)
-   }
    if !canonical_id(account) || !canonical_id(user) || account == user {
       return Err("invalid or self user ID");
    }
-   if !main_is(account) { return Err("main account mismatch or unavailable"); }
+   let pref_present = volume_read_pref_state(account)?;
+   if RUNNER.get().is_none() { return Err("named command runner not located"); }
    let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner).clone();
-   let mut matches = kept.into_iter().filter(|&arc| user_of(arc).as_deref() == Some(account));
-   let arc = matches.next().ok_or("no verified client for main account")?;
-   if matches.next().is_some() { return Err("ambiguous client for main account"); }
-   if !main_is(account) || user_of(arc).as_deref() != Some(account) {
-      return Err("account changed before getter");
+   if kept.is_empty() { return Err("no retained client; open a text channel first"); }
+   let mut matches = kept.iter().copied().filter(|&arc| user_of(arc).as_deref() == Some(account));
+   let arc = matches.next().ok_or("get_state did not verify requested account")?;
+   if matches.next().is_some() { return Err("ambiguous client for requested account"); }
+   if volume_read_pref_state(account)? != pref_present || user_of(arc).as_deref() != Some(account)
+      || *KEPT.lock().unwrap_or_else(PoisonError::into_inner) != kept {
+      return Err("account preference or client set changed before getter");
    }
    let request = serde_json::json!({"type":"local_volume","user_id":user}).to_string();
    let reply = run_on(arc, &request).map_err(|err| match err {
@@ -271,8 +306,9 @@ pub(crate) fn volume_read_probe(account: &str, user: &str) -> Result<f64, &'stat
       Error::Pending => "getter pending",
       Error::Reply => "getter reply not UTF-8",
    })?;
-   if !main_is(account) || user_of(arc).as_deref() != Some(account) {
-      return Err("account changed during getter");
+   if volume_read_pref_state(account)? != pref_present || user_of(arc).as_deref() != Some(account)
+      || *KEPT.lock().unwrap_or_else(PoisonError::into_inner) != kept {
+      return Err("account preference or client set changed during getter");
    }
    let parsed: serde_json::Value = serde_json::from_str(&reply).map_err(|_| "getter reply not JSON")?;
    if parsed.get("err").is_some() { return Err("getter returned error (schema not verified)"); }

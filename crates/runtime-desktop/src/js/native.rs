@@ -368,7 +368,7 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
       && crate::volume_scope::shadow_2498_mode()
       && !crate::volume_scope::active_mode()
       && !crate::volume_scope::lifecycle_mode() {
-      native.set("volumeCommandReadRevision", 1)?;
+      native.set("volumeCommandReadRevision", 2)?;
       native.set("volumeCommandRead", Function::new(ctx.clone(), |ctx: Ctx<'js>, account: String, user: String| {
          if !crate::volume_scope::shadow_2498_ready() {
             return Err(Exception::throw_type(&ctx, "2498 shadow not ready"));

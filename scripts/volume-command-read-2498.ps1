@@ -27,23 +27,23 @@ function Invoke-NativeJson([string]$Code) {
     return ,$decoded
 }
 
-$ready=(Invoke-NativeJson '({ready:phoenix.native.volumeCommandReadRevision===1 && typeof phoenix.native.volumeCommandRead==="function" && phoenix.native.volumeScope2498ShadowRevision===1 && phoenix.native.volumeScope2498ShadowReady() && typeof phoenix.native.volumeScopeActiveRevision==="undefined" && typeof phoenix.native.volumeScopeLifecycleRevision==="undefined"})').ready
-if(-not $ready){throw 'Нужна новая stock-only DLL с volumeCommandReadRevision=1.'}
-$own=Read-Host 'Свой Discord User ID (текущий основной аккаунт)'
+$ready=(Invoke-NativeJson '({ready:phoenix.native.volumeCommandReadRevision===2 && typeof phoenix.native.volumeCommandRead==="function" && phoenix.native.volumeScope2498ShadowRevision===1 && phoenix.native.volumeScope2498ShadowReady() && typeof phoenix.native.volumeScopeActiveRevision==="undefined" && typeof phoenix.native.volumeScopeLifecycleRevision==="undefined"})').ready
+if(-not $ready){throw 'Нужна новая stock-only DLL с volumeCommandReadRevision=2.'}
+$own=Read-Host 'Свой Discord User ID (аккаунт, который сейчас открыт)'
 $idA=Read-Host 'Discord User ID A'
 $idB=Read-Host 'Discord User ID B'
 foreach($id in @($own,$idA,$idB)){
     $parsed=[uint64]0
     if($id -notmatch '^[1-9][0-9]{0,19}$' -or -not [uint64]::TryParse($id,[ref]$parsed)){throw 'Invalid ID'}
 }
-if(@($own,$idA,$idB | Select-Object -Unique).Count -ne 3){throw 'IDs must be distinct'}
+if(@(@($own,$idA,$idB) | Select-Object -Unique).Count -ne 3){throw 'IDs must be distinct'}
 $o=ConvertTo-Json -InputObject $own -Compress
 $a=ConvertTo-Json -InputObject $idA -Compress
 $b=ConvertTo-Json -InputObject $idB -Compress
 $rows=[System.Collections.Generic.List[object]]::new()
-$output=Join-Path (Get-Location) ("volume-command-read-2498-v1-"+[guid]::NewGuid().ToString('N').Substring(0,8)+".json")
+$output=Join-Path (Get-Location) ("volume-command-read-2498-v2-"+[guid]::NewGuid().ToString('N').Substring(0,8)+".json")
 function Save-Report {
-    [ordered]@{build=2498;revision=1;mode='getter-only';phases=$rows.ToArray();limitations='UI values operator-confirmed. Getter reply numeric ok only; no setters, raw IDs or account data retained.'} |
+    [ordered]@{build=2498;revision=2;mode='getter-only';phases=$rows.ToArray();limitations='UI values operator-confirmed. Getter reply numeric ok only. Explicit account verified by get_state; absent main preference permitted, mismatch rejected. No setters, raw IDs or account data retained.'} |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
     Move-Item -LiteralPath "$output.tmp" -Destination $output -Force
 }
