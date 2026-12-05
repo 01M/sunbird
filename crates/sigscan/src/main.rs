@@ -59,7 +59,7 @@ use phoenix_sigs::{
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check | strings <text> | refs <addr> [end] | dis <addr> \
-                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate]";
+                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate | volume-command-census]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -101,6 +101,13 @@ fn main() -> misstep::Result<()> {
          };
          let ix = Index::new(image, isa_of(image, parsed.machine()));
          check(image, &ix, family, parsed.machine(), macho)
+      },
+      Some("volume-command-census") => {
+         if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
+            || image.pointer_width != 8 {
+            return Err(misstep::Report::msg("volume-command-census requires Windows x64 PE"));
+         }
+         tools.volume_command_census()
       },
       Some("volume-scope-locate") => {
          if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
@@ -998,6 +1005,102 @@ impl Tools<'_> {
          println!("ok    {name}: {}",self.at(addr));
       }
       println!("Static locator passed; no runtime/ABI certification. Tag9 reachability not established.");
+      Ok(())
+   }
+
+   /// Inspect the same {name, len, fn} command rows used by the existing
+   /// commands locator. Never invoke a command or infer its JSON schema.
+   fn volume_command_census(&self) -> misstep::Result<()> {
+      use std::collections::{BTreeMap, BTreeSet};
+      println!("volume-command-census revision 1; static PE only");
+      let row = |at: usize| -> Option<(String, usize)> {
+         let ptr = self.image.read_usize(at)?;
+         let len = self.image.read_usize(at.checked_add(8)?)?;
+         let entry = self.image.read_usize(at.checked_add(16)?)?;
+         if !(1..=128).contains(&len) || !self.image.is_code(entry) {
+            return None;
+         }
+         let bytes = self.image.read(ptr,len)?;
+         if !bytes[0].is_ascii_lowercase()
+            || !bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b==b'_') {
+            return None;
+         }
+         if self.image.function_bounds(entry).map(|(start,_)| start)!=Some(entry) {
+            return None;
+         }
+         Some((std::str::from_utf8(bytes).ok()?.to_owned(),entry))
+      };
+      let rows_named = |name: &str| -> Vec<usize> {
+         let mut rows = Vec::new();
+         for at in self.image.find_data(name.as_bytes()) {
+            for ptr in self.image.pointers_to(at) {
+               if row(ptr).is_some_and(|(actual,_)| actual==name) {
+                  rows.push(ptr);
+               }
+            }
+         }
+         rows.sort_unstable();
+         rows.dedup();
+         rows
+      };
+      let mut anchors=BTreeSet::new();
+      for name in ["get_pending_reply","set_pending_reply","get_state"] {
+         let found=rows_named(name);
+         println!("control {name}: {} validated rows",found.len());
+         for addr in found {
+            println!("   {}",self.at(addr));
+            anchors.insert(addr);
+         }
+      }
+      if anchors.is_empty() {
+         return Err(misstep::Report::msg("no validated command registry anchors; negative census not interpretable"));
+      }
+      let mut rows=BTreeMap::new();
+      for anchor in anchors {
+         let mut lo=anchor;
+         let mut hi=anchor;
+         let mut clipped=false;
+         for direction in [-1isize,1] {
+            for i in 0..=2048isize {
+               let Some(addr)=anchor.checked_add_signed(direction*i*24) else { break; };
+               let Some(value)=row(addr) else { break; };
+               rows.insert(addr,value);
+               lo=lo.min(addr);
+               hi=hi.max(addr);
+               if i==2048 { clipped=true; }
+            }
+         }
+         println!("anchor {}: contiguous validated rows {} .. {}; capped={clipped}",
+            self.at(anchor),self.at(lo),self.at(hi));
+      }
+      println!("Total distinct contiguous rows: {}",rows.len());
+      // Search exact candidate names independently of contiguous table runs.
+      // These are hypotheses, not a list of supported command names.
+      for name in ["set_user_volume","set_local_volume","set_stream_volume",
+         "set_user_mute","set_local_mute","set_participant_gain"] {
+         let found=rows_named(name);
+         println!("exact candidate {name}: {} validated rows",found.len());
+         for addr in found {
+            if let Some(value)=row(addr) { rows.insert(addr,value); }
+         }
+      }
+      let relevant=|name:&str| ["voice","volume","mute","audio","gain","stream","deafen"]
+         .iter().any(|needle| name.contains(*needle));
+      let mut entries=BTreeMap::<usize,String>::new();
+      for (addr,(name,entry)) in rows {
+         if relevant(&name) {
+            println!("candidate {name}: row {} entry {}",self.at(addr),self.at(entry));
+            if name.contains("volume") || name.contains("gain") || name.contains("mute") {
+               entries.entry(entry).or_insert(name);
+            }
+         }
+      }
+      println!("Distinct volume/gain/mute entries: {}; showing at most 16 entry bodies",entries.len());
+      for (entry,name) in entries.into_iter().take(16) {
+         println!("Entry {name}:");
+         self.dis(entry,80);
+      }
+      println!("End census. Missing rows do not prove absence from every registry; validation is limited to the known row shape and bounded contiguous runs. No schema, locality, scheduling or runtime behavior established.");
       Ok(())
    }
 
