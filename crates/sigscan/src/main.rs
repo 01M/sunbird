@@ -59,7 +59,7 @@ use phoenix_sigs::{
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check | strings <text> | refs <addr> [end] | dis <addr> \
-                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate | volume-command-census | volume-command-detail | volume-command-path]";
+                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate | volume-command-census | volume-command-detail | volume-command-path | volume-command-core]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -102,12 +102,12 @@ fn main() -> misstep::Result<()> {
          let ix = Index::new(image, isa_of(image, parsed.machine()));
          check(image, &ix, family, parsed.machine(), macho)
       },
-      Some("volume-command-path") => {
+      Some("volume-command-path" | "volume-command-core") => {
          if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
             || image.pointer_width != 8 {
             return Err(misstep::Report::msg("volume-command-path requires Windows x64 PE"));
          }
-         tools.volume_command_path()
+         tools.volume_command_path(args.get(1).map(String::as_str)==Some("volume-command-core"))
       },
       Some("volume-command-detail") => {
          if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
@@ -1254,7 +1254,7 @@ impl Tools<'_> {
 
    /// Reference-build offline evidence. Capture the explicit handler even
    /// if it has no unwind entry, and the complementary getter's future.
-   fn volume_command_path(&self) -> misstep::Result<()> {
+   fn volume_command_path(&self, core_only: bool) -> misstep::Result<()> {
       use std::collections::BTreeSet;
       let fail=|why:&str| misstep::Report::msg(why.to_owned());
       let at=|rva:usize| self.base+rva;
@@ -1280,7 +1280,8 @@ impl Tools<'_> {
             return Err(fail("reference poll or call/field anchors differ"));
          }
       }
-      println!("volume-command-path revision 1; reference PE; static only");
+      println!("{} revision 1; reference PE; static only",
+         if core_only {"volume-command-core"} else {"volume-command-path"});
       let capture=|root:usize, label:&str| -> Option<Vec<x86::Line>> {
          if !self.image.is_code(root) {
             println!("MISS {label}: target is not code");
@@ -1323,6 +1324,43 @@ impl Tools<'_> {
          }
          Some(lines)
       };
+      if core_only {
+         // The first capture proved this is an argument-shuffling thunk,
+         // not an entry jmp. Verify the decoded instruction boundary and
+         // its explicit tail target, excluding neighboring functions.
+         let body=at(0xafb5470);
+         let getter=at(0xafb3260);
+         let id_scalar=at(0xcb335b0);
+         let volume_scalar=at(0xa7600ae);
+         let field_lookup=at(0xba52aa0);
+         let bytes=self.image.read(setter,13).ok_or_else(||fail("missing setter thunk"))?;
+         let lines=x86::disasm(bytes,setter,4);
+         if lines.len()!=4 || lines[3].addr!=setter+8 || lines[3].len!=5
+            || x86::jump_target(self.image,&bytes[8..],setter+8)!=Some(body)
+            || call(at(0xa76944f))!=Some(id_scalar)
+            || call(at(0xa772556))!=Some(volume_scalar)
+            || call(at(0xa76943c))!=Some(field_lookup)
+            || call(at(0xa77253c))!=Some(field_lookup)
+            || call(at(0xa4e8ad8))!=Some(getter)
+            || call(at(0xa91abc8))!=Some(getter)
+         {
+            return Err(fail("reference thunk or scalar/getter edges differ"));
+         }
+         println!("Validated setter thunk:");
+         for line in &lines {println!("   {}  {}",self.at(line.addr),line.text);}
+         let roots=[
+            (body,"local volume setter core"),
+            (getter,"local volume getter core"),
+            (id_scalar,"user_id scalar conversion"),
+            (volume_scalar,"volume scalar conversion"),
+            (field_lookup,"shared field lookup"),
+         ];
+         for (root,label) in roots {
+            let _=capture(root,label).ok_or_else(||fail("core capture unavailable"))?;
+         }
+         println!("End core capture. No requests executed; runtime account, transport and reapply remain untested.");
+         return Ok(());
+      }
       let mut seen=BTreeSet::new();
       for (root,label) in [(user,"user_id parser"),(volume,"volume parser"),(setter,"shared volume handler")] {
          let mut target=root;
