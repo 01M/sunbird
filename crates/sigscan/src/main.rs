@@ -59,7 +59,7 @@ use phoenix_sigs::{
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check | strings <text> | refs <addr> [end] | dis <addr> \
-                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture]";
+                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -101,6 +101,13 @@ fn main() -> misstep::Result<()> {
          };
          let ix = Index::new(image, isa_of(image, parsed.machine()));
          check(image, &ix, family, parsed.machine(), macho)
+      },
+      Some("volume-scope-locate") => {
+         if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
+            || image.pointer_width != 8 {
+            return Err(misstep::Report::msg("volume-scope-locate requires Windows x64 PE"));
+         }
+         tools.volume_scope_locate()
       },
       Some("volume-scope-capture") => {
          if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
@@ -946,6 +953,51 @@ impl Tools<'_> {
          }
       }
       println!("End capture; tag table, key layout, replay and ABI require review.");
+      Ok(())
+   }
+
+   /// Small offline report for the new structural evidence locator. Include
+   /// exact bytes from the known 2498 reference when a signature misses.
+   fn volume_scope_locate(&self) -> misstep::Result<()> {
+      println!("volume-scope-locate revision 1; static evidence only");
+      let at=|rva:usize| self.base+rva;
+      // This reference table is a capture aid, not used to select a hook.
+      let table=at(0x17c2d7f8);
+      for index in 0..21 {
+         if let Some(bytes)=self.image.read(table+index*4,4) {
+            let delta=i32::from_le_bytes(bytes.try_into().expect("four-byte table entry"));
+            if let Some(target)=table.checked_add_signed(delta as isize) {
+               println!("reference table index {index}: {}",self.at(target));
+               if index==5 || index==7 { self.dis(target,16); }
+            }
+         }
+      }
+      for (name,rva,len) in [
+         ("dispatcher entry",0xcda4590,144),
+         ("update branch",0xcda566a,64),
+         ("update block",0xcda71a2,90),
+         ("replay block",0xcda8dc7,89),
+         ("lookup entry",0xfc9faf0,64),
+         ("lookup return",0xfc9fc07,20),
+         ("caller",0xcd3f6c0,100),
+      ] {
+         if let Some(bytes)=self.image.read(at(rva),len) {
+            println!("reference {name} {}: {:02x?}",self.at(at(rva)),bytes);
+         }
+      }
+      let found=locate::volume_boost::locate_scope_evidence_2498(self.image)
+         .map_err(misstep::Report::msg)?;
+      for (name,addr) in [
+         ("dispatcher",found.dispatcher),("dispatcher call",found.dispatcher_call),
+         ("lookup",found.lookup),("lookup function",found.lookup_fn),
+         ("update",found.update),("replay lookup",found.replay_lookup),
+         ("replay",found.replay),("leaf",found.leaf),("table",found.table),
+         ("tag11",found.tag11_branch),("tag9 candidate",found.tag9_branch),
+         ("cap",found.update_cap),
+      ] {
+         println!("ok    {name}: {}",self.at(addr));
+      }
+      println!("Static locator passed; no runtime/ABI certification. Tag9 reachability not established.");
       Ok(())
    }
 
