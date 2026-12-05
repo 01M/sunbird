@@ -28,9 +28,11 @@ Scale proposal: preserve native curve at <=200; above 200 use continuous bounded
 
 ## Ordered implementation gates
 
-### 0 — preserve and regress (next action)
+### 0 — preserve and regress (runtime A/B/A passed; tests pending)
 
 Backup v13 DLL outside target dir; keep original binary hash and old injector. Pull experiment branch fast-forward-only after clean working-tree check. Build merged source with both test/minimal flags; run minimal state tests. Check new DevTools shortcut Ctrl+Shift+X. Repeat A->B->A at 199->200 per mode switch on one quiet stable source; log actual stock and boost scalar, ensure audible restoration. Optionally compare WASAPI loopback local RMS (fixed device/output, quiet repeatable source, no raw audio uploaded). Cancel and restore. Fail: preserve old DLL, isolate upstream regression; no new feature changes.
+
+**2026-12-05 checkpoint:** merged build reportedly launched; Ctrl+Shift+X works, both minimal hooks ready, A/B/A audible stock -> boost -> stock confirmed with two 4.0 substitutions and final stock 1.9953. See TEST_RESULTS.md. Remaining gate: verify executable fingerprint and run the three existing minimal state unit tests on Windows. Do not start new mutations until gate passes.
 
 ### 1 — semantic identity (v14, observation only)
 
