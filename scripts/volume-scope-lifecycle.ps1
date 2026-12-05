@@ -1,7 +1,7 @@
 # VolumeBooster lifecycle census: build 2383 only, stock gain.
 [CmdletBinding()]
 param(
-    [ValidateSet('All','Idle','Set50','Mute','Unmute','Leave','Join','Set200')]
+    [ValidateSet('All','Idle','Set50','Mute','Unmute','Leave','Join','Set200','Same200')]
     [string]$Phase = 'All'
 )
 
@@ -55,9 +55,15 @@ $jobs=@(
     @{name='Join';action='Зайди обратно в тот же голосовой канал. Дождись подключения.'},
     @{name='Set200';action='Установи громкость A на 200%.'}
 )
-if($Phase -ne 'All'){$jobs=@($jobs | Where-Object name -eq $Phase)}
+if($Phase -eq 'Same200'){
+    $jobs=@(@{name='Same200';action='Один раз нажми на крайнюю правую точку ползунка громкости A. До начала записи у A уже должно быть 200%; после клика тоже 200%. Не перетаскивай ползунок и не используй mute.'})
+}elseif($Phase -ne 'All'){$jobs=@($jobs | Where-Object name -eq $Phase)}
 Write-Host "Report: $output"
 Write-Host 'Усиления нет. Слушать участников не нужно. Для All начни в звонке с A/B, A не заглушён локально. В конце громкость A будет 200%.'
+if($Phase -eq 'Same200'){
+    Write-Host 'До начала записи: находись в звонке, A не заглушён локально, установи ему 200% и подожди несколько секунд.'
+    Write-Host 'Проверяем только повторную установку того же значения. Ноль событий — допустимый результат.'
+}
 $armed=$false
 try {
     foreach($job in $jobs){
@@ -80,6 +86,11 @@ try {
         $updates=($r.labels | Measure-Object -Property matched -Sum).Sum
         $replays=($r.replay_labels | Measure-Object -Property matched -Sum).Sum
         Write-Host "Update matched=$updates; replay calls=$($r.replay); replay matched=$replays; replay unbound=$($r.replay_unbound); tag9=$($r.tags[9]); tag11=$($r.tags[11])"
+        if($job.name -eq 'Same200'){
+            $t=$r.labels[0]
+            Write-Host "A: dispatch=$($t.dispatch); matched=$($t.matched); max_stock=$($t.max_stock); low_stock=$($t.low_stock); zero_stock=$($t.zero_stock); last=$($t.last_input) -> $($t.last_output)"
+            Write-Host 'Результат диагностический; отсутствие событий не означает ошибку. Не повторяй клик.'
+        }
         if($r.expired -or $r.blocked -or $r.pending_restore){throw 'Capture incomplete or unexpected active state; report saved.'}
         if($r.invalid -ne 0 -or $r.unbound -ne 0 -or $r.replay_unbound -ne 0 -or @($r.replay_labels | Where-Object rejected -gt 0).Count){
             Write-Warning 'Наблюдались несовпадения или неподтверждённые цепочки. Сохранены для анализа; gain не изменён.'
