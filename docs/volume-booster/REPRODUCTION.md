@@ -195,3 +195,7 @@ Two different people A/B, any initial volume. Start each phase in PowerShell, pr
 ### Identity layout capture (after successful revision 2)
 
 Run `pwsh -NoProfile -File .\scripts\volume-identity-layout-capture.ps1` in the running build-2383 client environment; output `volume-identity-layout-capture.json`. No voice call or slider actions required. Fingerprint and call edges checked; read code only, bounded known roots and windows, partial output saved. Windows execution pending.
+
+### Full-key identity capture (requires rebuilt minimal DLL)
+
+Close Phoenix; preserve v13 DLL. Set SUNBIRD_VOLUME_BOOST_TEST=1, SUNBIRD_VOLUME_BOOST_MINIMAL=1, SUNBIRD_VOLUME_IDENTITY_TRACE=1, build loader in a separate target-identity directory. Start with old injector, same home and 2383 executable. Enable volumeBoostTest(true), cancel, stock. Run scripts/volume-identity-full-key.ps1, A/B/A/B with any small volume changes, export volume-identity-full-key.json. Generic hooks unchanged, specialized events contain bounded pseudonymous equality aliases only. Hash collisions possible; no actual Discord user ID exported or validated externally. Run targeted volume_identity_tests on Windows. Temporary entry hooks may crash; stop on cleanup failure. No permanent boost changes.

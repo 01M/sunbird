@@ -298,6 +298,24 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
          },
       )?,
    )?;
+   #[cfg(all(windows, target_arch = "x86_64"))]
+   if option_env!("SUNBIRD_VOLUME_IDENTITY_TRACE") == Some("1") {
+      native.set(
+         "volumeIdentityHook",
+         Function::new(ctx.clone(), |ctx: Ctx<'js>, addr: Value<'js>, limit: u64, stage: String| {
+            let image = image().ok_or_else(|| Exception::throw_internal(&ctx, "not started"))?;
+            let addr = parse(&ctx, &addr)?;
+            let mode = match stage.as_str() {
+               "map" => 1,
+               "constructor" => 2,
+               "hash" => 3,
+               _ => return Err(Exception::throw_type(&ctx, "expected map, constructor or hash")),
+            };
+            observe::hook_identity(image, addr, limit.min(64), mode)
+               .map_err(|err| Exception::throw_message(&ctx, &err))
+         })?,
+      )?;
+   }
    native.set(
       "unhook",
       Function::new(ctx.clone(), |ctx: Ctx<'js>, id: usize| {
@@ -317,12 +335,15 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
 mod observe {
    use std::{
       cell::Cell,
+      collections::hash_map::RandomState,
+      hash::BuildHasher,
       panic::{
          self,
          AssertUnwindSafe,
       },
       sync::{
          Mutex,
+         OnceLock,
          PoisonError,
          atomic::{
             AtomicU64,
@@ -366,6 +387,134 @@ mod observe {
    enum Trace {
       /// A call into a function `phoenix.native.hook` observes.
       Native(Hit),
+      VolumeIdentity(IdentityHit),
+   }
+
+   // Research-only bounded snapshots. RandomState lives for this process,
+   // so equality labels do not disclose the original ID or persist across
+   // client restarts. Hash collisions remain possible.
+   static IDENTITY_SALT: OnceLock<RandomState> = OnceLock::new();
+   static IDENTITY_SEQ: AtomicU64 = AtomicU64::new(1);
+
+   fn number_alias(value: u64) -> String {
+      let salt = IDENTITY_SALT.get_or_init(RandomState::new);
+      format!("N{:016x}", salt.hash_one(("number", value)))
+   }
+
+   #[derive(Serialize)]
+   struct KeyShape {
+      length: usize,
+      decimal: bool,
+      bytes_alias: String,
+      number_alias: Option<String>,
+   }
+
+   fn key_shape(bytes: &[u8]) -> Option<KeyShape> {
+      if bytes.is_empty() || bytes.len() > 128 {
+         return None;
+      }
+      let decimal = bytes.iter().all(u8::is_ascii_digit);
+      let number_alias = if decimal {
+         std::str::from_utf8(bytes).ok().and_then(|s| s.parse::<u64>().ok()).map(number_alias)
+      } else {
+         None
+      };
+      let salt = IDENTITY_SALT.get_or_init(RandomState::new);
+      Some(KeyShape {
+         length: bytes.len(),
+         decimal,
+         bytes_alias: format!("B{:016x}", salt.hash_one(("bytes", bytes))),
+         number_alias,
+      })
+   }
+
+   fn bounded_read(addr: u64, len: u64) -> Option<Vec<u8>> {
+      if !(1..=128).contains(&len) || addr < 0x1_0000
+         || addr.checked_add(len)? > 0x8000_0000_0000 {
+         return None;
+      }
+      let len = usize::try_from(len).ok()?;
+      let bytes = Os::read_memory(usize::try_from(addr).ok()?, len)?;
+      (bytes.len() == len).then_some(bytes)
+   }
+
+   fn word_at(bytes: &[u8], offset: usize) -> Option<u64> {
+      Some(u64::from_le_bytes(bytes.get(offset..offset + 8)?.try_into().ok()?))
+   }
+
+   fn read_key(addr: u64, len: u64) -> Option<KeyShape> {
+      key_shape(&bounded_read(addr, len)?)
+   }
+
+   #[derive(Serialize)]
+   struct IdentityHit {
+      hook: usize,
+      seq: u64,
+      at: String,
+      caller: String,
+      stage: &'static str,
+      map_key: Option<String>,
+      key: Option<KeyShape>,
+      value: Option<f32>,
+   }
+
+   fn identity_hit(id: usize, mode: usize, at: String, regs: &Regs) {
+      let caller = usize::try_from(regs.ret).map_or_else(String::new, place);
+      let args = regs.args();
+      let (stage, map_key, key, value) = match mode {
+         1 if matches!(caller.as_str(), "+0x59cc243" | "+0x59cc957") => {
+            let value = bounded_read(args[3], 4)
+               .and_then(|b| Some(f32::from_le_bytes(b.try_into().ok()?)))
+               .filter(|v| v.is_finite());
+            (if caller == "+0x59cc243" { "map-default" } else { "map-stream" },
+             Some(number_alias(args[1])), None, value)
+         },
+         2 if caller.starts_with('+') => {
+            ("constructor", None, read_key(args[1], args[2]), None)
+         },
+         3 if caller == "+0xfae81cf" => {
+            let key = bounded_read(args[1], 24).and_then(|b| {
+               let cap = word_at(&b, 0)?;
+               let ptr = word_at(&b, 8)?;
+               let len = word_at(&b, 16)?;
+               if cap < len { return None; }
+               read_key(ptr, len)
+            });
+            ("participant-hash", None, key, None)
+         },
+         _ => return,
+      };
+      phoenix_runtime::remote::record(&Trace::VolumeIdentity(IdentityHit {
+         hook: id,
+         seq: IDENTITY_SEQ.fetch_add(1, Ordering::Relaxed),
+         at, caller, stage, map_key, key, value,
+      }));
+   }
+
+   #[cfg(test)]
+   mod volume_identity_tests {
+      use super::*;
+
+      #[test]
+      fn decimal_keys_match_numeric_aliases_without_exporting_id() {
+         let key = key_shape(b"1234567890123456789").unwrap();
+         assert_eq!(key.length, 19);
+         assert!(key.decimal);
+         assert_eq!(key.number_alias, Some(number_alias(1234567890123456789)));
+         assert_ne!(key.bytes_alias, key_shape(b"1234567890123456790").unwrap().bytes_alias);
+      }
+
+      #[test]
+      fn non_decimal_and_bounds() {
+         assert!(key_shape(&[]).is_none());
+         assert!(key_shape(&[b'a'; 129]).is_none());
+         let key = key_shape(b"voice:sample").unwrap();
+         assert!(!key.decimal);
+         assert!(key.number_alias.is_none());
+         assert!(key_shape(b"999999999999999999999999999999").unwrap().number_alias.is_none());
+         assert!(bounded_read(0, 16).is_none());
+         assert!(bounded_read(u64::MAX, 8).is_none());
+      }
    }
 
    /// One call into a hooked function, as `/events` shows it.
@@ -392,6 +541,7 @@ mod observe {
       addr:  AtomicUsize,
       hits:  AtomicU64,
       limit: AtomicU64,
+      identity: AtomicUsize,
    }
 
    static SLOTS: [Slot; MAX_HOOKS] = [const {
@@ -399,6 +549,7 @@ mod observe {
          addr:  AtomicUsize::new(0),
          hits:  AtomicU64::new(0),
          limit: AtomicU64::new(0),
+         identity: AtomicUsize::new(0),
       }
    }; MAX_HOOKS];
    static OBSERVED: Mutex<[Option<Observed>; MAX_HOOKS]> = Mutex::new([const { None }; MAX_HOOKS]);
@@ -406,6 +557,27 @@ mod observe {
    /// Observes the function at `addr`, logging its first `limit` calls.
    /// Returns the hook's id.
    pub fn hook(image: &Image<'static>, addr: usize, limit: u64) -> Result<usize, String> {
+      hook_identity(image, addr, limit, 0)
+   }
+
+   // The special modes are build-2383 diagnostic entry points only.
+   // The capture script checks the exact executable hash and call edges.
+   // Never use these RVAs as a production locator or on another binary.
+   pub fn hook_identity(image: &Image<'static>, addr: usize, limit: u64, mode: usize) -> Result<usize, String> {
+      if mode != 0 {
+         let expected = match mode {
+            1 => 0x6067f70,
+            2 => 0x86b2a10,
+            3 => 0x7040c50,
+            _ => return Err("unknown identity observation mode".to_owned()),
+         };
+         if !cfg!(all(windows, target_arch = "x86_64"))
+            || option_env!("SUNBIRD_VOLUME_IDENTITY_TRACE") != Some("1")
+            || addr.checked_sub(super::base()) != Some(expected)
+            || !(1..=64).contains(&limit) {
+            return Err("unsupported identity observation site or limit".to_owned());
+         }
+      }
       let mut observed = OBSERVED.lock().unwrap_or_else(PoisonError::into_inner);
       if let Some(id) = observed
          .iter()
@@ -420,6 +592,7 @@ mod observe {
       let slot = &SLOTS[id];
       slot.addr.store(addr, Ordering::Relaxed);
       slot.hits.store(0, Ordering::Relaxed);
+      slot.identity.store(mode, Ordering::Relaxed);
       slot.limit.store(limit, Ordering::Relaxed);
       // SAFETY: the debug console's user picks a function start. A wrong pick
       // can crash Discord, which a reversing tool accepts.
@@ -477,6 +650,11 @@ mod observe {
          return;
       };
       if slot.hits.fetch_add(1, Ordering::Relaxed) >= slot.limit.load(Ordering::Relaxed) {
+         return;
+      }
+      let mode = slot.identity.load(Ordering::Relaxed);
+      if mode != 0 {
+         identity_hit(id, mode, place(slot.addr.load(Ordering::Relaxed)), regs);
          return;
       }
       let args = regs.args();
