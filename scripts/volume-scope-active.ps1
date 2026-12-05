@@ -53,7 +53,7 @@ function Test-Clean($r){
     return $true
 }
 $jobs=if($RestoreOnly -ne 'None'){
-    @(@{phase="restore$RestoreOnly";target=$RestoreOnly;instruction="Только участник $RestoreOnly: 199% -> 200%. Проверь обычную громкость."})
+    @(@{phase="restore$RestoreOnly";target=$RestoreOnly;instruction="Только участник ${RestoreOnly}: 199% -> 200%. Проверь обычную громкость."})
 }else{
     @(
         @{phase='stock';target='None';instruction='Оба участника: 199% -> 200%. Послушай тихий источник каждого.'},
