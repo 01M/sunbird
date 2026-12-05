@@ -2,8 +2,11 @@
 [CmdletBinding()]
 param(
     [ValidateSet('None','A','B')]
-    [string]$RestoreOnly = 'None'
+    [string]$RestoreOnly = 'None',
+    [ValidateSet('Both','A','B')]
+    [string]$Target = 'Both'
 )
+if($RestoreOnly -ne 'None' -and $Target -ne 'Both'){throw 'Use either -RestoreOnly or -Target.'}
 
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix'
@@ -41,7 +44,7 @@ $results=[System.Collections.Generic.List[object]]::new()
 $runId=[guid]::NewGuid().ToString('N').Substring(0,8)
 $output=Join-Path (Get-Location) "volume-scope-active-v1-$runId.json"
 function Save-Report {
-    [ordered]@{build=2383;activeRevision=1;mode='scoped-active';restoreOnly=$RestoreOnly;phases=$results.ToArray();limitations='Counts and last completed setter arguments, not PCM. One unchanged voice connection required. Manual restore, no replay or SEH validation. No raw IDs or pointers.'} |
+    [ordered]@{build=2383;activeRevision=1;mode='scoped-active';restoreOnly=$RestoreOnly;target=$Target;phases=$results.ToArray();limitations='Counts and last completed setter arguments, not PCM. One unchanged voice connection required. Manual restore, no replay or SEH validation. No raw IDs or pointers.'} |
         ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
     Move-Item -LiteralPath "$output.tmp" -Destination $output -Force
 }
@@ -57,11 +60,14 @@ $jobs=if($RestoreOnly -ne 'None'){
 }else{
     @(
         @{phase='stock';target='None';instruction=@('A: поставь 50%, подожди 2 секунды, поставь 200%, подожди 2 секунды.','B: поставь 50%, подожди 2 секунды, поставь 200%, подожди 2 секунды.','Послушай обычную громкость обоих участников.')},
-        @{phase='boostA';target='A';instruction=@('A: поставь 50%, затем 199%, затем 200%. Послушай разницу.','B: поставь 50%, затем 199%, затем 200%. Послушай: резкого скачка быть не должно.','A: поставь 0%, подожди 2 секунды. Поставь 50%, подожди 2 секунды.','A: поставь 200%, подожди 2 секунды. Послушай усиление. Не трогай больше ползунки.')},
+        @{phase='boostA';target='A';instruction=@('A: поставь 50%, затем 199%, затем 200%. Послушай разницу.','B: поставь 50%, затем 199%, затем 200%. Послушай: резкого скачка быть не должно.','A: перемести ползунок до упора влево, убедись, что отображается именно 0%, не закрывай меню, подожди 3 секунды. Затем поставь 50%, подожди 2 секунды.','A: поставь 200%, подожди 2 секунды. Послушай усиление. Не трогай больше ползунки.')},
         @{phase='restoreA';target='A';instruction=@('Только A: поставь 50%, подожди 2 секунды.','Поставь ему 200%, подожди 2 секунды. Послушай обычную громкость.')},
-        @{phase='boostB';target='B';instruction=@('B: поставь 50%, затем 199%, затем 200%. Послушай разницу.','A: поставь 50%, затем 199%, затем 200%. Послушай: резкого скачка быть не должно.','B: поставь 0%, подожди 2 секунды. Поставь 50%, подожди 2 секунды.','B: поставь 200%, подожди 2 секунды. Послушай усиление. Не трогай больше ползунки.')},
+        @{phase='boostB';target='B';instruction=@('B: поставь 50%, затем 199%, затем 200%. Послушай разницу.','A: поставь 50%, затем 199%, затем 200%. Послушай: резкого скачка быть не должно.','B: перемести ползунок до упора влево, убедись, что отображается именно 0%, не закрывай меню, подожди 3 секунды. Затем поставь 50%, подожди 2 секунды.','B: поставь 200%, подожди 2 секунды. Послушай усиление. Не трогай больше ползунки.')},
         @{phase='restoreB';target='B';instruction=@('Только B: поставь 50%, подожди 2 секунды.','Поставь ему 200%, подожди 2 секунды. Послушай обычную громкость.')}
     )
+}
+if($RestoreOnly -eq 'None' -and $Target -ne 'Both'){
+    $jobs=@($jobs | Where-Object {$_.phase -eq 'stock' -or $_.target -eq $Target})
 }
 Write-Host "Report: $output"
 Write-Warning 'Уменьши общую громкость системы/наушников. Тихий источник. Не выходи из звонка до восстановления. При любом дискомфорте сразу уменьши громкость.'
@@ -99,7 +105,15 @@ try {
         $results.Add(@{phase=$phase;report=$r;passed=[bool]$passed})
         Save-Report
         Write-Host "$phase : A modified=$($r.labels[0].modified), B modified=$($r.labels[1].modified), pending=$($r.pending_restore), passed=$passed"
-        if(-not $passed){throw 'Phase failed; report saved. Stop, restore stock manually before any next boost.'}
+        if(-not $passed){
+            if($phase.StartsWith('boost')){
+                Write-Host "Target: modified=$($t.modified); zero_stock=$($t.zero_stock); low_stock=$($t.low_stock); last=$($t.last_input) -> $($t.last_output)"
+                Write-Host "Other: modified=$($o.modified); max_stock=$($o.max_stock); last=$($o.last_input) -> $($o.last_output)"
+                if($t.zero_stock -eq 0){Write-Warning 'Не зарегистрирован вызов setter с точно нулевым gain. Проверка 0% не пройдена.'}
+                if($o.max_stock -eq 0){Write-Warning 'Не зарегистрировано штатное максимальное значение второго участника.'}
+            }
+            throw 'Phase failed; report saved. Stop, restore stock manually before any next boost.'
+        }
     }
 }finally{
     if($armed){
