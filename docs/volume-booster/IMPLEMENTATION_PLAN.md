@@ -28,13 +28,15 @@ Scale proposal: preserve native curve at <=200; above 200 use continuous bounded
 
 ## Ordered implementation gates
 
-### 0 — preserve and regress (runtime A/B/A passed; tests pending)
+### 0 — preserve and regress (passed)
 
 Backup v13 DLL outside target dir; keep original binary hash and old injector. Pull experiment branch fast-forward-only after clean working-tree check. Build merged source with both test/minimal flags; run minimal state tests. Check new DevTools shortcut Ctrl+Shift+X. Repeat A->B->A at 199->200 per mode switch on one quiet stable source; log actual stock and boost scalar, ensure audible restoration. Optionally compare WASAPI loopback local RMS (fixed device/output, quiet repeatable source, no raw audio uploaded). Cancel and restore. Fail: preserve old DLL, isolate upstream regression; no new feature changes.
 
-**2026-12-05 checkpoint:** merged build reportedly launched; Ctrl+Shift+X works, both minimal hooks ready, A/B/A audible stock -> boost -> stock confirmed with two 4.0 substitutions and final stock 1.9953. See TEST_RESULTS.md. Remaining gate: verify executable fingerprint and run the three existing minimal state unit tests on Windows. Do not start new mutations until gate passes.
+**2026-12-05 checkpoint:** merged build reportedly launched; Ctrl+Shift+X works, both minimal hooks ready, A/B/A audible stock -> boost -> stock confirmed with two 4.0 substitutions and final stock 1.9953. See TEST_RESULTS.md. Executable SHA-256 matched exactly; Windows targeted minimal tests 3/3 passed. Gate 0 closed.
 
-### 1 — semantic identity (v14, observation only)
+### 1 — semantic identity (v14, observation only; current)
+
+First capture: scripts/volume-identity-capture.ps1, four explicit stock-only phases A1/B1/A2/B2; observe known native map, gain constructor and tagged participant dispatcher; equality aliases shared across phases, no raw keys in exported report. Built-in observers do hold raw snapshots locally. No leaf correlation yet, 16-byte peek limits key coverage. Source reviewed, Windows execution pending. Stop on cleanup failure; no permanent hooks or gain changes.
 
 Map existing high-level keyed operations to final participant dispatch. Evidence roots: 0x6067f70 native map write with key-like RDX and f32 ptr R9; user/stream getters 0x6aeb1a0 / 0x6af1680; task subtype 0x8000000000000012, record+0x10/+0x18 key-like fields; 0x86b2a10 command construction; SetParticipantGain outer 0x8000000000000002 / inner 0x0b, nested payload+0x20 f32; 0xfae7210 matched lookup and final call 0xfae98a3 plus second 0xfaeaf30. Compare key representations statically and dynamically using bounded scoped observation on verified ABI. Do not assume 24-byte key is user ID or hook Rust dual-register return as C struct. Use local equality / session aliases in output, no raw user IDs, addresses, tokens or audio. Do not reuse stale native pointers. Establish whether stable user ID, internal media handle or composite connection/participant key travels each boundary. If translation required, recover mapping and lifecycle; prefer already-known tagged record/caller over broad event scans. Tests A/B participants, A again, B again, leave/rejoin and stream start; compare stable key and generation. Gate: distinct identities, known relation UI->engine, no false association; pass-through audio unchanged.
 

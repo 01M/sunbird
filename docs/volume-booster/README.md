@@ -40,3 +40,5 @@ Both inspected downstream setter paths contain an explicit [0, 200] clamp (norma
 The subsequent native map lookups show separate keyed volume tables returning stored f32 without an upper clamp (defaults 100 and 18). The immediate B task passes its float to a nested operation, while the deferred path is correlated with user_volume_setting_updated telemetry. At that historical stage native write, persistence and engine acceptance were unresolved. The updated Vencord comparison favors investigating native-store reuse first, not adding parallel storage prematurely. See ARCHITECTURE.md and REFERENCE_IMPLEMENTATION.md.
 
 **Latest checkpoint:** reported merged 0.6.9 runtime A/B/A passes, stock restoration via slider confirmed. Exact executable fingerprint recheck and minimal unit tests pending before v14. See TEST_RESULTS.md and IMPLEMENTATION_PLAN.md.
+
+**Gate 0 closed:** SHA-256 matched and all 3 targeted minimal tests passed on Windows. Next: stock-only identity correlation, see IMPLEMENTATION_PLAN.md.
