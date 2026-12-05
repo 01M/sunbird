@@ -45,6 +45,8 @@ mod looks;
 pub mod mana_theme;
 mod members;
 mod message;
+#[cfg(x86_desktop)]
+mod message_fade;
 mod modal;
 mod notices;
 mod observers;
@@ -409,6 +411,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("stream", || stream::install(&image, &ix));
    #[cfg(target_os = "linux")]
    feature("wheel", || wheel::install(&image, &ix));
+   #[cfg(x86_desktop)]
+   feature("message_fade", || message_fade::install(&image, &ix));
    feature("call_buttons", || call_buttons::install(&image, &ix));
    feature("call_idle_dm", || call_idle::install_dm(&image, &ix));
    feature("call_idle_afk", || call_idle::install_guild_afk(&image, &ix));
@@ -888,11 +892,14 @@ impl Platform for Desktop {
          Tweak::SpotifyKeepActivityWhenIdle => Hold::Spotify(spotify::Tweak::IdleActivity),
          Tweak::UnlockStreamQuality => Hold::StreamQuality,
          Tweak::WheelLineHeight if cfg!(target_os = "linux") => Hold::WheelLineHeight,
+         Tweak::NoAnimationMessageFade if cfg!(x86_desktop) => Hold::NoMessageFade,
          Tweak::QuickReactions(count) if (1..=reactions::MOST).contains(&count) => {
             Hold::QuickReactions(count)
          },
          Tweak::QuickReactions(_) => return Err(UiRefusal::Failed),
-         Tweak::NoHaptics | Tweak::WheelLineHeight => return Err(UiRefusal::NotOnThisPlatform),
+         Tweak::NoHaptics | Tweak::WheelLineHeight | Tweak::NoAnimationMessageFade => {
+            return Err(UiRefusal::NotOnThisPlatform);
+         },
       };
       holds::take(plugin, hold)
          .map(Holding::Tweak)

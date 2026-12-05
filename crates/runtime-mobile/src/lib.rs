@@ -267,7 +267,8 @@ impl Platform for Mobile {
          | Tweak::SpotifyKeepPlayingInVoice
          | Tweak::SpotifyKeepActivityWhenIdle
          | Tweak::UnlockStreamQuality
-         | Tweak::WheelLineHeight => Err(UiRefusal::NotOnThisPlatform),
+         | Tweak::WheelLineHeight
+         | Tweak::NoAnimationMessageFade => Err(UiRefusal::NotOnThisPlatform),
       }
    }
 

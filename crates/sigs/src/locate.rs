@@ -48,6 +48,8 @@ pub mod media_viewer;
 #[cfg(desktop_locators)]
 pub mod message;
 #[cfg(desktop_locators)]
+pub mod message_fade;
+#[cfg(desktop_locators)]
 pub mod modal;
 pub mod menu;
 #[cfg(desktop_locators)]
@@ -795,6 +797,18 @@ pub const LOCATORS: &[Locator] = &[
             Ok(wheel::X86_ONLY.to_owned())
          } else {
             wheel::wheel(ix).map(|found| format!("{found:x?}"))
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "message fade",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.isa == crate::index::Isa::Aarch64 {
+            Ok("arm64 not supported yet".to_owned())
+         } else {
+            message_fade::message_fade(ix).map(|found| format!("{found:x?}"))
          }
       },
    },

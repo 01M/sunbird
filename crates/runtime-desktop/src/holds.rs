@@ -49,6 +49,7 @@ pub enum Hold {
    HiddenCalls,
    Spotify(Tweak),
    WheelLineHeight,
+   NoMessageFade,
 }
 
 struct Held {
@@ -70,6 +71,10 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
       Hold::WheelLineHeight => wheel::acquire(),
       #[cfg(not(target_os = "linux"))]
       Hold::WheelLineHeight => false,
+      #[cfg(x86_desktop)]
+      Hold::NoMessageFade => crate::message_fade::ready(),
+      #[cfg(not(x86_desktop))]
+      Hold::NoMessageFade => false,
       Hold::QuickReactions(_) => reactions::ready(),
       Hold::HiddenGift => composer::hide_gift(true),
       Hold::Spotify(tweak) => spotify::acquire(tweak),
@@ -137,6 +142,7 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
          Hold::QuickReactions(_) => reactions_gone = true,
          Hold::AvatarViewer
          | Hold::FavoriteMedia
+         | Hold::NoMessageFade
          | Hold::StreamQuality
          | Hold::HiddenCalls
          | Hold::HiddenCount(_)
@@ -168,6 +174,8 @@ fn apply(held: &[Held]) {
    avatar_viewer::unlock(held.iter().any(|entry| entry.hold == Hold::AvatarViewer));
    #[cfg(x86_desktop)]
    crate::favorite_media::enable(held.iter().any(|entry| entry.hold == Hold::FavoriteMedia));
+   #[cfg(x86_desktop)]
+   crate::message_fade::enable(held.iter().any(|entry| entry.hold == Hold::NoMessageFade));
    stream::unlock(held.iter().any(|entry| entry.hold == Hold::StreamQuality));
    call_buttons::hide(held.iter().any(|entry| entry.hold == Hold::HiddenCalls));
 }
