@@ -46,15 +46,16 @@ if(-not $match.Success -or ((Get-Address $match.Groups[1].Value)-$base) -ne 0x8b
 
 $state=Invoke-Native 'phoenix.native.volumeBoostProbe("status")'
 if($state -notmatch 'mode: stock;' -or $state -match 'unavailable'){throw 'Включи штатный режим через volumeBoostProbe("cancel").'}
-$ready=(Invoke-NativeJson '({ready:typeof phoenix.native.volumeIdentityHook==="function"})').ready
+$ready=(Invoke-NativeJson '({ready:typeof phoenix.native.volumeIdentityHook==="function" && phoenix.native.volumeIdentityRevision===2})').ready
 if(-not $ready){throw 'Нужна новая минимальная DLL с SUNBIRD_VOLUME_IDENTITY_TRACE=1.'}
 $targets=@(
     @{at='+0x6067f70';stage='map'},
     @{at='+0x86b2a10';stage='constructor'},
-    @{at='+0x7040c50';stage='hash'}
+    @{at='+0xfbfb830';stage='lookup'},
+    @{at='+0xfae7210';stage='dispatch'}
 )
 $sites=@($targets | ForEach-Object at)
-foreach($pair in @(@{site='+0x59cc23e';target=0x6067f70},@{site='+0xfae81ca';target=0x7040c50})){
+foreach($pair in @(@{site='+0x59cc23e';target=0x6067f70},@{site='+0xb5b65e6';target=0xfae7210},@{site='+0xfae988e';target=0xfbfb830})){
     $line=(Invoke-NativeJson "({code:phoenix.native.dis('$($pair.site)',1)})").code[0]
     $m=[regex]::Match($line,'\bcall\s+([0-9a-f]{8,16})h\b','IgnoreCase')
     if(-not $m.Success -or ((Get-Address $m.Groups[1].Value)-$base) -ne $pair.target){throw "Unexpected call at $($pair.site)"}
@@ -71,11 +72,11 @@ $phases=@(
     @{name='B2';instruction='Снова второй (B)'}
 )
 $results=[System.Collections.Generic.List[object]]::new()
-$output=Join-Path (Get-Location) 'volume-identity-full-key.json'
+$output=Join-Path (Get-Location) 'volume-identity-full-key-v2.json'
 function Save-Report {
     [ordered]@{
-        build=2383;mode='stock';phases=$results.ToArray()
-        limitations='Process-randomized equality aliases of bounded live key contents and parsed decimal u64, not raw IDs. Hash collisions possible. Native-map key semantic type not established. Observations bounded and phase-labeled, not exact per-command correlation or reconnect/leaf proof. No gain changes.'
+        build=2383;revision=2;mode='stock';phases=$results.ToArray()
+        limitations='Process-randomized equality aliases of bounded live key contents and parsed decimal u64, not raw IDs. Hash collisions possible. Native-map key semantic type not established. Observations bounded and phase-labeled. Dispatcher, lookup and existing leaf event share thread aliases and sequence ordering; adjacency does not itself prove causal matching. Object and connection aliases are transient, never persistent keys. Reconnect not tested. No gain changes.'
     } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
     Move-Item -LiteralPath "$output.tmp" -Destination $output -Force
 }
@@ -94,18 +95,21 @@ foreach($phase in $phases){
     $errorStage=$null
     try {
         foreach($t in $targets){
-            $ids[$t.at]=(Invoke-NativeJson "({id:phoenix.native.volumeIdentityHook('$($t.at)',64,'$($t.stage)')})").id
+            $ids[$t.at]=(Invoke-NativeJson "({id:phoenix.native.volumeIdentityHook('$($t.at)',32,'$($t.stage)')})").id
         }
         Write-Host "ЗАПИСЬ ИДЁТ: $($phase.instruction). Перейди в Discord, немного измени его громкость."
         [void](Read-Host 'Вернись сюда и нажми Enter после изменения')
         foreach($e in (Get-Snapshot)){
-            if($e.source -ne 'volumeIdentity' -or $e.at -notin $sites -or $e.hook -ne $ids[$e.at] -or [long]$e.seq -le $floor){continue}
+            if($e.source -ne 'volumeIdentity' -or [long]$e.seq -le $floor){continue}
+            if($e.stage -in @('gain-update','gain-replay')){
+                if($e.hook -ne $ids['+0xfae7210']){continue}
+            } elseif($e.at -notin $sites -or $e.hook -ne $ids[$e.at]){continue}
             # Whitelist the sanitized fields even though this event type
             # never exports raw arguments or key bytes.
             $key=if($e.key){@{length=$e.key.length;decimal=$e.key.decimal;bytes_alias=$e.key.bytes_alias;number_alias=$e.key.number_alias}}else{$null}
-            $events.Add(@{seq=$e.seq;stage=$e.stage;at=$e.at;caller=$e.caller;map_key=$e.map_key;key=$key;value=$e.value})
+            $events.Add(@{seq=$e.seq;stage=$e.stage;at=$e.at;caller=$e.caller;map_key=$e.map_key;key=$key;value=$e.value;thread_alias=$e.thread_alias;connection_alias=$e.connection_alias;handle_alias=$e.handle_alias;object_alias=$e.object_alias})
         }
-        $counts=@(Get-Hooks | Where-Object at -in $sites | ForEach-Object {@{at=$_.at;hits=$_.hits;possiblyCapped=($_.hits -ge 64)}})
+        $counts=@(Get-Hooks | Where-Object at -in $sites | ForEach-Object {@{at=$_.at;hits=$_.hits;totalHits=$_.total_hits;leafHits=$_.leaf_hits;possiblyCapped=($_.hits -ge 32 -or $_.leaf_hits -ge 32)}})
     } catch {
         $errorStage='capture failed'
         Write-Warning 'Capture failed; cleanup will run.'
@@ -118,6 +122,11 @@ foreach($phase in $phases){
     $results.Add(@{phase=$phase.name;events=@($events.ToArray() | Sort-Object seq);counts=$counts;cleanup=$cleanup.ToArray();error=$errorStage})
     Save-Report
     Write-Host "$($phase.name): $($events.Count) записей"
+    foreach($stage in @('map-default','constructor','participant-dispatch','audio-lookup','gain-update')){
+        $n=@($events | Where-Object stage -eq $stage).Count
+        Write-Host "  $stage : $n"
+    }
+    if(-not @($events | Where-Object stage -eq 'participant-dispatch').Count){Write-Warning 'Нет событий нужной команды; фаза неполная.'}
     if($errorStage -or @($cleanup | Where-Object {-not $_.removed}).Count){throw 'Capture or cleanup incomplete; restart client if an observer remains.'}
 }
 Write-Host "Report: $output"

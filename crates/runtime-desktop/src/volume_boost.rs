@@ -736,6 +736,7 @@ extern "C" fn minimal_update(context: *mut u8, input: f32) {
       } else { input }
    };
    record("participant update",input,Some(sent));
+   crate::js::native::volume_identity_gain(context as usize, sent, false);
    // SAFETY: scoped native caller provides the live object; leaf simply
    // stores two f32s and returns. Read only the scalar fields already
    // accessed by that leaf during this same call, never a retained pointer.
@@ -751,6 +752,7 @@ extern "C" fn minimal_replay(context: *mut u8, input: f32) {
          state.target == Some(context as usize)
       };
       record(if same {"participant replay selected"} else {"participant replay other"},input,None);
+      crate::js::native::volume_identity_gain(context as usize, input, true);
    }
    unsafe { MINIMAL_REPLAY.wait()(context,input) };
 }

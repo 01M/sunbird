@@ -300,6 +300,7 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
    )?;
    #[cfg(all(windows, target_arch = "x86_64"))]
    if option_env!("SUNBIRD_VOLUME_IDENTITY_TRACE") == Some("1") {
+      native.set("volumeIdentityRevision", 2)?;
       native.set(
          "volumeIdentityHook",
          Function::new(ctx.clone(), |ctx: Ctx<'js>, addr: Value<'js>, limit: u64, stage: String| {
@@ -308,8 +309,9 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
             let mode = match stage.as_str() {
                "map" => 1,
                "constructor" => 2,
-               "hash" => 3,
-               _ => return Err(Exception::throw_type(&ctx, "expected map, constructor or hash")),
+               "dispatch" => 3,
+               "lookup" => 4,
+               _ => return Err(Exception::throw_type(&ctx, "expected map, constructor, dispatch or lookup")),
             };
             observe::hook_identity(image, addr, limit.min(64), mode)
                .map_err(|err| Exception::throw_message(&ctx, &err))
@@ -327,6 +329,15 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
       Function::new(ctx.clone(), |ctx: Ctx<'js>| json(&ctx, &observe::list()))?,
    )?;
    Ok(native)
+}
+
+// Only the existing scoped minimal call hooks invoke this diagnostic.
+// It never reads or retains the audio object.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(crate) fn volume_identity_gain(context: usize, gain: f32, replay: bool) {
+   if option_env!("SUNBIRD_VOLUME_IDENTITY_TRACE") == Some("1") {
+      observe::identity_gain(context, gain, replay);
+   }
 }
 
 /// `phoenix.native.hook`, on `phoenix_hook`'s `observe` stubs, which save the
@@ -446,6 +457,27 @@ mod observe {
       key_shape(&bounded_read(addr, len)?)
    }
 
+   fn scoped_alias(domain: &str, value: u64) -> String {
+      let salt = IDENTITY_SALT.get_or_init(RandomState::new);
+      format!("{:016x}", salt.hash_one((domain, value)))
+   }
+
+   fn thread_alias() -> String {
+      scoped_alias("thread", u64::from(Os::current_thread_id()))
+   }
+
+   // Check the known return address before spending the capture budget.
+   // Mode 3 also checks the nested command tag before spending a slot.
+   fn identity_caller_matches(mode: usize, rva: Option<usize>) -> bool {
+      match (mode, rva) {
+         (1, Some(0x59cc243 | 0x59cc957)) => true,
+         (2, Some(0x8b2b8c6)) => true,
+         (3, Some(0xb5b65eb)) => true,
+         (4, Some(0xfae9893)) => true,
+         _ => false,
+      }
+   }
+
    #[derive(Serialize)]
    struct IdentityHit {
       hook: usize,
@@ -456,11 +488,17 @@ mod observe {
       map_key: Option<String>,
       key: Option<KeyShape>,
       value: Option<f32>,
+      thread_alias: String,
+      connection_alias: Option<String>,
+      handle_alias: Option<String>,
+      object_alias: Option<String>,
    }
 
    fn identity_hit(id: usize, mode: usize, at: String, regs: &Regs) {
       let caller = usize::try_from(regs.ret).map_or_else(|_| String::new(), place);
       let args = regs.args();
+      let mut connection_alias = None;
+      let mut handle_alias = None;
       let (stage, map_key, key, value) = match mode {
          1 if matches!(caller.as_str(), "+0x59cc243" | "+0x59cc957") => {
             let value = bounded_read(args[3], 4)
@@ -469,18 +507,29 @@ mod observe {
             (if caller == "+0x59cc243" { "map-default" } else { "map-stream" },
              Some(number_alias(args[1])), None, value)
          },
-         2 if caller.starts_with('+') => {
+         2 if caller == "+0x8b2b8c6" => {
             ("constructor", None, read_key(args[1], args[2]), None)
          },
-         3 if caller == "+0xfae81cf" => {
-            let key = bounded_read(args[1], 24).and_then(|b| {
-               let cap = word_at(&b, 0)?;
-               let ptr = word_at(&b, 8)?;
-               let len = word_at(&b, 16)?;
+         3 if caller == "+0xb5b65eb" => {
+            // Nested tag 0xb, followed by {capacity, pointer, length}, then f32.
+            let Some(b) = bounded_read(args[2], 40) else { return };
+            if word_at(&b, 0) != Some(11) { return; }
+            let key = (|| {
+               let cap = word_at(&b, 8)?;
+               let ptr = word_at(&b, 16)?;
+               let len = word_at(&b, 24)?;
                if cap < len { return None; }
                read_key(ptr, len)
-            });
-            ("participant-hash", None, key, None)
+            })();
+            let value = b.get(32..36).and_then(|v| Some(f32::from_le_bytes(v.try_into().ok()?)))
+               .filter(|v| v.is_finite());
+            connection_alias = Some(scoped_alias("connection", args[1]));
+            ("participant-dispatch", None, key, value)
+         },
+         4 if caller == "+0xfae9893" => {
+            // The caller loads EDX, so only the low 32 bits are meaningful.
+            handle_alias = Some(scoped_alias("media-handle", args[1] & 0xffff_ffff));
+            ("audio-lookup", None, None, None)
          },
          _ => return,
       };
@@ -488,6 +537,32 @@ mod observe {
          hook: id,
          seq: IDENTITY_SEQ.fetch_add(1, Ordering::Relaxed),
          at, caller, stage, map_key, key, value,
+         thread_alias: thread_alias(), connection_alias, handle_alias, object_alias: None,
+      }));
+   }
+
+   #[cfg(all(windows, target_arch = "x86_64"))]
+   pub(super) fn identity_gain(context: usize, gain: f32, replay: bool) {
+      // The dispatcher observer controls the diagnostic lifetime. Independent
+      // leaf budget avoids consuming a command slot, and no raw address leaves
+      // this callback. Same-thread ordering is evidence, not a causal token.
+      let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+         for (id, slot) in SLOTS.iter().enumerate() {
+            if slot.identity.load(Ordering::Relaxed) != 3 { continue; }
+            let limit = slot.limit.load(Ordering::Relaxed);
+            if limit == 0 || slot.leaf_hits.fetch_add(1, Ordering::Relaxed) >= limit { continue; }
+            phoenix_runtime::remote::record(&Trace::VolumeIdentity(IdentityHit {
+               hook: id,
+               seq: IDENTITY_SEQ.fetch_add(1, Ordering::Relaxed),
+               at: if replay { "+0xfaeaf30" } else { "+0xfae98a3" }.to_owned(),
+               caller: String::new(),
+               stage: if replay { "gain-replay" } else { "gain-update" },
+               map_key: None, key: None, value: gain.is_finite().then_some(gain),
+               thread_alias: thread_alias(), connection_alias: None, handle_alias: None,
+               object_alias: Some(scoped_alias("audio-object", context as u64)),
+            }));
+            break;
+         }
       }));
    }
 
@@ -502,6 +577,18 @@ mod observe {
          assert!(key.decimal);
          assert_eq!(key.number_alias, Some(number_alias(1234567890123456789)));
          assert_ne!(key.bytes_alias, key_shape(b"1234567890123456790").unwrap().bytes_alias);
+      }
+
+      #[test]
+      fn scoped_identity_callers() {
+         assert!(identity_caller_matches(1, Some(0x59cc243)));
+         assert!(identity_caller_matches(1, Some(0x59cc957)));
+         assert!(identity_caller_matches(2, Some(0x8b2b8c6)));
+         assert!(identity_caller_matches(3, Some(0xb5b65eb)));
+         assert!(identity_caller_matches(4, Some(0xfae9893)));
+         assert!(!identity_caller_matches(3, Some(0xfae81cf)));
+         assert!(!identity_caller_matches(4, Some(0xfaeaf35)));
+         assert!(!identity_caller_matches(3, None));
       }
 
       #[test]
@@ -535,11 +622,15 @@ mod observe {
       id:   usize,
       at:   String,
       hits: u64,
+      total_hits: u64,
+      leaf_hits: u64,
    }
 
    struct Slot {
       addr:  AtomicUsize,
       hits:  AtomicU64,
+      total_hits: AtomicU64,
+      leaf_hits: AtomicU64,
       limit: AtomicU64,
       identity: AtomicUsize,
    }
@@ -548,6 +639,8 @@ mod observe {
       Slot {
          addr:  AtomicUsize::new(0),
          hits:  AtomicU64::new(0),
+         total_hits: AtomicU64::new(0),
+         leaf_hits: AtomicU64::new(0),
          limit: AtomicU64::new(0),
          identity: AtomicUsize::new(0),
       }
@@ -568,7 +661,8 @@ mod observe {
          let expected = match mode {
             1 => 0x6067f70,
             2 => 0x86b2a10,
-            3 => 0x7040c50,
+            3 => 0xfae7210,
+            4 => 0xfbfb830,
             _ => return Err("unknown identity observation mode".to_owned()),
          };
          if !cfg!(all(windows, target_arch = "x86_64"))
@@ -592,12 +686,20 @@ mod observe {
       let slot = &SLOTS[id];
       slot.addr.store(addr, Ordering::Relaxed);
       slot.hits.store(0, Ordering::Relaxed);
+      slot.total_hits.store(0, Ordering::Relaxed);
+      slot.leaf_hits.store(0, Ordering::Relaxed);
       slot.identity.store(mode, Ordering::Relaxed);
       slot.limit.store(limit, Ordering::Relaxed);
       // SAFETY: the debug console's user picks a function start. A wrong pick
       // can crash Discord, which a reversing tool accepts.
-      let hook = unsafe { observe(image, addr, on_hit, id) }
-         .map_err(|err| err.to_string())?;
+      let hook = match unsafe { observe(image, addr, on_hit, id) } {
+         Ok(hook) => hook,
+         Err(err) => {
+            slot.limit.store(0, Ordering::Relaxed);
+            slot.identity.store(0, Ordering::Relaxed);
+            return Err(err.to_string());
+         },
+      };
       observed[id] = Some(hook);
       drop(observed);
       log::info!("native: hooked {} as {id}", place(addr));
@@ -627,6 +729,8 @@ mod observe {
                id,
                at: place(hook.addr()),
                hits: SLOTS[id].hits.load(Ordering::Relaxed),
+               total_hits: SLOTS[id].total_hits.load(Ordering::Relaxed),
+               leaf_hits: SLOTS[id].leaf_hits.load(Ordering::Relaxed),
             })
          })
          .collect()
@@ -649,10 +753,22 @@ mod observe {
       let Some(slot) = SLOTS.get(id) else {
          return;
       };
-      if slot.hits.fetch_add(1, Ordering::Relaxed) >= slot.limit.load(Ordering::Relaxed) {
-         return;
-      }
+      slot.total_hits.fetch_add(1, Ordering::Relaxed);
+      let limit = slot.limit.load(Ordering::Relaxed);
+      if limit == 0 { return; }
       let mode = slot.identity.load(Ordering::Relaxed);
+      if mode != 0 {
+         // Once full, skip all additional reads. Only matching events consume
+         // the bounded budget, so unrelated traffic cannot starve the trace.
+         if slot.hits.load(Ordering::Relaxed) >= limit { return; }
+         let caller = usize::try_from(regs.ret).ok().and_then(|ret| ret.checked_sub(super::base()));
+         if !identity_caller_matches(mode, caller) { return; }
+         if mode == 3 {
+            let tag = bounded_read(regs.args()[2], 8).and_then(|b| word_at(&b, 0));
+            if tag != Some(11) { return; }
+         }
+      }
+      if slot.hits.fetch_add(1, Ordering::Relaxed) >= limit { return; }
       if mode != 0 {
          identity_hit(id, mode, place(slot.addr.load(Ordering::Relaxed)), regs);
          return;
