@@ -900,7 +900,7 @@ fn passes_window(ix: &Index<'_>, func: &Func<'_>, notify: usize) -> bool {
 
 /// Whether `start` is `on_next_frame_notify`: it boxes a 12-byte closure
 /// (`alloc(12, 4)`) and calls through a pointer.
-fn notifies(ix: &Index<'_>, start: usize) -> bool {
+pub(super) fn notifies(ix: &Index<'_>, start: usize) -> bool {
    let (Some(size_arg), Some(align_arg)) = (ix.isa.arg(0), ix.isa.arg(1)) else {
       return false;
    };

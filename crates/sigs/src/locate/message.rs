@@ -47,6 +47,7 @@ pub struct MessageRow {
    /// The row's helper, which `func` falls back to when no render is found,
    /// builds the row's own 0x260-byte element in place instead.
    pub any_element: bool,
+   pub redraw:      Option<super::gpui::RenderArgs>,
 }
 
 /// The one caller of every helper formatting `message-content-{id}`. One
@@ -94,14 +95,14 @@ pub fn message_row(ix: &Index<'_>) -> Found<MessageRow> {
             .one("MessageRow::render")
             .map_err(|_| err)
       });
-   let (func, any_element) = match render {
-      Ok(func) => (func.start, true),
+   let (func, any_element, redraw) = match render {
+      Ok(func) => (func.start, true, super::gpui::render_args(ix, &func)),
       // Then only a table of renderers reaches the row's helper.
       Err(err) => {
          let helper = inlined
             .filter(|helper| helper.callers().is_empty() && takes_row(ix, helper, rc))
             .ok_or(err)?;
-         (helper.start, false)
+         (helper.start, false, None)
       },
    };
    Ok(MessageRow {
@@ -111,6 +112,7 @@ pub fn message_row(ix: &Index<'_>) -> Found<MessageRow> {
       value,
       message_id: message.ok_or("no message-content helper takes the message")?,
       any_element,
+      redraw,
    })
 }
 

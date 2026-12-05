@@ -557,7 +557,7 @@ fn add_decoration<'js>(
    };
    decorations.set_active_count(count);
    decorations.clear_cache();
-   accessories::invalidate_discord_windows();
+   place.redraw();
 
    let remove = Function::new(ctx.clone(), move |ctx: Ctx<'js>| {
       if let Some(registry) = ctx.userdata::<Desktop<'js>>() {
@@ -565,7 +565,7 @@ fn add_decoration<'js>(
          list.retain(|entry| entry.id != id);
          decorations.set_active_count(list.len());
          decorations.clear_cache();
-         accessories::invalidate_discord_windows();
+         place.redraw();
       }
    })?;
    remove.set(
@@ -576,7 +576,7 @@ fn add_decoration<'js>(
             decorations.set_rendered(uid, items);
          } else {
             decorations.clear_cache();
-            accessories::invalidate_discord_windows();
+            place.redraw();
          }
       })?,
    )?;
@@ -625,7 +625,7 @@ fn add_message_accessory<'js>(
          list.retain(|entry| entry.id != id);
          accessories::set_active_count(list.len());
          accessories::clear_cache();
-         accessories::invalidate_discord_windows();
+         accessories::redraw();
       }
    })?;
    remove.set(
@@ -638,7 +638,7 @@ fn add_message_accessory<'js>(
             }
          } else {
             accessories::clear_cache();
-            accessories::invalidate_discord_windows();
+            accessories::redraw();
          }
       })?,
    )?;

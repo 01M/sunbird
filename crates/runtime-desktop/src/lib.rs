@@ -53,6 +53,8 @@ mod os;
 mod reactions;
 mod ready;
 mod recovery;
+#[cfg(any(x86_desktop, target_os = "macos"))]
+mod redraw;
 #[cfg(windows)]
 mod restart;
 mod roles;
@@ -353,6 +355,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("staff", || staff::prepare(&ix));
    #[cfg(windows)]
    modal::install_redraw(&ix);
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   feature("targeted_redraw", || redraw::install(&image, &ix));
    modal::install(&image, &ix);
    #[cfg(any(x86_desktop, target_os = "macos"))]
    feature("gpui_shortcuts", || gpui_shortcuts::install(&image, &ix));

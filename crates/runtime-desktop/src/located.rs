@@ -244,6 +244,15 @@ pub static MODAL: Locator<Modal> = Locator::new("modal::modal", |ix| {
    let layout = GPUI_LAYOUTS.get(ix)?;
    modal::modal(ix, GPUI.get(ix)?.div_into_any, &layout.div)
 });
+#[cfg(any(x86_desktop, target_os = "macos"))]
+pub static VIEW_NOTIFY: Locator<gpui::ViewNotify> =
+   Locator::new("gpui::view_notify", |ix| gpui::view_notify(ix));
+#[cfg(any(x86_desktop, target_os = "macos"))]
+pub static APP_BORROW: Locator<gpui::AppBorrow> =
+   Locator::new("gpui::app_borrow", |ix| gpui::app_borrow(ix));
+#[cfg(all(target_os = "linux", x86_desktop))]
+pub static LINUX_EVENT_LOOP: Locator<gpui::LinuxEventLoop> =
+   Locator::new("gpui::linux_event_loop", |ix| gpui::linux_event_loop(ix));
 pub static TEXT_FIELDS: Locator<TextFields> =
    Locator::new("fields::text_fields", |ix| fields::text_fields(ix));
 pub static ANIMATION_FRAME: Locator<usize> =
@@ -323,6 +332,12 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &ACCESS_GATE,
       &TEXT_FIELDS,
       &ANIMATION_FRAME,
+      #[cfg(any(x86_desktop, target_os = "macos"))]
+      &VIEW_NOTIFY,
+      #[cfg(any(x86_desktop, target_os = "macos"))]
+      &APP_BORROW,
+      #[cfg(all(target_os = "linux", x86_desktop))]
+      &LINUX_EVENT_LOOP,
       &MESSAGE_CONTEXT_MENU,
       &DM_ROW,
       &MODAL,

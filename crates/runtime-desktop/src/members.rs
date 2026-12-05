@@ -34,10 +34,15 @@ use phoenix_sigs::locate::{
    },
 };
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+use phoenix_hook::arm64 as member_hook;
+#[cfg(x86_desktop)]
+use phoenix_hook::x86 as member_hook;
+#[cfg(any(x86_desktop, target_os = "macos"))]
+use crate::redraw::{self, Target};
 use crate::{
    accessories::{
       RenderedAccessory,
-      invalidate_discord_windows,
       render_now,
    },
    cache::{
@@ -74,6 +79,19 @@ pub enum Place {
 }
 
 impl Place {
+   pub fn redraw(self) {
+      match self {
+         Self::Members => {
+            #[cfg(any(x86_desktop, target_os = "macos"))]
+            redraw::invalidate_or_fallback(&[Target::Members, Target::Dms]);
+            #[cfg(not(any(x86_desktop, target_os = "macos")))]
+            crate::accessories::invalidate_discord_windows();
+         },
+         Self::Headers => crate::accessories::redraw(),
+         Self::Channels => crate::channels::redraw_soon(),
+      }
+   }
+
    /// The wasm decorations drawn here, and whether each goes at the row's end.
    const fn wasm(self) -> &'static [(Decoration, bool)] {
       match self {
@@ -155,7 +173,7 @@ impl Decorations {
             None => map.clear(),
          }
       }
-      self.redraw();
+      self.place.redraw();
    }
 
    pub fn set_active_count(&'static self, count: usize) {
@@ -176,7 +194,7 @@ impl Decorations {
    /// [`Place::Channels`]) and repaints when it changed.
    pub fn set_rendered(&'static self, user_id: u64, items: Vec<RenderedAccessory>) {
       if self.store_js(user_id, items) {
-         self.redraw();
+         self.place.redraw();
       }
    }
 
@@ -200,16 +218,6 @@ impl Decorations {
          let _ = self.ensure_worker().send(user_id);
       }
       changed
-   }
-
-   /// Repaints for a change, which for channels can wait on the frames the
-   /// channel list draws anyway.
-   fn redraw(&self) {
-      if matches!(self.place, Place::Channels) {
-         crate::channels::redraw_soon();
-      } else {
-         invalidate_discord_windows();
-      }
    }
 
    fn ensure_worker(&'static self) -> &'static mpsc::Sender<u64> {
@@ -268,7 +276,7 @@ impl Decorations {
                      any_drawn |= published && drawn;
                   }
                   if any_drawn {
-                     self.redraw();
+                     self.place.redraw();
                   }
                }
             });
@@ -328,6 +336,13 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    gpui::locate_svg(ix);
    let member = crate::located::get("rows::member_row", || rows::member_row(ix));
    let dm = crate::located::DM_ROW.get(ix);
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   if redraw::available()
+      && let Ok(row) = &member
+      && let Some(window) = row.window
+   {
+      install_member_capture(image, row.func, window);
+   }
    match member {
       Ok(MemberRow {
          env,
@@ -355,8 +370,9 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
          some,
          user,
          recipient: Recipient::Frame(frame),
+         window,
          ..
-      }) => install_dm(image, site, frame, some, user),
+      }) => install_dm(image, site, frame, some, user, window),
       #[cfg(arm64_desktop)]
       Ok(
          row @ DmRow {
@@ -370,6 +386,47 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    }
 }
 
+#[cfg(any(x86_desktop, target_os = "macos"))]
+fn install_member_capture(image: &Image<'static>, func: usize, window: usize) {
+   static HOOK: OnceLock<phoenix_hook::Observed> = OnceLock::new();
+   // SAFETY: the locator identifies the outer member renderer's entry and the
+   // Window it uses. The observer stub preserves the whole native call.
+   match unsafe { member_hook::observe(image, func, capture_member, window) } {
+      Ok(hook) => {
+         let _ = HOOK.set(hook);
+      },
+      Err(err) => log::warn!("desktop members: member view capture failed: {err}"),
+   }
+}
+
+#[cfg(any(x86_desktop, target_os = "macos"))]
+extern "C" fn capture_member(slot: usize, regs: &member_hook::Regs) {
+   #[cfg(x86_desktop)]
+   let window = {
+      #[cfg(windows)]
+      let (args, first_stack) = (regs.args(), 0x28);
+      #[cfg(not(windows))]
+      let (args, first_stack) = ([regs.rdi, regs.rsi, regs.rdx, regs.rcx, regs.r8, regs.r9], 8);
+      args.get(slot).copied().unwrap_or_else(|| {
+         let offset = first_stack + (slot - args.len()) * size_of::<u64>();
+         let entry = std::ptr::from_ref(regs)
+            .cast::<u8>()
+            .wrapping_add(std::mem::offset_of!(member_hook::Regs, ret));
+         // SAFETY: the observer saves its registers immediately below the
+         // original stack. The locator verified this incoming argument slot.
+         unsafe { entry.wrapping_add(offset).cast::<u64>().read_unaligned() }
+      })
+   };
+   #[cfg(target_arch = "aarch64")]
+   let Some(window) = regs.x.get(slot).copied() else { return };
+   let Ok(window) = usize::try_from(window) else { return };
+   // SAFETY: the locator traced this incoming Window to current_view in the
+   // member render, whose live arguments the stub passes through.
+   unsafe {
+      redraw::capture(Target::Members, std::ptr::with_exposed_provenance_mut(window));
+   }
+}
+
 /// The callee of the call at `site`, before it is hooked: `call rel32`, or
 /// through a pointer slot in ELF builds.
 fn callee_at(image: &Image<'_>, site: usize) -> Option<usize> {
@@ -380,16 +437,31 @@ fn callee_at(image: &Image<'_>, site: usize) -> Option<usize> {
 static ORIG_DM_CHILD: OnceLock<NameChildFn> = OnceLock::new();
 static DM_SOME: AtomicUsize = AtomicUsize::new(0);
 static DM_USER: AtomicUsize = AtomicUsize::new(0);
+#[cfg(x86_desktop)]
+static DM_WINDOW: OnceLock<usize> = OnceLock::new();
 
 /// Points the call adding the recipient's name to a DM row at
 /// [`dm_child_detour`], so member decorations follow the name there too, as
 /// Vencord's member list setting covers the DM list.
-fn install_dm(image: &Image<'static>, site: usize, frame: Frame, some: usize, user: usize) {
+fn install_dm(
+   image: &Image<'static>,
+   site: usize,
+   frame: Frame,
+   some: usize,
+   user: usize,
+   window: Option<usize>,
+) {
    let Some(target) = callee_at(image, site) else {
       return;
    };
    DM_SOME.store(some, Ordering::Release);
    DM_USER.store(user, Ordering::Release);
+   #[cfg(x86_desktop)]
+   if let Some(window) = window {
+      let _ = DM_WINDOW.set(window);
+   }
+   #[cfg(not(x86_desktop))]
+   let _ = window;
    // SAFETY: `target` is the call's own `Div::child`, stored before the call
    // can reach the detour.
    let _ = ORIG_DM_CHILD.set(unsafe { std::mem::transmute::<usize, NameChildFn>(target) });
@@ -412,6 +484,17 @@ unsafe extern "C" fn dm_child_detour(
    };
    // SAFETY: forwards `Div::child`'s own arguments.
    let row = unsafe { orig(out, div, child) };
+   #[cfg(x86_desktop)]
+   if let Some(&slot) = DM_WINDOW.get()
+      && !frame.is_null()
+   {
+      // SAFETY: the island supplies the live row frame, and the locator
+      // verifies the Window spill still holds the incoming argument here.
+      unsafe {
+         let window = frame.add(slot).cast::<*mut c_void>().read_unaligned();
+         redraw::capture(Target::Dms, window);
+      }
+   }
    if !MEMBERS.active() || row.is_null() || frame.is_null() {
       return row;
    }
@@ -667,6 +750,16 @@ mod arm64 {
       let Some(orig) = ORIG_DM_ROW.get().copied() else {
          return out;
       };
+      #[cfg(target_os = "macos")]
+      if !a3.is_null() && crate::redraw::available() {
+         // SAFETY: this UI-thread DM render passes its live Window in x2
+         // and a Context in x3 that starts with the App pointer.
+         unsafe {
+            let app = a3.cast::<*mut c_void>().read();
+            crate::redraw::observe_app(app);
+            crate::redraw::capture(crate::redraw::Target::Dms, a2);
+         }
+      }
       let user_id = if MEMBERS.active() && !props.is_null() {
          // SAFETY: `props` holds the recipient's `Option<UserId>` at the
          // decoded offsets; `some == 0` for group DMs.

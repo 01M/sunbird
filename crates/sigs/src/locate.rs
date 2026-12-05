@@ -477,6 +477,14 @@ pub struct Locator {
    pub run:      for<'ix> fn(&'ix Index<'ix>) -> Found<String>,
 }
 
+#[cfg(desktop_locators)]
+const fn redraw_desktop(ix: &Index<'_>) -> bool {
+   use crate::index::Isa;
+   use phoenix_hook::image::Format;
+   matches!(ix.isa, Isa::X86_64 { .. })
+      || matches!((ix.isa, ix.image.format), (Isa::Aarch64, Format::MachO))
+}
+
 pub const LOCATORS: &[Locator] = &[
    Locator {
       name:     "access gate",
@@ -947,6 +955,44 @@ pub const LOCATORS: &[Locator] = &[
       name:     "animation frame",
       families: DESKTOP,
       run:      |ix| modal::animation_frame(ix).map(|func| format!("{func:#x}")),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "GPUI view notify",
+      families: DESKTOP,
+      run:      |ix| {
+         if redraw_desktop(ix) {
+            gpui::view_notify(ix).map(|found| format!("{found:x?}"))
+         } else {
+            Ok("unsupported desktop target".to_owned())
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "GPUI app borrow",
+      families: DESKTOP,
+      run:      |ix| {
+         if redraw_desktop(ix) {
+            gpui::app_borrow(ix).map(|found| format!("{found:x?}"))
+         } else {
+            Ok("unsupported desktop target".to_owned())
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "GPUI linux loop",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.image.format == phoenix_hook::image::Format::Elf
+            && matches!(ix.isa, crate::index::Isa::X86_64 { win64: false })
+         {
+            gpui::linux_event_loop(ix).map(|found| format!("{found:x?}"))
+         } else {
+            Ok("Linux x86-64 only".to_owned())
+         }
+      },
    },
    #[cfg(desktop_locators)]
    Locator {

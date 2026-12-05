@@ -60,6 +60,8 @@ pub struct MemberRow {
    /// `[env+env]` of the name closure points at the member's user id.
    pub env:  usize,
    pub name: MemberName,
+   /// Integer argument index for the outer row's Window, verified at `current_view`.
+   pub window: Option<usize>,
 }
 
 /// Where the member's name joins its row.
@@ -85,6 +87,8 @@ pub struct DmRow {
    pub some:      usize,
    pub user:      usize,
    pub recipient: Recipient,
+   /// x86 offset of the Window spill in the frame handed to the name hook.
+   pub window: Option<usize>,
 }
 
 /// What [`DmRow`]'s `some` and `user` are offsets into.
@@ -191,11 +195,19 @@ fn member_row_in(
             func: func.start,
             env,
             name,
+            window: None,
          })
       })
       .collect::<Vec<_>>();
    match rows.len() {
-      1 => Ok(rows.remove(0)),
+      1 => {
+         let mut row = rows.remove(0);
+         row.window = super::entry_hookable(ix, func.start)
+            .and_then(|()| super::gpui::current_view(ix))
+            .ok()
+            .and_then(|view| super::gpui::direct_arg(ix, &code.steps, view));
+         Ok(row)
+      },
       count => Err(format!("member name closure matched {count} times")),
    }
 }
@@ -299,12 +311,15 @@ fn reads_user(ix: &Index<'_>, closure: usize, env: usize) -> bool {
    func.size() / 4 >= 100 && reads
 }
 
-/// Locates [`DmRow`]: the call adding the box built around the recipient's
-/// name to the row, which loads `dm-status` for the presence dot. ELF builds
-/// inline the box into the row.
-pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
-   let isa = ix.isa;
-   let element = isa.slot_arg(1).ok_or("no argument registers")?;
+struct DmRender<'ix> {
+   row:      Func<'ix>,
+   name_box: Func<'ix>,
+   boxes:    Vec<usize>,
+   status:   Vec<usize>,
+   inlined:  bool,
+}
+
+fn dm_render<'ix>(ix: &'ix Index<'_>) -> Found<DmRender<'ix>> {
    let boxes = ix.text(DM_NAME_BOX);
    let name_box = one_loader(ix, &boxes, "DM name box")?;
    let status = ix
@@ -327,6 +342,32 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
    if !loads_status(&row) {
       return Err("DM row does not load dm-status".to_owned());
    }
+   Ok(DmRender {
+      row,
+      name_box,
+      boxes,
+      status,
+      inlined,
+   })
+}
+
+pub(super) fn dm_app_accessor(ix: &Index<'_>) -> Option<usize> {
+   super::gpui::context_app_accessor(ix, &dm_render(ix).ok()?.row)
+}
+
+/// Locates [`DmRow`]: the call adding the box built around the recipient's
+/// name to the row, which loads `dm-status` for the presence dot. ELF builds
+/// inline the box into the row.
+pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
+   let isa = ix.isa;
+   let element = isa.slot_arg(1).ok_or("no argument registers")?;
+   let DmRender {
+      row,
+      name_box,
+      boxes,
+      status,
+      inlined,
+   } = dm_render(ix)?;
    let code = Code::new(ix, row.flat_steps());
    let box_steps = name_box.flat_steps();
    let anchor = code
@@ -368,7 +409,7 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
             + 4
       },
    };
-   let (some, user, recipient) = if let Isa::X86_64 { win64 } = isa {
+   let (some, user, recipient, window) = if let Isa::X86_64 { win64 } = isa {
       if !hookable(ix, &code.steps[call]) {
          return Err("DM name child call cannot be hooked".to_owned());
       }
@@ -377,10 +418,13 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
       let (some, user) = at
          .and_then(|at| option_user(&code.steps, at, base))
          .ok_or_else(|| format!("DM recipient slots not decoded in {:#x}", row.start))?;
-      (some, user, Recipient::Frame(frame))
+      let window = isa.slot_arg(2)
+         .filter(|_| super::gpui::context_app_accessor(ix, &row).is_some())
+         .and_then(|incoming| super::gpui::argument_spill(ix, &code.steps, call, base, incoming));
+      (some, user, Recipient::Frame(frame), window)
    } else {
       let (some, user) = dm_props(isa, &code.steps).ok_or("DM recipient props not decoded")?;
-      (some, user, Recipient::Props { child })
+      (some, user, Recipient::Props { child }, None)
    };
    Ok(DmRow {
       func: row.start,
@@ -388,6 +432,7 @@ pub fn dm_row(ix: &Index<'_>) -> Found<DmRow> {
       some,
       user,
       recipient,
+      window,
    })
 }
 

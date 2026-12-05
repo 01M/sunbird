@@ -130,7 +130,7 @@ pub fn unload(ctx: &Ctx<'_>, name: &str) {
    if list.len() != before {
       accessories::set_active_count(list.len());
       accessories::clear_cache();
-      accessories::invalidate_discord_windows();
+      accessories::redraw();
    }
    drop(list);
 
@@ -143,7 +143,7 @@ pub fn unload(ctx: &Ctx<'_>, name: &str) {
       if decorations.len() != before {
          place.decorations().set_active_count(decorations.len());
          place.decorations().clear_cache();
-         accessories::invalidate_discord_windows();
+         place.redraw();
       }
    }
 
