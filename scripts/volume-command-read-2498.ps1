@@ -41,21 +41,32 @@ $o=ConvertTo-Json -InputObject $own -Compress
 $a=ConvertTo-Json -InputObject $idA -Compress
 $b=ConvertTo-Json -InputObject $idB -Compress
 $rows=[System.Collections.Generic.List[object]]::new()
-$output=Join-Path (Get-Location) ("volume-command-read-2498-v2-"+[guid]::NewGuid().ToString('N').Substring(0,8)+".json")
+$output=Join-Path (Get-Location) ("volume-command-read-2498-v3-"+[guid]::NewGuid().ToString('N').Substring(0,8)+".json")
 function Save-Report {
-    [ordered]@{build=2498;revision=2;mode='getter-only';phases=$rows.ToArray();limitations='UI values operator-confirmed. Getter reply numeric ok only. Explicit account verified by get_state; absent main preference permitted, mismatch rejected. No setters, raw IDs or account data retained.'} |
+    [ordered]@{build=2498;revision=3;runtimeRevision=2;mode='getter-only';scale='stock-gain-times-100';phases=$rows.ToArray();limitations='UI values operator-confirmed. Getter reply numeric ok only; comparison uses independently measured stock gain times 100 at UI 50 and 200, not slider percent. Explicit account verified by get_state; absent main preference permitted, mismatch rejected. No setters, raw IDs or account data retained.'} |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
     Move-Item -LiteralPath "$output.tmp" -Destination $output -Force
 }
 Write-Host "Report: $output"
 Write-Host 'Никакого усиления. Не меняй аккаунт или канал во время теста. A и B не заглушены.'
+# Reference values from prior scoped audio setter reports, not fitted
+# from the getter under test. Other UI values deliberately unsupported.
+function Expected-Raw([int]$percent){
+    switch($percent){
+        50 { return 14.358729 }
+        200 { return 199.52623 }
+        default { throw 'Unverified UI coordinate' }
+    }
+}
 function Read-Phase([string]$name,[int]$expectedA,[int]$expectedB){
+    $rawA=Expected-Raw $expectedA
+    $rawB=Expected-Raw $expectedB
     try {
         $r=Invoke-NativeJson "({a:phoenix.native.volumeCommandRead($o,$a),b:phoenix.native.volumeCommandRead($o,$b)})"
-        $pass=($null -ne $r.a -and $null -ne $r.b -and [Math]::Abs($r.a-$expectedA) -lt 0.01 -and [Math]::Abs($r.b-$expectedB) -lt 0.01)
-        $rows.Add(@{phase=$name;expectedA=$expectedA;expectedB=$expectedB;a=$r.a;b=$r.b;passed=$pass})
+        $pass=($null -ne $r.a -and $null -ne $r.b -and [Math]::Abs($r.a-$rawA) -lt 0.001 -and [Math]::Abs($r.b-$rawB) -lt 0.001)
+        $rows.Add(@{phase=$name;expectedA=$expectedA;expectedB=$expectedB;expectedRawA=$rawA;expectedRawB=$rawB;a=$r.a;b=$r.b;passed=$pass})
         Save-Report
-        Write-Host "$name : A=$($r.a), B=$($r.b), passed=$pass"
+        Write-Host "$name : A=$($r.a) (expected $rawA), B=$($r.b) (expected $rawB), passed=$pass"
         if(-not $pass){throw 'Getter value mismatch; stop.'}
     } catch {
         if(-not $rows.Count -or $rows[$rows.Count-1].phase -ne $name){
@@ -65,8 +76,7 @@ function Read-Phase([string]$name,[int]$expectedA,[int]$expectedB){
         throw
     }
 }
-[void](Read-Host 'Установи A на 50%, затем Enter')
-[void](Read-Host 'Установи B на 200%, затем Enter')
+[void](Read-Host 'Проверь: A=50%, B=200%, оба не заглушены. Если уже так, ничего не меняй. Enter для чтения')
 Read-Phase 'initial' 50 200
 [void](Read-Host 'Только A: установи 200%, затем Enter')
 Read-Phase 'A200' 200 200
