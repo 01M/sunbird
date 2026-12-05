@@ -756,7 +756,7 @@ extern "C" fn minimal_update(context: *mut u8, input: f32) {
 
 extern "C" fn minimal_replay(context: *mut u8, input: f32) {
    if crate::volume_scope::mode() {
-      crate::volume_scope::observe_replay();
+      crate::volume_scope::observe_replay(context as usize,input);
       unsafe { MINIMAL_REPLAY.wait()(context,input) };
       return;
    }

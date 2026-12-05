@@ -14,17 +14,28 @@ type Dispatch = unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, u
 type Lookup = unsafe extern "C-unwind" fn(usize, u32) -> usize;
 static DISPATCH: OnceLock<Dispatch> = OnceLock::new();
 static LOOKUP: OnceLock<Lookup> = OnceLock::new();
+static REPLAY_LOOKUP: OnceLock<Lookup> = OnceLock::new();
+
+pub(crate) fn lifecycle_mode() -> bool {
+   option_env!("SUNBIRD_VOLUME_SCOPE_LIFECYCLE") == Some("1")
+}
 
 pub(crate) fn mode() -> bool {
    option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") == Some("1")
       || option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1")
+      || lifecycle_mode()
 }
 pub(crate) fn active_mode() -> bool {
    option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") == Some("1")
       && option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1")
+      && !lifecycle_mode()
 }
 fn ready() -> bool {
    DISPATCH.get().is_some() && LOOKUP.get().is_some()
+      && (!lifecycle_mode() || REPLAY_LOOKUP.get().is_some())
+}
+pub(crate) fn lifecycle_ready() -> bool {
+   lifecycle_mode() && ready()
 }
 
 fn call_target(image: &Image<'_>, at: usize) -> Option<usize> {
@@ -80,14 +91,54 @@ fn validated_sites(image: &Image<'_>, update: usize, replay: usize, leaf: usize)
    Some((dispatch, lookup))
 }
 
+// Tag 9 is a candidate participant initialization/reapply branch, not yet
+// a verified runtime semantic. Check its table entry and exact dataflow at
+// the second lookup before installing an additional stock-only call hook.
+fn validated_replay_lookup(image: &Image<'_>) -> Option<usize> {
+   let base = Os::image_base(image);
+   let at = |rva: usize| base.checked_add(rva);
+   let check = |rva, bytes: &[u8]| at(rva).and_then(|p| image.read(p, bytes.len())) == Some(bytes);
+   let table = at(0x1705c378)?;
+   let entry = image.read(table.checked_add(5 * 4)?,4)?;
+   let delta = i32::from_le_bytes(entry.try_into().ok()?);
+   if table.checked_add_signed(delta as isize) != at(0xfae882a) { return None; }
+   // The dispatcher indexes the table with tag-4; tag 9 selects index 5.
+   // First 64 payload bytes are copied into four stack vectors.
+   if !check(0xfae7279, &[0x49,0x8b,0x00,0x48,0x83,0xe8,0x04])
+      || !check(0xfae882a, &[0x41,0x0f,0x10,0x40,0x08,0x41,0x0f,0x10,0x48,0x18])
+      || !check(0xfae8834, &[0xf3,0x41,0x0f,0x6f,0x50,0x28,0xf3,0x41,0x0f,0x6f,0x58,0x38])
+      || !check(0xfaeaf1d, &[0x48,0x8b,0x0b])
+      || !check(0xfaeaf2c, &[0x48,0x83,0xc1,0x40])
+      || !check(0xfaeaf15, &[0xf3,0x0f,0x5f,0x85,0x84,0x02,0,0])
+      || !check(0xfaeaefb, &[0x8b,0x97,0xa8,0,0,0]) {
+      return None;
+   }
+   let site = at(0xfaeaf04)?;
+   if image.function_bounds(site) != Some((at(0xfae7210)?,at(0xfaec07c)?))
+      || call_target(image,site) != at(0xfbfb830) { return None; }
+   Some(site)
+}
+
 pub(crate) fn install(image: &Image<'static>, update: usize, replay: usize, leaf: usize) {
    if !mode() { return; }
    if option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") != Some("1") {
-      return log::warn!("volume scope: active requires shadow flag too");
+      return log::warn!("volume scope: extra modes require shadow flag");
+   }
+   if lifecycle_mode() && option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1") {
+      return log::warn!("volume scope: lifecycle and active flags are mutually exclusive");
    }
    let Some((dispatch, lookup)) = validated_sites(image, update, replay, leaf) else {
       return log::warn!("volume scope: ABI evidence differs; shadow not installed");
    };
+   if lifecycle_mode() {
+      let Some(site) = validated_replay_lookup(image) else {
+         return log::warn!("volume lifecycle: replay lookup evidence differs");
+      };
+      let Some(original) = (unsafe { crate::hook_call::<Lookup>(
+         image, site, replay_lookup_call as *const () as usize, "volume lifecycle replay lookup"
+      ) }) else { return };
+      let _ = REPLAY_LOOKUP.set(original);
+   }
    // Install the pass-through lookup first. If dispatcher installation fails,
    // it remains a pass-through with no active run. Installation precedes threads.
    let Some(original) = (unsafe { crate::hook_call::<Lookup>(
@@ -126,6 +177,11 @@ struct Report {
    invalid: u64,
    unbound: u64,
    replay: u64,
+   // Separate stock-only observations: tag 9 is not the tag 11 update.
+   replay_labels: [Counts; 3],
+   replay_unbound: u64,
+   tags: [u64; 32],
+   other_tags: u64,
    expired: bool,
    blocked: bool,
    overlap: u64,
@@ -229,7 +285,7 @@ pub(crate) fn cancel() -> Result<bool, &'static str> {
    Ok(true)
 }
 fn read(addr: usize, len: usize) -> Option<Vec<u8>> {
-   if !(1..=40).contains(&len) || addr < 0x1_0000
+   if !(1..=72).contains(&len) || addr < 0x1_0000
       || addr.checked_add(len)? > 0x8000_0000_0000 { return None; }
    let data = Os::read_memory(addr, len)?;
    (data.len() == len).then_some(data)
@@ -237,21 +293,31 @@ fn read(addr: usize, len: usize) -> Option<Vec<u8>> {
 fn word(bytes: &[u8], offset: usize) -> Option<usize> {
    Some(usize::from_le_bytes(bytes.get(offset..offset+8)?.try_into().ok()?))
 }
-fn decode(record: usize) -> Option<(u64, f32)> {
-   let data = read(record, 40)?;
-   if word(&data, 0)? != 11 { return None; }
+fn command_gain(data: &[u8], replay_path: bool) -> Option<f32> {
+   let offset = if replay_path { 0x3c } else { 0x20 };
+   let tag = if replay_path { 9 } else { 11 };
+   if word(data,0)? != tag { return None; }
+   let gain = f32::from_le_bytes(data.get(offset..offset+4)?.try_into().ok()?);
+   // Replay clamps before its leaf; do not infer a nonfinite input.
+   if !gain.is_finite() { return None; }
+   if replay_path { Some(gain.clamp(0.0,2.0)) }
+   else { (0.0..=2.0).contains(&gain).then_some(gain) }
+}
+fn decode(record: usize, replay_path: bool) -> Option<(u64, f32)> {
+   let data = read(record, if replay_path { 72 } else { 40 })?;
+   let gain = command_gain(&data,replay_path)?;
    let cap = word(&data, 8)?;
    let ptr = word(&data, 16)?;
    let len = word(&data, 24)?;
    if !(1..=20).contains(&len) || cap < len { return None; }
    let id = canonical_id(&read(ptr, len)?)?;
-   let gain = f32::from_le_bytes(data.get(32..36)?.try_into().ok()?);
-   (gain.is_finite() && (0.0..=2.0).contains(&gain)).then_some((id, gain))
+   Some((id,gain))
 }
 
 #[derive(Clone, Copy)]
 struct Frame {
    label: usize,
+   replay_path: bool,
    gain_bits: u32,
    lookup: u64,
    update: u64,
@@ -265,7 +331,7 @@ struct Frame {
 }
 impl Frame {
    fn new(label: usize, gain: f32) -> Self {
-      Self { label, gain_bits: gain.to_bits(), lookup: 0, update: 0,
+      Self { label, replay_path: false, gain_bits: gain.to_bits(), lookup: 0, update: 0,
          object: None, wrong_lookup: false, wrong_update: false, nested: false,
          modified: false, actual_input: None, sent: None }
    }
@@ -290,7 +356,7 @@ impl Frame {
 fn candidate(phase: Phase, f: Frame, gain: f32) -> f32 {
    // Authorization uses only the validated facts available before the setter.
    // Return checks are evidence for the next operation, not authorization.
-   if phase != Phase::Boost(f.label) || f.label >= 2 || !f.pre_setter_ok()
+   if f.replay_path || phase != Phase::Boost(f.label) || f.label >= 2 || !f.pre_setter_ok()
       || f.modified || gain.to_bits() != f.gain_bits
       || !(1.99..=2.0).contains(&gain) { return gain; }
    (gain * 2.0).min(4.0)
@@ -304,8 +370,16 @@ fn begin(record: usize) -> Option<Frame> {
       r.report.invalid = r.report.invalid.saturating_add(1);
       return None;
    };
-   if tag != 11 { return None; }
-   let Some((id, gain)) = decode(record) else {
+   if lifecycle_mode() {
+      if let Some(count) = r.report.tags.get_mut(tag) {
+         *count = count.saturating_add(1);
+      } else {
+         r.report.other_tags = r.report.other_tags.saturating_add(1);
+      }
+   }
+   let replay_path = lifecycle_mode() && tag == 9;
+   if tag != 11 && !replay_path { return None; }
+   let Some((id, gain)) = decode(record,replay_path) else {
       r.report.invalid = r.report.invalid.saturating_add(1);
       return None;
    };
@@ -315,15 +389,19 @@ fn begin(record: usize) -> Option<Frame> {
       r.report.blocked = true;
    }
    r.inflight = r.inflight.saturating_add(1);
-   r.report.labels[label].dispatch = r.report.labels[label].dispatch.saturating_add(1);
-   Some(Frame::new(label, gain))
+   let counts = if replay_path { &mut r.report.replay_labels } else { &mut r.report.labels };
+   counts[label].dispatch = counts[label].dispatch.saturating_add(1);
+   let mut frame = Frame::new(label,gain);
+   frame.replay_path = replay_path;
+   Some(frame)
 }
 fn complete(f: Frame, returned: bool) {
    let Ok(mut state) = RUN.lock() else { return };
    let Some(r) = state.as_mut() else { return };
    r.inflight = r.inflight.saturating_sub(1);
    r.report.expired |= Instant::now() >= r.expires;
-   let c = &mut r.report.labels[f.label];
+   let c = if f.replay_path { &mut r.report.replay_labels[f.label] }
+      else { &mut r.report.labels[f.label] };
    c.lookup = c.lookup.saturating_add(f.lookup);
    c.update = c.update.saturating_add(f.update);
    if f.modified { c.modified = c.modified.saturating_add(1); }
@@ -396,6 +474,15 @@ extern "C-unwind" fn dispatch_call(out: usize, connection: usize, record: usize,
 
 extern "C-unwind" fn lookup_call(context: usize, handle: u32) -> usize {
    let result = unsafe { LOOKUP.wait()(context, handle) };
+   record_lookup(result,false);
+   result
+}
+extern "C-unwind" fn replay_lookup_call(context: usize, handle: u32) -> usize {
+   let result = unsafe { REPLAY_LOOKUP.wait()(context,handle) };
+   record_lookup(result,true);
+   result
+}
+fn record_lookup(result: usize, replay_path: bool) {
    let _ = SCOPE.try_with(|cell| {
       let mut scope = cell.get();
       if let Some(ref mut f) = scope.frame {
@@ -405,17 +492,18 @@ extern "C-unwind" fn lookup_call(context: usize, handle: u32) -> usize {
             .filter(|&p| p >= 0x1_0000)
             .and_then(|p| p.checked_add(0x40))
             .filter(|&p| p < 0x8000_0000_0000);
+         if f.replay_path != replay_path { f.wrong_lookup = true; }
          f.lookup_result(object);
          cell.set(scope);
       }
    });
-   result
 }
 pub(crate) fn observe_update(object: usize, gain: f32) -> f32 {
    if !ready() { return gain; }
    let result = SCOPE.try_with(|cell| {
       let mut scope = cell.get();
       let f = scope.frame.as_mut()?;
+      if f.replay_path { f.wrong_update = true; }
       f.update_call(object, gain);
       let mut sent = gain;
       if active_mode() {
@@ -454,11 +542,28 @@ pub(crate) fn observe_update(object: usize, gain: f32) -> f32 {
    }
    gain
 }
-pub(crate) fn observe_replay() {
+pub(crate) fn observe_replay(object: usize, gain: f32) {
    if !ready() { return; }
+   let bound = lifecycle_mode() && SCOPE.try_with(|cell| {
+      let mut scope = cell.get();
+      let Some(ref mut f) = scope.frame else { return false; };
+      if !f.replay_path {
+         f.wrong_update = true;
+         cell.set(scope);
+         return false;
+      }
+      f.update_call(object,gain);
+      f.actual_input = gain.is_finite().then_some(gain);
+      f.sent = f.actual_input;
+      cell.set(scope);
+      true
+   }).unwrap_or(false);
    if let Ok(mut state) = RUN.lock() {
       if let Some(r) = state.as_mut() {
          r.report.replay = r.report.replay.saturating_add(1);
+         if lifecycle_mode() && !bound {
+            r.report.replay_unbound = r.report.replay_unbound.saturating_add(1);
+         }
          if r.phase != Phase::Stock { r.report.blocked = true; }
       }
    }
@@ -583,6 +688,34 @@ mod volume_scope_tests {
       r.report.replay=0;
       r.report.blocked=true;
       assert!(!restore_verified(&r,0));
+   }
+   #[test]
+   fn tag9_gain_offset_and_clamp() {
+      let mut bytes=[0u8;72];
+      bytes[..8].copy_from_slice(&9usize.to_le_bytes());
+      bytes[0x20..0x24].copy_from_slice(&1.0f32.to_le_bytes());
+      bytes[0x3c..0x40].copy_from_slice(&1.25f32.to_le_bytes());
+      assert_eq!(command_gain(&bytes,true),Some(1.25));
+      assert_eq!(command_gain(&bytes,false),None);
+      bytes[0x3c..0x40].copy_from_slice(&3.0f32.to_le_bytes());
+      assert_eq!(command_gain(&bytes,true),Some(2.0));
+      bytes[0x3c..0x40].copy_from_slice(&(-1.0f32).to_le_bytes());
+      assert_eq!(command_gain(&bytes,true),Some(0.0));
+      bytes[0x3c..0x40].copy_from_slice(&f32::NAN.to_le_bytes());
+      assert_eq!(command_gain(&bytes,true),None);
+      assert_eq!(command_gain(&bytes[..40],true),None);
+      bytes[..8].copy_from_slice(&11usize.to_le_bytes());
+      assert_eq!(command_gain(&bytes,false),Some(1.0));
+      assert_eq!(command_gain(&bytes,true),None);
+   }
+   #[test]
+   fn replay_frame_never_authorizes_boost() {
+      let mut f=Frame::new(0,2.0);
+      f.replay_path=true;
+      f.lookup_result(Some(0x10040));
+      f.update_call(0x10040,2.0);
+      assert!(f.matches(true));
+      assert_eq!(candidate(Phase::Boost(0),f,2.0),2.0);
    }
    #[test]
    fn canonical_ids() {
