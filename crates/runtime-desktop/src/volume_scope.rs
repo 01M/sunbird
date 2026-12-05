@@ -1,5 +1,5 @@
-//! Build 2383 opt-in shadow experiment. No gain substitution or persistent
-//! participant pointers. The dispatcher ABI is inferred from the archived
+//! Build 2383 opt-in scoped experiment. Shadow stays stock-only; the
+//! separately compiled active mode has bounded manual restoration. No persistent participant pointers. The dispatcher ABI is inferred from the archived
 //! complete caller/callee disassembly; this is not a production hook.
 use std::{
    cell::Cell,
@@ -17,6 +17,11 @@ static LOOKUP: OnceLock<Lookup> = OnceLock::new();
 
 pub(crate) fn mode() -> bool {
    option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") == Some("1")
+      || option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1")
+}
+pub(crate) fn active_mode() -> bool {
+   option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") == Some("1")
+      && option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1")
 }
 fn ready() -> bool {
    DISPATCH.get().is_some() && LOOKUP.get().is_some()
@@ -77,6 +82,9 @@ fn validated_sites(image: &Image<'_>, update: usize, replay: usize, leaf: usize)
 
 pub(crate) fn install(image: &Image<'static>, update: usize, replay: usize, leaf: usize) {
    if !mode() { return; }
+   if option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") != Some("1") {
+      return log::warn!("volume scope: active requires shadow flag too");
+   }
    let Some((dispatch, lookup)) = validated_sites(image, update, replay, leaf) else {
       return log::warn!("volume scope: ABI evidence differs; shadow not installed");
    };
@@ -90,7 +98,7 @@ pub(crate) fn install(image: &Image<'static>, update: usize, replay: usize, leaf
       image, dispatch, dispatch_call as *const () as usize, "volume scope dispatch"
    ) }) else { return };
    let _ = DISPATCH.set(original);
-   log::info!("volume scope: shadow ready; stock only");
+   log::info!("volume scope: ready; active experiment compiled={}", active_mode());
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -104,6 +112,12 @@ struct Counts {
    wrong_update: u64,
    wrong_return: u64,
    nested: u64,
+   modified: u64,
+   max_stock: u64,
+   zero_stock: u64,
+   low_stock: u64,
+   last_input: Option<f32>,
+   last_output: Option<f32>,
 }
 #[derive(Default, Serialize)]
 struct Report {
@@ -113,15 +127,43 @@ struct Report {
    unbound: u64,
    replay: u64,
    expired: bool,
+   blocked: bool,
+   overlap: u64,
+   pending_restore: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Phase { Stock, Boost(usize), Restore(usize) }
+
+impl Phase {
+   fn parse(value: &str) -> Option<Self> {
+      Some(match value {
+         "stock" => Self::Stock,
+         "boostA" => Self::Boost(0),
+         "boostB" => Self::Boost(1),
+         "restoreA" => Self::Restore(0),
+         "restoreB" => Self::Restore(1),
+         _ => return None,
+      })
+   }
+   fn allowed(self, pending: Option<u64>, ids: [u64; 2]) -> bool {
+      match self {
+         Self::Stock | Self::Boost(_) => pending.is_none(),
+         Self::Restore(i) => pending.is_some() && ids.get(i).copied() == pending,
+      }
+   }
 }
 struct Run {
    a: u64,
    b: u64,
    expires: Instant,
    inflight: u64,
+   phase: Phase,
    report: Report,
 }
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
+// Semantic ID only; never a pointer. Lock order RUN -> PENDING. A stop,
+// expiry or failed report cannot clear the need for manual restoration.
+static PENDING: Mutex<Option<u64>> = Mutex::new(None);
 
 fn canonical_id(bytes: &[u8]) -> Option<u64> {
    if bytes.is_empty() || bytes.len() > 20 || bytes[0] == b'0'
@@ -129,28 +171,61 @@ fn canonical_id(bytes: &[u8]) -> Option<u64> {
    std::str::from_utf8(bytes).ok()?.parse().ok()
 }
 pub(crate) fn start(a: &str, b: &str) -> Result<bool, &'static str> {
-   if !mode() || !ready() { return Err("shadow hooks unavailable"); }
+   start_phase(a,b,"stock")
+}
+pub(crate) fn start_phase(a: &str, b: &str, phase: &str) -> Result<bool, &'static str> {
+   if !mode() || !ready() { return Err("scoped hooks unavailable"); }
+   let phase = Phase::parse(phase).ok_or("invalid phase")?;
+   if phase != Phase::Stock && !active_mode() { return Err("shadow build is stock only"); }
    let a = canonical_id(a.as_bytes()).ok_or("invalid ID A")?;
    let b = canonical_id(b.as_bytes()).ok_or("invalid ID B")?;
    if a == b { return Err("IDs must differ"); }
-   let mut state = RUN.lock().map_err(|_| "shadow state poisoned")?;
-   if state.is_some() { return Err("finish or cancel existing shadow run"); }
+   let mut state = RUN.lock().map_err(|_| "scope state poisoned")?;
+   if state.is_some() { return Err("finish or cancel existing scope run"); }
+   let pending = PENDING.lock().map_err(|_| "restore state poisoned")?;
+   if !phase.allowed(*pending,[a,b]) {
+      return Err("restore the previously modified ID before starting another run");
+   }
    *state = Some(Run { a, b, expires: Instant::now()+Duration::from_secs(180),
-      inflight: 0, report: Report::default() });
+      inflight: 0, phase, report: Report::default() });
    Ok(true)
 }
+fn clean(r: &Report) -> bool {
+   !r.expired && !r.blocked && r.invalid == 0 && r.unbound == 0
+      && r.replay == 0 && r.overlap == 0
+      && r.labels.iter().all(|c| c.rejected == 0 && c.dispatch == c.matched
+         && c.dispatch == c.lookup && c.dispatch == c.update)
+}
+fn restore_verified(r: &Run, i: usize) -> bool {
+   let c = &r.report.labels[i];
+   clean(&r.report) && c.dispatch > 0 && c.modified == 0 && c.max_stock > 0
+      && c.last_input.is_some_and(|g| (1.99..=2.0).contains(&g))
+      && c.last_input == c.last_output
+      && r.report.labels.iter().enumerate().all(|(j,c)| j == i || c.dispatch == 0)
+}
 pub(crate) fn finish() -> Result<String, &'static str> {
-   let mut state = RUN.lock().map_err(|_| "shadow state poisoned")?;
-   let r = state.as_ref().ok_or("no shadow run")?;
+   let mut state = RUN.lock().map_err(|_| "scope state poisoned")?;
+   let r = state.as_ref().ok_or("no scope run")?;
    if r.inflight != 0 { return Err("dispatcher still in flight; retry finish"); }
-   let mut r = state.take().ok_or("no shadow run")?;
+   let mut pending = PENDING.lock().map_err(|_| "restore state poisoned")?;
+   let mut r = state.take().ok_or("no scope run")?;
    r.report.expired |= Instant::now() >= r.expires;
-   serde_json::to_string(&r.report).map_err(|_| "serialize shadow report")
+   if let Phase::Restore(i) = r.phase {
+      if *pending == Some([r.a,r.b][i]) && restore_verified(&r,i) {
+         *pending = None;
+      }
+   }
+   r.report.pending_restore = pending.is_some();
+   serde_json::to_string(&r.report).map_err(|_| "serialize scope report")
 }
 pub(crate) fn cancel() -> Result<bool, &'static str> {
-   let mut state = RUN.lock().map_err(|_| "shadow state poisoned")?;
-   if state.as_ref().is_some_and(|r| r.inflight != 0) { return Err("dispatcher still in flight"); }
+   let mut state = RUN.lock().map_err(|_| "scope state poisoned")?;
+   if let Some(r) = state.as_mut() {
+      r.report.blocked = true;
+      if r.inflight != 0 { return Err("future substitutions blocked; dispatcher still in flight; retry cancel"); }
+   }
    *state = None;
+   // Pending ID intentionally survives cancel.
    Ok(true)
 }
 fn read(addr: usize, len: usize) -> Option<Vec<u8>> {
@@ -184,11 +259,15 @@ struct Frame {
    wrong_lookup: bool,
    wrong_update: bool,
    nested: bool,
+   modified: bool,
+   actual_input: Option<f32>,
+   sent: Option<f32>,
 }
 impl Frame {
    fn new(label: usize, gain: f32) -> Self {
       Self { label, gain_bits: gain.to_bits(), lookup: 0, update: 0,
-         object: None, wrong_lookup: false, wrong_update: false, nested: false }
+         object: None, wrong_lookup: false, wrong_update: false, nested: false,
+         modified: false, actual_input: None, sent: None }
    }
    fn lookup_result(&mut self, object: Option<usize>) {
       self.lookup = self.lookup.saturating_add(1);
@@ -200,10 +279,21 @@ impl Frame {
       self.wrong_update |= self.update != 1 || self.lookup != 1
          || self.object != Some(object) || object == 0 || gain.to_bits() != self.gain_bits;
    }
-   fn matches(self, returned: bool) -> bool {
-      returned && !self.nested && !self.wrong_lookup && !self.wrong_update
+   fn pre_setter_ok(self) -> bool {
+      !self.nested && !self.wrong_lookup && !self.wrong_update
          && self.lookup == 1 && self.update == 1 && self.object.is_some()
    }
+   fn matches(self, returned: bool) -> bool {
+      returned && self.pre_setter_ok()
+   }
+}
+fn candidate(phase: Phase, f: Frame, gain: f32) -> f32 {
+   // Authorization uses only the validated facts available before the setter.
+   // Return checks are evidence for the next operation, not authorization.
+   if phase != Phase::Boost(f.label) || f.label >= 2 || !f.pre_setter_ok()
+      || f.modified || gain.to_bits() != f.gain_bits
+      || !(1.99..=2.0).contains(&gain) { return gain; }
+   (gain * 2.0).min(4.0)
 }
 
 fn begin(record: usize) -> Option<Frame> {
@@ -220,6 +310,10 @@ fn begin(record: usize) -> Option<Frame> {
       return None;
    };
    let label = if id == r.a { 0 } else if id == r.b { 1 } else { 2 };
+   if r.inflight != 0 && r.phase != Phase::Stock {
+      r.report.overlap = r.report.overlap.saturating_add(1);
+      r.report.blocked = true;
+   }
    r.inflight = r.inflight.saturating_add(1);
    r.report.labels[label].dispatch = r.report.labels[label].dispatch.saturating_add(1);
    Some(Frame::new(label, gain))
@@ -232,8 +326,22 @@ fn complete(f: Frame, returned: bool) {
    let c = &mut r.report.labels[f.label];
    c.lookup = c.lookup.saturating_add(f.lookup);
    c.update = c.update.saturating_add(f.update);
-   if f.matches(returned) { c.matched = c.matched.saturating_add(1); }
-   else { c.rejected = c.rejected.saturating_add(1); }
+   if f.modified { c.modified = c.modified.saturating_add(1); }
+   if f.matches(returned) {
+      c.matched = c.matched.saturating_add(1);
+      c.last_input = f.actual_input;
+      c.last_output = f.sent;
+      if let (Some(input),Some(sent)) = (f.actual_input,f.sent) {
+         if input.to_bits() == sent.to_bits() {
+            if (1.99..=2.0).contains(&input) { c.max_stock = c.max_stock.saturating_add(1); }
+            else if input == 0.0 { c.zero_stock = c.zero_stock.saturating_add(1); }
+            else if (0.0..1.99).contains(&input) { c.low_stock = c.low_stock.saturating_add(1); }
+         }
+      }
+   } else {
+      c.rejected = c.rejected.saturating_add(1);
+      if r.phase != Phase::Stock { r.report.blocked = true; }
+   }
    c.wrong_lookup = c.wrong_lookup.saturating_add(u64::from(f.wrong_lookup));
    c.wrong_update = c.wrong_update.saturating_add(u64::from(f.wrong_update));
    c.wrong_return = c.wrong_return.saturating_add(u64::from(!returned));
@@ -303,25 +411,56 @@ extern "C-unwind" fn lookup_call(context: usize, handle: u32) -> usize {
    });
    result
 }
-pub(crate) fn observe_update(object: usize, gain: f32) {
-   if !ready() { return; }
-   let bound = SCOPE.try_with(|cell| {
+pub(crate) fn observe_update(object: usize, gain: f32) -> f32 {
+   if !ready() { return gain; }
+   let result = SCOPE.try_with(|cell| {
       let mut scope = cell.get();
-      let Some(ref mut f) = scope.frame else { return false };
+      let f = scope.frame.as_mut()?;
       f.update_call(object, gain);
+      let mut sent = gain;
+      if active_mode() {
+         if let Ok(mut state) = RUN.lock() {
+            if let Some(r) = state.as_mut() {
+               r.report.expired |= Instant::now() >= r.expires;
+               if !f.pre_setter_ok() && r.phase != Phase::Stock { r.report.blocked = true; }
+               if !r.report.expired && !r.report.blocked && r.inflight == 1
+                  && r.report.invalid == 0 && r.report.unbound == 0 && r.report.replay == 0 {
+                  let proposed = candidate(r.phase,*f,gain);
+                  if proposed.to_bits() != gain.to_bits() {
+                     let id = [r.a,r.b][f.label];
+                     if let Ok(mut pending) = PENDING.lock() {
+                        if pending.is_none() || *pending == Some(id) {
+                           *pending = Some(id); // mark BEFORE calling original
+                           f.modified = true;
+                           sent = proposed;
+                        } else { r.report.blocked = true; }
+                     } else { r.report.blocked = true; }
+                  }
+               }
+            }
+         }
+      }
+      f.actual_input = gain.is_finite().then_some(gain);
+      f.sent = sent.is_finite().then_some(sent);
       cell.set(scope);
-      true
-   }).unwrap_or(false);
-   if !bound {
-      if let Ok(mut state) = RUN.lock() {
-         if let Some(r) = state.as_mut() { r.report.unbound = r.report.unbound.saturating_add(1); }
+      Some(sent)
+   }).ok().flatten();
+   if let Some(sent) = result { return sent; }
+   if let Ok(mut state) = RUN.lock() {
+      if let Some(r) = state.as_mut() {
+         r.report.unbound = r.report.unbound.saturating_add(1);
+         if r.phase != Phase::Stock { r.report.blocked = true; }
       }
    }
+   gain
 }
 pub(crate) fn observe_replay() {
    if !ready() { return; }
    if let Ok(mut state) = RUN.lock() {
-      if let Some(r) = state.as_mut() { r.report.replay = r.report.replay.saturating_add(1); }
+      if let Some(r) = state.as_mut() {
+         r.report.replay = r.report.replay.saturating_add(1);
+         if r.phase != Phase::Stock { r.report.blocked = true; }
+      }
    }
 }
 
@@ -380,6 +519,70 @@ mod volume_scope_tests {
       assert!(saved.frame.unwrap().nested);
       let (_, deeper) = enter_scope(inner,Some(Frame::new(1,1.0)));
       assert!(deeper.frame.is_none());
+   }
+   #[test]
+   fn selective_pre_setter_gain() {
+      for label in 0..3 {
+         for gain in [0.0,0.5,1.98,1.995262,2.0] {
+            let mut f = Frame::new(label,gain);
+            f.lookup_result(Some(0x10040));
+            f.update_call(0x10040,gain);
+            let want = if label == 0 && gain >= 1.99 { gain * 2.0 } else { gain };
+            assert_eq!(candidate(Phase::Boost(0),f,gain),want);
+            assert_eq!(candidate(Phase::Stock,f,gain),gain);
+            assert_eq!(candidate(Phase::Restore(label),f,gain),gain);
+         }
+      }
+   }
+   #[test]
+   fn no_substitution_for_bad_or_used_frame() {
+      let mut f = Frame::new(0,2.0);
+      assert_eq!(candidate(Phase::Boost(0),f,2.0),2.0);
+      f.lookup_result(Some(0x10040));
+      f.update_call(0x10040,2.0);
+      assert_eq!(candidate(Phase::Boost(0),f,2.0),4.0);
+      let mut nested=f;
+      nested.nested=true;
+      assert_eq!(candidate(Phase::Boost(0),nested,2.0),2.0);
+      let mut used=f;
+      used.modified=true;
+      assert_eq!(candidate(Phase::Boost(0),used,2.0),2.0);
+      f.update_call(0x10040,2.0);
+      assert_eq!(candidate(Phase::Boost(0),f,2.0),2.0);
+      let mut wrong=Frame::new(0,2.0);
+      wrong.lookup_result(Some(0x10040));
+      wrong.update_call(0x20040,2.0);
+      assert_eq!(candidate(Phase::Boost(0),wrong,2.0),2.0);
+   }
+   #[test]
+   fn pending_identity_blocks_new_boost_and_wrong_restore() {
+      let ids=[11,22];
+      assert!(Phase::Boost(0).allowed(None,ids));
+      assert!(!Phase::Boost(0).allowed(Some(11),ids));
+      assert!(!Phase::Boost(1).allowed(Some(11),ids));
+      assert!(!Phase::Stock.allowed(Some(11),ids));
+      assert!(!Phase::Restore(1).allowed(Some(11),ids));
+      assert!(Phase::Restore(0).allowed(Some(11),ids));
+      assert!(Phase::Restore(1).allowed(Some(11),[22,11]));
+      assert!(!Phase::Restore(0).allowed(None,ids));
+   }
+   #[test]
+   fn restore_requires_clean_last_stock_max() {
+      let mut r=Run{a:11,b:22,expires:Instant::now()+Duration::from_secs(1),
+         inflight:0,phase:Phase::Restore(0),report:Report::default()};
+      assert!(!restore_verified(&r,0));
+      r.report.labels[0]=Counts{dispatch:1,lookup:1,update:1,matched:1,max_stock:1,
+         last_input:Some(1.995262),last_output:Some(1.995262),..Counts::default()};
+      assert!(restore_verified(&r,0));
+      assert!(!restore_verified(&r,1));
+      r.report.labels[0].last_output=Some(4.0);
+      assert!(!restore_verified(&r,0));
+      r.report.labels[0].last_output=Some(1.995262);
+      r.report.replay=1;
+      assert!(!restore_verified(&r,0));
+      r.report.replay=0;
+      r.report.blocked=true;
+      assert!(!restore_verified(&r,0));
    }
    #[test]
    fn canonical_ids() {

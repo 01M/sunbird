@@ -730,8 +730,8 @@ fn minimal_status(state: &MinimalState) -> String {
 extern "C" fn minimal_update(context: *mut u8, input: f32) {
    let original = MINIMAL_UPDATE.wait();
    if crate::volume_scope::mode() {
-      crate::volume_scope::observe_update(context as usize, input);
-      unsafe { original(context,input) };
+      let sent = crate::volume_scope::observe_update(context as usize, input);
+      unsafe { original(context,sent) };
       return;
    }
    if !ENABLED.load(Ordering::Acquire) || !minimal_ready() || context.is_null() {
@@ -772,6 +772,15 @@ extern "C" fn minimal_replay(context: *mut u8, input: f32) {
 }
 
 fn minimal_report(enabled: bool) -> String {
+   if crate::volume_scope::active_mode() {
+      if !enabled {
+         return match crate::volume_scope::cancel() {
+            Ok(_) => "scope stopped; manual restoration may still be required".to_owned(),
+            Err(err) => err.to_owned(),
+         };
+      }
+      return "scope experiment: use volumeScopeStartPhase and volumeScopeFinish".to_owned();
+   }
    if !minimal_ready() { return "unavailable: minimal participant call locators/hooks not ready".to_owned(); }
    if !enabled {
       ENABLED.store(false,Ordering::Release);
@@ -799,6 +808,14 @@ fn minimal_report(enabled: bool) -> String {
 
 fn minimal_action(action: String) -> String {
    if !minimal_ready() { return "unavailable: minimal hooks not ready".to_owned(); }
+   if crate::volume_scope::active_mode() {
+      return if matches!(action.as_str(), "cancel" | "stock") {
+         match crate::volume_scope::cancel() {
+            Ok(_) => "scope stopped; manual restoration may still be required".to_owned(),
+            Err(err) => err.to_owned(),
+         }
+      } else { "scope experiment: use scope console controls; legacy gain substitutions disabled".to_owned() };
+   }
    let mut state = MINIMAL.lock().unwrap_or_else(|e| e.into_inner());
    if crate::volume_scope::mode() && !matches!(action.as_str(), "status" | "stock" | "cancel" | "clear") {
       return "shadow build: gain substitutions disabled".to_owned();
