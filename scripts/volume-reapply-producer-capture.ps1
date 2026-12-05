@@ -30,17 +30,13 @@ function Invoke-NativeJson([string]$Code) {
 # Reject active builds, even if they expose the older shadow API.
 $ready=(Invoke-NativeJson '({ready:phoenix.native.volumeScopeLifecycleRevision===1 && typeof phoenix.native.volumeScopeLifecycleReady==="function" && phoenix.native.volumeScopeLifecycleReady() && typeof phoenix.native.volumeScopeActiveRevision==="undefined"})').ready
 if(-not $ready){throw 'Lifecycle hooks not ready or active build detected. Do not continue.'}
-$idA=Read-Host 'Discord User ID A (строка)'
-$idB=Read-Host 'Discord User ID B (строка)'
-if($idA -notmatch '^[1-9][0-9]{0,19}$' -or $idB -notmatch '^[1-9][0-9]{0,19}$' -or $idA -ceq $idB){throw 'Invalid IDs'}
-$a=ConvertTo-Json -InputObject $idA -Compress
-$b=ConvertTo-Json -InputObject $idB -Compress
-
 # Exact earlier observed or statically established direct call edges.
 # Zero log budget: observe::record increments total_hits before returning,
 # and therefore never captures register or heap previews in these hooks.
 $sites=@(
-    @{name='slider';at='+0xdb33cb0';call='+0x719426b'},
+    # 0x719426b is a captured return address, not a validated direct call.
+    # Instead verify the known outgoing conversion call within this body.
+    @{name='slider';at='+0xdb33cb0';call='+0xdb33d8a';target='+0x4ae3c07';inside=$true},
     @{name='map';at='+0x6067f70';call='+0x59cc23e'},
     @{name='receiver';at='+0x8b15f3f';call='+0xf04dc77'},
     @{name='task';at='+0x8b2bb90';call='+0x8b16024'}
@@ -55,12 +51,24 @@ foreach($site in $sites){
     $line=(Invoke-NativeJson "({code:phoenix.native.dis('$($site.call)',1)})").code[0]
     $m=[regex]::Match($line,'\bcall\s+([0-9a-f]{8,16})h\b','IgnoreCase')
     $bounds=(Invoke-NativeJson "({bounds:phoenix.native.fn('$($site.at)')||null})").bounds
-    $ok=$m.Success -and ((Get-Address $m.Groups[1].Value)-$base) -eq (Get-Address $site.at)
-    if(-not $ok -or -not $bounds -or $bounds.Count -ne 2 -or (Get-Address $bounds[0]) -ne (Get-Address $site.at)){
-        throw "Unexpected call target or function boundary for $($site.name). No hooks installed."
+    $target=if($site.target){$site.target}else{$site.at}
+    $callOk=$m.Success -and ((Get-Address $m.Groups[1].Value)-$base) -eq (Get-Address $target)
+    $boundsOk=$null -ne $bounds -and $bounds.Count -eq 2 -and (Get-Address $bounds[0]) -eq (Get-Address $site.at) -and (Get-Address $bounds[1]) -gt (Get-Address $site.at)
+    if($site.inside -and $boundsOk){
+        $boundsOk=(Get-Address $site.call) -ge (Get-Address $bounds[0]) -and ((Get-Address $site.call)+5) -le (Get-Address $bounds[1])
     }
-    $checks.Add(@{name=$site.name;call=$site.call;at=$site.at;matches=$true;bounds=$bounds})
+    $ok=$callOk -and $boundsOk
+    $checks.Add(@{name=$site.name;call=$site.call;at=$site.at;target=$target;matches=$ok;callOk=$callOk;boundsOk=$boundsOk;bounds=$bounds;instruction=$line})
+    Write-Host "Preflight $($site.name): call=$callOk bounds=$boundsOk | $line | bounds=$($bounds -join ' .. ')"
 }
+if(@($checks | Where-Object {-not $_.matches}).Count){
+    throw 'Preflight failed. Send all Preflight lines. No hooks installed.'
+}
+$idA=Read-Host 'Discord User ID A (строка)'
+$idB=Read-Host 'Discord User ID B (строка)'
+if($idA -notmatch '^[1-9][0-9]{0,19}$' -or $idB -notmatch '^[1-9][0-9]{0,19}$' -or $idA -ceq $idB){throw 'Invalid IDs'}
+$a=ConvertTo-Json -InputObject $idA -Compress
+$b=ConvertTo-Json -InputObject $idB -Compress
 function Get-Hooks {
     (Invoke-NativeJson '({hooks:phoenix.native.hooks()})').hooks
 }
@@ -73,7 +81,7 @@ $runId=[guid]::NewGuid().ToString('N').Substring(0,8)
 $output=Join-Path (Get-Location) "volume-reapply-producer-v1-$runId.json"
 function Save-Report {
     [ordered]@{
-        build=2383;captureRevision=1;mode='stock-only-counts';checks=$checks.ToArray()
+        build=2383;captureRevision=2;mode='stock-only-counts';checks=$checks.ToArray()
         phases=$results.ToArray();cleanup=$cleanup.ToArray();issues=$issues.ToArray()
         limitations='Function entry totals are unfiltered across users and threads; not causal or per-target. Reentrant callbacks may be skipped. Scope report is separately keyed to A/B. Physical click is an operator action, not independently verified. No register or heap previews requested; no native gain changes.'
     } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
