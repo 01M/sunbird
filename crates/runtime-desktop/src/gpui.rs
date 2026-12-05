@@ -306,7 +306,7 @@ unsafe fn element_press(
          && let Some(action) = lookup_action((data as u64).wrapping_sub(1))
       {
          run(action, window.cast_mut().cast(), app.cast());
-         crate::modal::force_redraw();
+         crate::settings::refresh();
       }
    });
 }
@@ -649,7 +649,7 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
                   Ok(installed) => {
                      log::info!("sunbird settings: {installed} from {file_name}");
                      phoenix_ui_desktop::toast(&installed.to_string());
-                     crate::modal::force_redraw();
+                     crate::settings::refresh();
                   },
                   Err(err) => {
                      log::warn!("sunbird settings: install file {file_name}: {err}");
@@ -3090,6 +3090,12 @@ fn refresh_plugin_page(name: &str) {
    if let (Some(id), Some(spec)) = (plugin_page_id(name), plugin_page(name)) {
       crate::modal::replace_page(id, spec);
    }
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   crate::redraw::invalidate_or_fallback(&[
+      crate::redraw::Target::Settings,
+      crate::redraw::Target::Overlays,
+   ]);
+   #[cfg(not(any(x86_desktop, target_os = "macos")))]
    crate::modal::force_redraw();
 }
 

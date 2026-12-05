@@ -36,6 +36,11 @@ pub enum Target {
    Members,
    Dms,
    Channels,
+   ServerRail,
+   ServerTooltip(u64),
+   View(usize),
+   Settings,
+   Overlays,
 }
 
 #[derive(Default)]
@@ -68,10 +73,18 @@ impl Queue {
    }
 
    fn enqueue(&mut self, targets: &[Target]) -> Enqueue {
+      self.enqueue_matching(|target| targets.contains(&target))
+   }
+
+   fn invalidate_composers(&mut self) -> Enqueue {
+      self.enqueue_matching(|target| matches!(target, Target::Composer { .. }))
+   }
+
+   fn enqueue_matching(&mut self, mut matches: impl FnMut(Target) -> bool) -> Enqueue {
       let entities = self
          .registrations
          .iter()
-         .filter_map(|&(registered, id)| targets.contains(&registered).then_some(id))
+         .filter_map(|&(target, id)| matches(target).then_some(id))
          .collect::<HashSet<_>>();
       if entities.is_empty()
          || self.pending.len() + entities.difference(&self.pending).count() > MAX_PENDING
@@ -165,7 +178,7 @@ fn queue() -> MutexGuard<'static, Queue> {
 
 /// # Safety
 ///
-/// Called on GPUI's UI thread with a live Window during rendering, or null.
+/// Called on GPUI's UI thread with a live Window, or null.
 pub unsafe fn read_current_view(window: *mut c_void) -> Option<EntityId> {
    let view = &LAYOUT.get()?.view;
    if window.is_null() {
@@ -253,9 +266,13 @@ pub fn register(target: Target, entity: EntityId) {
 }
 
 pub fn invalidate(targets: &[Target]) -> bool {
+   invalidate_with(|queue| queue.enqueue(targets))
+}
+
+fn invalidate_with(enqueue: impl FnOnce(&mut Queue) -> Enqueue) -> bool {
    let Some(wake) = WAKE.get() else { return false };
    let mut queue = queue();
-   match queue.enqueue(targets) {
+   match enqueue(&mut queue) {
       Enqueue::Unavailable => false,
       Enqueue::Coalesced => true,
       Enqueue::Post => post(wake, &mut queue),
@@ -264,6 +281,12 @@ pub fn invalidate(targets: &[Target]) -> bool {
 
 pub fn invalidate_or_fallback(targets: &[Target]) {
    if !invalidate(targets) {
+      crate::accessories::invalidate_discord_windows();
+   }
+}
+
+pub fn invalidate_composers_or_fallback() {
+   if !invalidate_with(Queue::invalidate_composers) {
       crate::accessories::invalidate_discord_windows();
    }
 }
@@ -886,6 +909,33 @@ mod tests {
       assert_eq!(mem::take(&mut queue.pending), HashSet::from([entity(3)]));
       assert!(!queue.complete());
       assert!(matches!(queue.enqueue(&[KEY]), Enqueue::Post));
+   }
+
+   #[test]
+   fn invalidates_all_composers_only() {
+      let mut queue = Queue::default();
+      assert!(matches!(queue.invalidate_composers(), Enqueue::Unavailable));
+      queue.register(KEY, entity(1));
+      queue.register(KEY, entity(2));
+      queue.register(OTHER, entity(3));
+      queue.register(Target::Settings, entity(4));
+      assert!(matches!(queue.invalidate_composers(), Enqueue::Post));
+      assert!(matches!(queue.invalidate_composers(), Enqueue::Coalesced));
+      assert_eq!(queue.pending, HashSet::from([entity(1), entity(2), entity(3)]));
+   }
+
+   #[test]
+   fn isolates_server_tooltips_by_guild() {
+      let mut queue = Queue::default();
+      let guild = Target::ServerTooltip(1);
+      let other = Target::ServerTooltip(2);
+      queue.register(guild, entity(1));
+      queue.register(other, entity(2));
+      queue.register(Target::ServerRail, entity(3));
+      assert!(matches!(queue.enqueue(&[guild]), Enqueue::Post));
+      assert_eq!(mem::take(&mut queue.pending), HashSet::from([entity(1)]));
+      assert!(matches!(queue.enqueue(&[other]), Enqueue::Coalesced));
+      assert_eq!(queue.pending, HashSet::from([entity(2)]));
    }
 
    #[test]

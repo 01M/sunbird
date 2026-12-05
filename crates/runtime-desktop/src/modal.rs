@@ -1634,7 +1634,7 @@ fn set_active(modal: ActiveModal) {
    let mut guard = active_modal();
    guard.open(modal, Instant::now());
    drop(guard);
-   force_redraw();
+   refresh_overlays();
 }
 
 /// Opens a native choose or sheet dialog and returns what it will answer.
@@ -1726,7 +1726,7 @@ fn finish_choice(choice: &Arc<Choice>, index: i32) {
    }
    drop(guard);
    if current {
-      force_redraw();
+      refresh_overlays();
    }
 }
 
@@ -1778,7 +1778,7 @@ pub fn replace_page(id: u64, spec: PageModalSpec) -> bool {
    };
    *slot = spec;
    drop(guard);
-   force_redraw();
+   refresh_overlays();
    true
 }
 
@@ -1789,7 +1789,7 @@ pub fn close_page(id: u64) {
       && guard.close(Instant::now())
    {
       drop(guard);
-      force_redraw();
+      refresh_overlays();
    }
 }
 
@@ -1881,7 +1881,7 @@ fn close_active() {
    let changed = guard.close(Instant::now());
    drop(guard);
    if changed {
-      force_redraw();
+      refresh_overlays();
    }
 }
 
@@ -1896,7 +1896,7 @@ fn set_editor_failure(status: FieldStatus, excerpt: Option<Excerpt>) {
       ed.excerpt = excerpt;
    }
    drop(guard);
-   force_redraw();
+   refresh_overlays();
 }
 
 /// Shows the code being edited read-only in color, or goes back to editing
@@ -1920,7 +1920,7 @@ fn toggle_preview(app: *mut c_void) {
       ed.preview = preview;
    }
    drop(guard);
-   force_redraw();
+   refresh_overlays();
 }
 
 /// Parses `code` before it replaces `plugin`'s, so a typo shows where it is
@@ -1957,6 +1957,13 @@ fn set_install_status(status: FieldStatus) {
       inst.status = status;
    }
    drop(guard);
+   refresh_overlays();
+}
+
+pub fn refresh_overlays() {
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   crate::redraw::invalidate_or_fallback(&[crate::redraw::Target::Overlays]);
+   #[cfg(not(any(x86_desktop, target_os = "macos")))]
    force_redraw();
 }
 
@@ -2472,9 +2479,6 @@ unsafe extern "C" fn overlay_render_detour(
    a10: usize,
    a11: usize,
 ) -> *mut RawVecAny {
-   let Some(orig) = ORIG_OVERLAY_RENDER.get().copied() else {
-      return sret;
-   };
    let all = [sret as usize, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11];
    let args = OVERLAY_ARGS.load(Ordering::Acquire);
    let window = ptr::with_exposed_provenance_mut::<c_void>(all[args - 2]);
@@ -2490,6 +2494,12 @@ unsafe extern "C" fn overlay_render_detour(
       // SAFETY: the context holds the live App for this UI-thread render.
       unsafe { crate::redraw::observe_app(app) };
       app
+   };
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   // SAFETY: the workspace overlay receives the live Window on GPUI's UI thread.
+   unsafe { crate::redraw::capture(crate::redraw::Target::Overlays, window) };
+   let Some(orig) = ORIG_OVERLAY_RENDER.get().copied() else {
+      return sret;
    };
    // SAFETY: always render Discord's own overlay stack first.
    let out = unsafe { orig(sret, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) };
@@ -2560,7 +2570,7 @@ fn settings_drawn_recently() -> bool {
       std::thread::spawn(|| {
          std::thread::sleep(std::time::Duration::from_millis(SETTINGS_RECENT_MS + 100));
          RECHECK.store(false, Ordering::Release);
-         force_redraw();
+         refresh_overlays();
       });
    }
    true
@@ -2603,6 +2613,18 @@ unsafe extern "C" fn settings_layer_detour(
    window: *mut c_void,
    cx: *mut c_void,
 ) -> *mut RawAnyElement {
+   let app = if cx.is_null() {
+      ptr::null_mut()
+   } else {
+      // SAFETY: `[cx]` is `*mut App` inside the layer's `Context`.
+      unsafe { *(cx.cast::<*mut c_void>()) }
+   };
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   // SAFETY: the Settings layer's Window and Context belong to this UI-thread render.
+   unsafe {
+      crate::redraw::observe_app(app);
+      crate::redraw::capture(crate::redraw::Target::Overlays, window);
+   }
    let Some(orig) = ORIG_SETTINGS_LAYER.get().copied() else {
       return sret;
    };
@@ -2620,8 +2642,6 @@ unsafe extern "C" fn settings_layer_detour(
       IN_SETTINGS.store(true, Ordering::Release);
    }
    let _ = std::panic::catch_unwind(|| {
-      // SAFETY: `[cx]` is `*mut App` inside the layer's `Context`.
-      let app = unsafe { *(cx.cast::<*mut c_void>()) };
       let (scrim, notices) = gpui::with_app(app, || {
          let scrim = if modal {
             build_overlay(window, app)

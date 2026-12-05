@@ -1108,7 +1108,7 @@ impl Platform for Desktop {
    }
 
    fn refresh(&self) {
-      modal::force_redraw();
+      settings::refresh();
    }
 
    fn toast(&self, message: &str) {

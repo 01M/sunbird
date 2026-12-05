@@ -165,7 +165,10 @@ pub mod buttons {
          None => buttons.push(button),
       }
       drop(buttons);
-      accessories::invalidate_discord_windows();
+      match place {
+         Place::Composer => invalidate_composers(),
+         Place::Account => accessories::invalidate_discord_windows(),
+      }
    }
 
    /// Whether the chat bar's button row is hooked in this build.
@@ -182,16 +185,24 @@ pub mod buttons {
 
    /// Stops drawing the buttons `ids`, wherever they are.
    pub fn remove(ids: &[u64]) {
-      let mut gone = false;
-      for place in [Place::Composer, Place::Account] {
+      let [composer_changed, account_changed] = [Place::Composer, Place::Account].map(|place| {
          let mut buttons = list(place).lock().unwrap_or_else(PoisonError::into_inner);
          let before = buttons.len();
          buttons.retain(|button| !ids.contains(&button.id));
-         gone |= buttons.len() != before;
-      }
-      if gone {
+         buttons.len() != before
+      });
+      if account_changed {
          accessories::invalidate_discord_windows();
+      } else if composer_changed {
+         invalidate_composers();
       }
+   }
+
+   fn invalidate_composers() {
+      #[cfg(any(x86_desktop, target_os = "macos"))]
+      crate::redraw::invalidate_composers_or_fallback();
+      #[cfg(not(any(x86_desktop, target_os = "macos")))]
+      accessories::invalidate_discord_windows();
    }
 
    /// Hooks the chat bar's button row from [`crate::prepare`].
