@@ -1325,14 +1325,18 @@ impl Platform for Desktop {
             failed.join(", ")
          )
       };
-      vec![
+      let mut info = vec![
          ("System", format!("{} ({})", Os::system(), std::env::consts::ARCH)),
          (
             "Discord",
             discord_version::installed().unwrap_or_else(|| "unknown".to_owned()),
          ),
          ("Patches", patches),
-      ]
+      ];
+      if config::load().developer_mode {
+         info.push(("Sunbird developer mode", "on".to_owned()));
+      }
+      info
    }
 
    fn choose(
