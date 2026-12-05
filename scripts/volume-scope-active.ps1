@@ -53,14 +53,14 @@ function Test-Clean($r){
     return $true
 }
 $jobs=if($RestoreOnly -ne 'None'){
-    @(@{phase="restore$RestoreOnly";target=$RestoreOnly;instruction="Только участник ${RestoreOnly}: 199% -> 200%. Проверь обычную громкость."})
+    @(@{phase="restore$RestoreOnly";target=$RestoreOnly;instruction=@("Только участник ${RestoreOnly}: поставь 50%, подожди 2 секунды.","Поставь ему 200%, подожди 2 секунды. Проверь обычную громкость.")})
 }else{
     @(
-        @{phase='stock';target='None';instruction='Оба участника: 199% -> 200%. Послушай тихий источник каждого.'},
-        @{phase='boostA';target='A';instruction='A: 199% -> 200%, послушай. B: 199% -> 200%, проверь отсутствие усиления. A: 0%, затем низкое значение, затем 200%. Снова послушай A.'},
-        @{phase='restoreA';target='A';instruction='Только A: 199% -> 200%. Послушай обычную громкость.'},
-        @{phase='boostB';target='B';instruction='B: 199% -> 200%, послушай. A: 199% -> 200%, проверь отсутствие усиления. B: 0%, затем низкое значение, затем 200%. Снова послушай B.'},
-        @{phase='restoreB';target='B';instruction='Только B: 199% -> 200%. Послушай обычную громкость.'}
+        @{phase='stock';target='None';instruction=@('A: поставь 50%, подожди 2 секунды, поставь 200%, подожди 2 секунды.','B: поставь 50%, подожди 2 секунды, поставь 200%, подожди 2 секунды.','Послушай обычную громкость обоих участников.')},
+        @{phase='boostA';target='A';instruction=@('A: поставь 50%, затем 199%, затем 200%. Послушай разницу.','B: поставь 50%, затем 199%, затем 200%. Послушай: резкого скачка быть не должно.','A: поставь 0%, подожди 2 секунды. Поставь 50%, подожди 2 секунды.','A: поставь 200%, подожди 2 секунды. Послушай усиление. Не трогай больше ползунки.')},
+        @{phase='restoreA';target='A';instruction=@('Только A: поставь 50%, подожди 2 секунды.','Поставь ему 200%, подожди 2 секунды. Послушай обычную громкость.')},
+        @{phase='boostB';target='B';instruction=@('B: поставь 50%, затем 199%, затем 200%. Послушай разницу.','A: поставь 50%, затем 199%, затем 200%. Послушай: резкого скачка быть не должно.','B: поставь 0%, подожди 2 секунды. Поставь 50%, подожди 2 секунды.','B: поставь 200%, подожди 2 секунды. Послушай усиление. Не трогай больше ползунки.')},
+        @{phase='restoreB';target='B';instruction=@('Только B: поставь 50%, подожди 2 секунды.','Поставь ему 200%, подожди 2 секунды. Послушай обычную громкость.')}
     )
 }
 Write-Host "Report: $output"
@@ -73,8 +73,13 @@ try {
         $phaseJson=ConvertTo-Json -InputObject $phase -Compress
         $armed=(Invoke-NativeJson "({ok:phoenix.native.volumeScopeStartPhase($a,$b,$phaseJson)})").ok
         if(-not $armed){throw 'Scope not started'}
-        Write-Host $job.instruction
-        [void](Read-Host 'Вернись сюда и нажми Enter после действий')
+        Write-Host 'ЗАПИСЬ ИДЁТ. Выполни ВСЕ пункты в Discord по порядку, без Enter между ними.'
+        $step=0
+        foreach($instruction in $job.instruction){
+            $step++
+            Write-Host "  $step. $instruction"
+        }
+        [void](Read-Host 'Только после ВСЕХ пунктов вернись сюда и нажми Enter')
         $r=Invoke-NativeJson 'JSON.parse(phoenix.native.volumeScopeFinish())'
         $armed=$false
         $i=if($job.target -eq 'A'){0}else{1}
@@ -83,6 +88,9 @@ try {
         $passed=(Test-Clean $r) -and $r.labels[2].dispatch -eq 0 -and $r.labels[2].modified -eq 0
         if($phase -eq 'stock'){
             $passed=$passed -and -not $r.pending_restore -and $r.labels[0].max_stock -gt 0 -and $r.labels[1].max_stock -gt 0 -and $r.labels[0].modified -eq 0 -and $r.labels[1].modified -eq 0
+            foreach($c in $r.labels[0..1]){
+                $passed=$passed -and $c.last_input -ge 1.99 -and $c.last_input -le 2 -and $c.last_input -eq $c.last_output
+            }
         }elseif($phase.StartsWith('boost')){
             $passed=$passed -and $r.pending_restore -and $t.modified -gt 0 -and $t.zero_stock -gt 0 -and $t.low_stock -gt 0 -and $o.max_stock -gt 0 -and $o.modified -eq 0 -and $t.last_input -ge 1.99 -and $t.last_input -le 2 -and $t.last_output -gt 2 -and $t.last_output -le 4 -and [Math]::Abs($t.last_output-2*$t.last_input) -lt 0.000002 -and $o.last_input -eq $o.last_output
         }else{
