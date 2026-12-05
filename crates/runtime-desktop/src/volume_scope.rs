@@ -170,7 +170,7 @@ struct Counts {
    last_input: Option<f32>,
    last_output: Option<f32>,
 }
-#[derive(Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 struct Report {
    // Index 0=A, 1=B, 2=other. No raw identifiers or addresses.
    labels: [Counts; 3],
@@ -258,6 +258,23 @@ fn restore_verified(r: &Run, i: usize) -> bool {
       && c.last_input.is_some_and(|g| (1.99..=2.0).contains(&g))
       && c.last_input == c.last_output
       && r.report.labels.iter().enumerate().all(|(j,c)| j == i || c.dispatch == 0)
+}
+// A snapshot is observational: it neither consumes the run nor authorizes
+// restoration. The existing finish/cancel gates remain the only transitions.
+fn snapshot_report(r: &Run, pending: Option<u64>, now: Instant) -> Result<Report, &'static str> {
+   if r.inflight != 0 { return Err("dispatcher still in flight; retry snapshot"); }
+   let mut report = r.report.clone();
+   report.expired |= now >= r.expires;
+   report.pending_restore = pending.is_some();
+   Ok(report)
+}
+pub(crate) fn snapshot() -> Result<String, &'static str> {
+   if !active_mode() { return Err("active scope snapshot unavailable"); }
+   let state = RUN.lock().map_err(|_| "scope state poisoned")?;
+   let r = state.as_ref().ok_or("no scope run")?;
+   let pending = PENDING.lock().map_err(|_| "restore state poisoned")?;
+   let report = snapshot_report(r, *pending, Instant::now())?;
+   serde_json::to_string(&report).map_err(|_| "serialize scope snapshot")
 }
 pub(crate) fn finish() -> Result<String, &'static str> {
    let mut state = RUN.lock().map_err(|_| "scope state poisoned")?;
@@ -688,6 +705,25 @@ mod volume_scope_tests {
       r.report.replay=0;
       r.report.blocked=true;
       assert!(!restore_verified(&r,0));
+   }
+   #[test]
+   fn snapshot_is_observational_and_rejects_inflight() {
+      let now=Instant::now();
+      let mut r=Run{a:11,b:22,expires:now+Duration::from_secs(10),
+         inflight:0,phase:Phase::Boost(0),report:Report::default()};
+      r.report.labels[0].modified=2;
+      let first=snapshot_report(&r,Some(11),now).unwrap();
+      assert_eq!(first.labels[0].modified,2);
+      assert!(first.pending_restore);
+      assert!(!first.expired);
+      assert!(!r.report.pending_restore);
+      let expired=snapshot_report(&r,Some(11),r.expires).unwrap();
+      assert!(expired.expired && expired.pending_restore);
+      assert!(!r.report.expired);
+      assert_eq!(r.report.labels[0].modified,2);
+      assert_eq!(r.phase,Phase::Boost(0));
+      r.inflight=1;
+      assert!(snapshot_report(&r,Some(11),now).is_err());
    }
    #[test]
    fn tag9_gain_offset_and_clamp() {
