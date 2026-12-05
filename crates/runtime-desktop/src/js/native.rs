@@ -459,7 +459,7 @@ mod observe {
    }
 
    fn identity_hit(id: usize, mode: usize, at: String, regs: &Regs) {
-      let caller = usize::try_from(regs.ret).map_or_else(String::new, place);
+      let caller = usize::try_from(regs.ret).map_or_else(|_| String::new(), place);
       let args = regs.args();
       let (stage, map_key, key, value) = match mode {
          1 if matches!(caller.as_str(), "+0x59cc243" | "+0x59cc957") => {
