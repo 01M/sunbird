@@ -59,7 +59,7 @@ use phoenix_sigs::{
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check | strings <text> | refs <addr> [end] | dis <addr> \
-                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate | volume-command-census]";
+                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate | volume-command-census | volume-command-detail]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -101,6 +101,13 @@ fn main() -> misstep::Result<()> {
          };
          let ix = Index::new(image, isa_of(image, parsed.machine()));
          check(image, &ix, family, parsed.machine(), macho)
+      },
+      Some("volume-command-detail") => {
+         if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
+            || image.pointer_width != 8 {
+            return Err(misstep::Report::msg("volume-command-detail requires Windows x64 PE"));
+         }
+         tools.volume_command_detail()
       },
       Some("volume-command-census") => {
          if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
@@ -1101,6 +1108,140 @@ impl Tools<'_> {
          self.dis(entry,80);
       }
       println!("End census. Missing rows do not prove absence from every registry; validation is limited to the known row shape and bounded contiguous runs. No schema, locality, scheduling or runtime behavior established.");
+      Ok(())
+   }
+
+   /// Follow the two previously observed command rows to their actual
+   /// Future::poll functions. All addresses below are reference capture
+   /// anchors, not runtime locators. No command execution.
+   fn volume_command_detail(&self) -> misstep::Result<()> {
+      use std::collections::{BTreeMap, BTreeSet};
+      let fail = |why: &str| misstep::Report::msg(why.to_owned());
+      let at = |rva: usize| self.base + rva;
+      let mut polls = BTreeSet::new();
+      let mut names = BTreeSet::new();
+      let mut entries = Vec::new();
+      // Verify both exact row names, entry boundaries, decoded vtable load,
+      // and the size/alignment of the actual boxed future before traversal.
+      for (row_rva,entry_rva,table_rva) in [
+         (0x1705ab60,0xa6c9770,0x17042208),
+         (0x170ad030,0xab1e010,0x170b4268),
+      ] {
+         let row=at(row_rva);
+         let entry=at(entry_rva);
+         let vtable=at(table_rva);
+         let name=self.image.read_usize(row).ok_or_else(|| fail("missing name pointer"))?;
+         if self.image.read_usize(row+8)!=Some(b"set_local_volume".len())
+            || self.image.read(name,b"set_local_volume".len())!=Some(b"set_local_volume".as_slice())
+            || self.image.read_usize(row+16)!=Some(entry)
+            || self.image.function_bounds(entry)!=Some((entry,entry+0x5b))
+         {
+            return Err(fail("reference command row or entry differs"));
+         }
+         let code=self.image.read(entry,0x5b).ok_or_else(|| fail("missing entry body"))?;
+         let lines=x86::disasm(code,entry,0x5b);
+         if !lines.iter().any(|line| line.addr==entry+0x49
+               && line.target==Some(vtable)
+               && code.get(0x49..0x4c)==Some(&[0x48,0x8d,0x15]))
+            || self.image.read_usize(vtable+8)!=Some(0x58)
+            || self.image.read_usize(vtable+16)!=Some(8)
+         {
+            return Err(fail("future vtable or layout differs"));
+         }
+         let poll=self.image.read_usize(vtable+24).ok_or_else(|| fail("missing poll slot"))?;
+         let (start,end)=self.image.function_bounds(poll).ok_or_else(|| fail("missing poll bounds"))?;
+         if start!=poll || end<=start || end-start>65536 || !self.image.is_code(poll) {
+            return Err(fail("poll entry or bounded size differs"));
+         }
+         names.insert(name);
+         polls.insert(poll);
+         entries.push((row,entry,vtable,poll,end));
+      }
+      println!("volume-command-detail revision 1; reference PE; static only");
+      for (row,entry,vtable,poll,end) in entries {
+         println!("Validated row {} entry {} future {} poll {} ({} bytes)",
+            self.at(row),self.at(entry),self.at(vtable),self.at(poll),end-poll);
+         println!("Neighboring candidate rows (not a complete registry):");
+         for i in -8isize..=8 {
+            let Some(r)=row.checked_add_signed(i*24) else { continue; };
+            let Some(ptr)=self.image.read_usize(r) else { continue; };
+            let Some(len)=self.image.read_usize(r+8) else { continue; };
+            let Some(target)=self.image.read_usize(r+16) else { continue; };
+            if !(1..=128).contains(&len) || !self.image.is_code(target) { continue; }
+            let Some(bytes)=self.image.read(ptr,len) else { continue; };
+            if bytes[0].is_ascii_lowercase()
+               && bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b==b'_') {
+               println!("   {} {:?} -> {}",self.at(r),String::from_utf8_lossy(bytes),self.at(target));
+            }
+         }
+      }
+      // Exact-length data previews are not available for every RIP-relative
+      // address. Keep bounded raw previews and distinguish them from strings.
+      let capture = |root: usize, limit: usize| -> Option<Vec<x86::Line>> {
+         let (start,end)=self.image.function_bounds(root)?;
+         if start!=root || end<=start || end-start>limit { return None; }
+         let bytes=self.image.read(start,end-start)?;
+         let lines=x86::disasm(bytes,start,bytes.len());
+         println!("Body {} .. {}: {} bytes, {} decoded instructions, complete={}",
+            self.at(start),self.at(end),bytes.len(),lines.len(),
+            lines.last().is_some_and(|l| l.addr+l.len==end));
+         for line in &lines {
+            println!("   {}  {}",self.at(line.addr),line.text);
+         }
+         Some(lines)
+      };
+      let previews = |lines: &[x86::Line]| {
+         let data: BTreeSet<_>=lines.iter().filter_map(|l| l.target)
+            .filter(|&t| t>=self.base && !self.image.is_code(t)).collect();
+         println!("RIP-relative non-code references: {} (at most 96)",data.len());
+         for target in data.into_iter().take(96) {
+            let Some(bytes)=self.image.read(target,96).or_else(|| self.image.read(target,16)) else { continue; };
+            let ascii:String=bytes.iter().map(|&b| if b.is_ascii_graphic() || b==b' ' { char::from(b) } else { '.' }).collect();
+            println!("   {} raw {:02x?} ascii {:?}",self.at(target),bytes,ascii);
+         }
+      };
+      let mut callees=BTreeMap::<usize,usize>::new();
+      for poll in polls {
+         println!("Full poll body:");
+         let lines=capture(poll,65536).ok_or_else(|| fail("poll body unavailable"))?;
+         previews(&lines);
+         println!("Poll direct calls:");
+         for line in &lines {
+            if let Some((_,target))=self.image.read(line.addr,line.len)
+               .and_then(|bytes| x86::call_target(self.image,bytes,line.addr))
+               .filter(|&(_,t)| self.image.is_code(t)) {
+               let size=self.image.function_bounds(target)
+                  .filter(|&(start,end)| start==target && end>start)
+                  .map_or(0,|(start,end)| end-start);
+               println!("   {} -> {} ({} bytes)",self.at(line.addr),self.at(target),size);
+               callees.insert(target,size);
+            }
+         }
+      }
+      // Capture bounded immediate callees with a RIP-relative literal
+      // mentioning a plausible volume/schema field. No recursive traversal.
+      let mut candidates=Vec::new();
+      for (target,size) in callees {
+         if size==0 || size>16384 { continue; }
+         let Some(bytes)=self.image.read(target,size) else { continue; };
+         let lines=x86::disasm(bytes,target,size);
+         let interesting=lines.iter().filter_map(|l| l.target)
+            .filter(|&t| t>=self.base && !self.image.is_code(t))
+            .filter_map(|t| self.image.read(t,128))
+            .any(|data| [b"volume".as_slice(),b"user_id".as_slice(),b"stream".as_slice(),b"voice".as_slice(),b"missing field".as_slice()]
+               .iter().any(|needle| data.windows(needle.len()).any(|w| w==*needle)));
+         if interesting { candidates.push(target); }
+      }
+      println!("Literal-selected direct callees: {} (showing at most 8)",candidates.len());
+      for target in candidates.into_iter().take(8) {
+         if let Some(lines)=capture(target,16384) { previews(&lines); }
+      }
+      for name in names {
+         let loads=x86::literal_loads(self.image,name);
+         println!("Command-name literal references {}: {} (at most 16)",self.at(name),loads.len());
+         for load in loads.iter().take(16) { self.print_site(load); }
+      }
+      println!("End detail. Static evidence only; JSON fields, locality and first-poll completion still require review.");
       Ok(())
    }
 
