@@ -300,7 +300,14 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
    )?;
    #[cfg(all(windows, target_arch = "x86_64"))]
    if option_env!("SUNBIRD_VOLUME_IDENTITY_TRACE") == Some("1") {
-      native.set("volumeIdentityRevision", 2)?;
+      native.set("volumeIdentityRevision", 3)?;
+      native.set(
+         "volumeIdentityExpect",
+         Function::new(ctx.clone(), |ctx: Ctx<'js>, a: String, b: String| {
+            observe::identity_expect(&a, &b)
+               .map_err(|err| Exception::throw_type(&ctx, err))
+         })?,
+      )?;
       native.set(
          "volumeIdentityHook",
          Function::new(ctx.clone(), |ctx: Ctx<'js>, addr: Value<'js>, limit: u64, stage: String| {
@@ -407,6 +414,43 @@ mod observe {
    static IDENTITY_SALT: OnceLock<RandomState> = OnceLock::new();
    static IDENTITY_SEQ: AtomicU64 = AtomicU64::new(1);
 
+   // Diagnostic-only expectation; never exported to the journal.
+   type ExpectedIds = (u64, u64, std::time::Instant);
+   static IDENTITY_EXPECTED: Mutex<Option<ExpectedIds>> = Mutex::new(None);
+
+   fn canonical_id(bytes: &[u8]) -> Option<u64> {
+      if bytes.is_empty() || bytes.len() > 20 || bytes[0] == b'0'
+         || !bytes.iter().all(u8::is_ascii_digit) {
+         return None;
+      }
+      std::str::from_utf8(bytes).ok()?.parse::<u64>().ok()
+   }
+
+   fn compare_id(value: u64, a: u64, b: u64) -> &'static str {
+      if value == a { "A" } else if value == b { "B" } else { "other" }
+   }
+
+   pub(super) fn identity_expect(a: &str, b: &str) -> Result<bool, &'static str> {
+      let mut state = IDENTITY_EXPECTED.lock().map_err(|_| "identity expectation lock poisoned")?;
+      *state = None;
+      if a.is_empty() && b.is_empty() { return Ok(true); }
+      let a = canonical_id(a.as_bytes()).ok_or("invalid expected ID A")?;
+      let b = canonical_id(b.as_bytes()).ok_or("invalid expected ID B")?;
+      if a == b { return Err("expected IDs must be distinct"); }
+      *state = Some((a, b, std::time::Instant::now() + std::time::Duration::from_secs(180)));
+      Ok(true)
+   }
+
+   fn expected_label(value: u64) -> Option<&'static str> {
+      let mut state = IDENTITY_EXPECTED.lock().ok()?;
+      let (a, b, expires) = (*state)?;
+      if std::time::Instant::now() >= expires {
+         *state = None;
+         return None;
+      }
+      Some(compare_id(value, a, b))
+   }
+
    fn number_alias(value: u64) -> String {
       let salt = IDENTITY_SALT.get_or_init(RandomState::new);
       format!("N{:016x}", salt.hash_one(("number", value)))
@@ -418,6 +462,7 @@ mod observe {
       decimal: bool,
       bytes_alias: String,
       number_alias: Option<String>,
+      expected_match: Option<&'static str>,
    }
 
    fn key_shape(bytes: &[u8]) -> Option<KeyShape> {
@@ -436,6 +481,7 @@ mod observe {
          decimal,
          bytes_alias: format!("B{:016x}", salt.hash_one(("bytes", bytes))),
          number_alias,
+         expected_match: canonical_id(bytes).and_then(expected_label),
       })
    }
 
@@ -492,6 +538,7 @@ mod observe {
       connection_alias: Option<String>,
       handle_alias: Option<String>,
       object_alias: Option<String>,
+      expected_match: Option<&'static str>,
    }
 
    fn identity_hit(id: usize, mode: usize, at: String, regs: &Regs) {
@@ -533,11 +580,15 @@ mod observe {
          },
          _ => return,
       };
+      let expected_match = if mode == 1 { expected_label(args[1]) } else {
+         key.as_ref().and_then(|k| k.expected_match)
+      };
       phoenix_runtime::remote::record(&Trace::VolumeIdentity(IdentityHit {
          hook: id,
          seq: IDENTITY_SEQ.fetch_add(1, Ordering::Relaxed),
          at, caller, stage, map_key, key, value,
          thread_alias: thread_alias(), connection_alias, handle_alias, object_alias: None,
+         expected_match,
       }));
    }
 
@@ -560,6 +611,7 @@ mod observe {
                map_key: None, key: None, value: gain.is_finite().then_some(gain),
                thread_alias: thread_alias(), connection_alias: None, handle_alias: None,
                object_alias: Some(scoped_alias("audio-object", context as u64)),
+               expected_match: None,
             }));
             break;
          }
@@ -577,6 +629,19 @@ mod observe {
          assert!(key.decimal);
          assert_eq!(key.number_alias, Some(number_alias(1234567890123456789)));
          assert_ne!(key.bytes_alias, key_shape(b"1234567890123456790").unwrap().bytes_alias);
+      }
+
+      #[test]
+      fn canonical_decimal_identity_and_exact_comparison() {
+         let a = canonical_id(b"1234567890123456789").unwrap();
+         let b = canonical_id(b"1234567890123456790").unwrap();
+         assert_eq!(compare_id(a, a, b), "A");
+         assert_eq!(compare_id(b, a, b), "B");
+         assert_eq!(compare_id(1, a, b), "other");
+         assert_eq!(canonical_id(b"18446744073709551615"), Some(u64::MAX));
+         for bad in ["", "0", "01", "+1", "-1", " 1", "1 ", "18446744073709551616", "1e18"] {
+            assert!(canonical_id(bad.as_bytes()).is_none(), "{bad}");
+         }
       }
 
       #[test]
