@@ -241,6 +241,49 @@ pub fn run(request: &str) -> Result<String, Error> {
    run_on(client().ok_or(Error::Unavailable)?, request)
 }
 
+/// Research-only, read-only named volume command. Never select a fallback
+/// account or expose the raw get_state/command reply. The string ID encoding
+/// is a hypothesis to be tested by this probe, not a production contract.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(crate) fn volume_read_probe(account: &str, user: &str) -> Result<f64, &'static str> {
+   fn canonical_id(id: &str) -> bool {
+      id.parse::<u64>().ok().is_some_and(|n| n != 0 && n.to_string() == id)
+   }
+   fn main_is(account: &str) -> bool {
+      phoenix_runtime::state()
+         .and_then(|state| phoenix_runtime::store::main_account(&state.files_dir()))
+         .as_deref() == Some(account)
+   }
+   if !canonical_id(account) || !canonical_id(user) || account == user {
+      return Err("invalid or self user ID");
+   }
+   if !main_is(account) { return Err("main account mismatch or unavailable"); }
+   let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner).clone();
+   let mut matches = kept.into_iter().filter(|&arc| user_of(arc).as_deref() == Some(account));
+   let arc = matches.next().ok_or("no verified client for main account")?;
+   if matches.next().is_some() { return Err("ambiguous client for main account"); }
+   if !main_is(account) || user_of(arc).as_deref() != Some(account) {
+      return Err("account changed before getter");
+   }
+   let request = serde_json::json!({"type":"local_volume","user_id":user}).to_string();
+   let reply = run_on(arc, &request).map_err(|err| match err {
+      Error::Unavailable => "getter unavailable",
+      Error::Pending => "getter pending",
+      Error::Reply => "getter reply not UTF-8",
+   })?;
+   if !main_is(account) || user_of(arc).as_deref() != Some(account) {
+      return Err("account changed during getter");
+   }
+   let parsed: serde_json::Value = serde_json::from_str(&reply).map_err(|_| "getter reply not JSON")?;
+   if parsed.get("err").is_some() { return Err("getter returned error (schema not verified)"); }
+   let value = parsed.get("ok").and_then(serde_json::Value::as_f64)
+      .ok_or("getter reply not a numeric ok result")?;
+   if !value.is_finite() || !(0.0..=200.0).contains(&value) {
+      return Err("getter result outside stock range");
+   }
+   Ok(value)
+}
+
 fn run_on(arc: usize, request: &str) -> Result<String, Error> {
    let runner = *RUNNER.get().ok_or(Error::Unavailable)?;
    // `&Client`, a pointer to the `Arc`.

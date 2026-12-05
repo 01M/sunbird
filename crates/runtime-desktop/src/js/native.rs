@@ -363,6 +363,20 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
          crate::volume_scope::cancel().map_err(|err| Exception::throw_type(&ctx,err))
       })?)?;
    }
+   #[cfg(all(windows, target_arch = "x86_64"))]
+   if option_env!("SUNBIRD_VOLUME_COMMAND_READ_PROBE") == Some("1")
+      && crate::volume_scope::shadow_2498_mode()
+      && !crate::volume_scope::active_mode()
+      && !crate::volume_scope::lifecycle_mode() {
+      native.set("volumeCommandReadRevision", 1)?;
+      native.set("volumeCommandRead", Function::new(ctx.clone(), |ctx: Ctx<'js>, account: String, user: String| {
+         if !crate::volume_scope::shadow_2498_ready() {
+            return Err(Exception::throw_type(&ctx, "2498 shadow not ready"));
+         }
+         crate::client_commands::volume_read_probe(&account, &user)
+            .map_err(|err| Exception::throw_type(&ctx, err))
+      })?)?;
+   }
    native.set(
       "unhook",
       Function::new(ctx.clone(), |ctx: Ctx<'js>, id: usize| {

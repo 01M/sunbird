@@ -1,0 +1,75 @@
+# Build 2498 read-only named volume getter probe; no setter calls.
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix'
+$exe = Join-Path $root 'app\Discord.exe'
+$expected = '30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898'
+if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expected) {
+    throw 'Unexpected Phoenix executable. Do not reuse build-specific addresses.'
+}
+$process = @(Get-Process -Name Discord -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq $exe })
+if (-not $process.Count) { throw 'Start the shadow minimal client first.' }
+$tokenFile = Join-Path $root 'sunbird-volume-boost-v5\debug-shell-token'
+$headers = @{ 'X-Sunbird-Token' = (Get-Content -LiteralPath $tokenFile -Raw).Trim() }
+$endpoint = 'http://127.0.0.1:4242'
+function Invoke-Native([string]$Code) {
+    (Invoke-WebRequest -Uri "$endpoint/eval" -Method Post -Headers $headers -ContentType 'text/plain; charset=utf-8' -Body $Code -TimeoutSec 120).Content
+}
+function Invoke-NativeJson([string]$Code) {
+    $result = Invoke-Native "JSON.stringify(($Code))"
+    $decoded = ConvertFrom-Json -InputObject $result -Depth 30 -NoEnumerate
+    if ($decoded -is [string]) {
+        $decoded = ConvertFrom-Json -InputObject $decoded -Depth 30 -NoEnumerate
+    }
+    return ,$decoded
+}
+
+$ready=(Invoke-NativeJson '({ready:phoenix.native.volumeCommandReadRevision===1 && typeof phoenix.native.volumeCommandRead==="function" && phoenix.native.volumeScope2498ShadowRevision===1 && phoenix.native.volumeScope2498ShadowReady() && typeof phoenix.native.volumeScopeActiveRevision==="undefined" && typeof phoenix.native.volumeScopeLifecycleRevision==="undefined"})').ready
+if(-not $ready){throw 'Нужна новая stock-only DLL с volumeCommandReadRevision=1.'}
+$own=Read-Host 'Свой Discord User ID (текущий основной аккаунт)'
+$idA=Read-Host 'Discord User ID A'
+$idB=Read-Host 'Discord User ID B'
+foreach($id in @($own,$idA,$idB)){
+    $parsed=[uint64]0
+    if($id -notmatch '^[1-9][0-9]{0,19}$' -or -not [uint64]::TryParse($id,[ref]$parsed)){throw 'Invalid ID'}
+}
+if(@($own,$idA,$idB | Select-Object -Unique).Count -ne 3){throw 'IDs must be distinct'}
+$o=ConvertTo-Json -InputObject $own -Compress
+$a=ConvertTo-Json -InputObject $idA -Compress
+$b=ConvertTo-Json -InputObject $idB -Compress
+$rows=[System.Collections.Generic.List[object]]::new()
+$output=Join-Path (Get-Location) ("volume-command-read-2498-v1-"+[guid]::NewGuid().ToString('N').Substring(0,8)+".json")
+function Save-Report {
+    [ordered]@{build=2498;revision=1;mode='getter-only';phases=$rows.ToArray();limitations='UI values operator-confirmed. Getter reply numeric ok only; no setters, raw IDs or account data retained.'} |
+        ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
+    Move-Item -LiteralPath "$output.tmp" -Destination $output -Force
+}
+Write-Host "Report: $output"
+Write-Host 'Никакого усиления. Не меняй аккаунт или канал во время теста. A и B не заглушены.'
+function Read-Phase([string]$name,[int]$expectedA,[int]$expectedB){
+    try {
+        $r=Invoke-NativeJson "({a:phoenix.native.volumeCommandRead($o,$a),b:phoenix.native.volumeCommandRead($o,$b)})"
+        $pass=($null -ne $r.a -and $null -ne $r.b -and [Math]::Abs($r.a-$expectedA) -lt 0.01 -and [Math]::Abs($r.b-$expectedB) -lt 0.01)
+        $rows.Add(@{phase=$name;expectedA=$expectedA;expectedB=$expectedB;a=$r.a;b=$r.b;passed=$pass})
+        Save-Report
+        Write-Host "$name : A=$($r.a), B=$($r.b), passed=$pass"
+        if(-not $pass){throw 'Getter value mismatch; stop.'}
+    } catch {
+        if(-not $rows.Count -or $rows[$rows.Count-1].phase -ne $name){
+            $rows.Add(@{phase=$name;passed=$false;error='getter request failed; see local console'})
+            Save-Report
+        }
+        throw
+    }
+}
+[void](Read-Host 'Установи A на 50%, затем Enter')
+[void](Read-Host 'Установи B на 200%, затем Enter')
+Read-Phase 'initial' 50 200
+[void](Read-Host 'Только A: установи 200%, затем Enter')
+Read-Phase 'A200' 200 200
+[void](Read-Host 'Только B: установи 50%, затем Enter')
+Read-Phase 'B50' 200 50
+Write-Host "Report: $output"
