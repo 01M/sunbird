@@ -21,3 +21,7 @@ Full DevTools version string, commit and channel have not been supplied for this
 - The new launcher calls discord::apply before launching, including with an explicit DLL path. An already staged Discord update may change the binary and invalidate the RVAs. Preserve the running instance during this research pass; re-fingerprint and revalidate if the client changes.
 
 The earlier recorded module base is 0x7ff6fa450000, consistent with the new disassembly. It is an ASLR-dependent observation, never a runtime constant.
+
+## Build 2498 transition — 2026-12-05
+
+Operator confirmed on-disk main executable FileVersion/ProductVersion 0.1.0.2498, length 526333880, SHA-256 `30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898`. Previous 2383 SHA remains historical evidence and must not be changed in its capture scripts. The active-mute experiment stopped at its SHA guard after launcher invocation; no phase ran. Staged update application by the launcher is a plausible explanation, not independently established for this event. Do not inject experimental DLLs into 2498 until structural and ABI revalidation. Offline `sigscan <exe> volume-check` now inventories existing structural locators and bounded old-build anchors; it never launches or modifies the target. New static matches are not compatibility certification. No new runtime support yet.

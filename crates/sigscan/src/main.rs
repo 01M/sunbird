@@ -59,7 +59,7 @@ use phoenix_sigs::{
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check | strings <text> | refs <addr> [end] | dis <addr> \
-                     [count] | explain <addr> | ops <addr> [count] | source <path suffix>]";
+                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -101,6 +101,14 @@ fn main() -> misstep::Result<()> {
          };
          let ix = Index::new(image, isa_of(image, parsed.machine()));
          check(image, &ix, family, parsed.machine(), macho)
+      },
+      Some("volume-check") => {
+         if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
+            || image.pointer_width != 8 {
+            return Err(misstep::Report::msg("volume-check requires Windows x64 PE"));
+         }
+         tools.volume_check();
+         Ok(())
       },
       Some("ops") => {
          let ix = Index::new(image, isa_of(image, parsed.machine()));
@@ -758,6 +766,77 @@ impl Tools<'_> {
          };
          println!("{site:#x}  {text}");
       }
+   }
+
+   /// Offline census only. Never installs hooks, edits code, or invokes a
+   /// function in the target. A locator hit is not runtime/ABI validation.
+   fn volume_check(&self) {
+      use locate::volume_boost as vb;
+      println!("volume-check revision 1; image base {:#x}", self.base);
+      println!("Static PE evidence only; no runtime validation.");
+      let report = |name: &str, found: Found<usize>| match found {
+         Ok(at) => println!("ok    {name}: {}", self.at(at)),
+         Err(err) => println!("MISS  {name}: {err}"),
+      };
+      match vb::locate(self.image) {
+         Ok(found) => {
+            println!("ok    ui inverse: {}", self.at(found.inverse_call));
+            println!("      ui inverse math: {}", self.at(found.inverse_math));
+            println!("      ui slider: {}", self.at(found.slider_call));
+         },
+         Err(err) => println!("MISS  ui: {err}"),
+      }
+      report("forward", vb::locate_forward_trace(self.image));
+      report("user operation", vb::locate_user_trace(self.image));
+      report("stream operation", vb::locate_stream_trace(self.image));
+      report("audio handoff", vb::locate_audio_probe(self.image));
+      match vb::locate_gain_conversion(self.image) {
+         Ok(site) => {
+            println!("ok    gain conversion: {}", self.at(site));
+            report("gain command", vb::locate_gain_command(self.image, site));
+         },
+         Err(err) => println!("MISS  gain conversion: {err}"),
+      }
+      match vb::locate_participant_gain_calls(self.image) {
+         Ok(found) => {
+            println!("ok    participant update: {}", self.at(found.update));
+            println!("      participant replay: {}", self.at(found.replay));
+            println!("      gain leaf: {}", self.at(found.leaf));
+            if let Some((start, _)) = self.image.function_bounds(found.update) {
+               println!("Participant dispatcher entry:");
+               self.dis(start, 48);
+               println!("Participant dispatcher references:");
+               self.refs(start, None);
+            }
+            println!("Update site:");
+            self.dis(found.update, 12);
+            println!("Replay site:");
+            self.dis(found.replay, 12);
+            println!("Gain leaf:");
+            self.dis(found.leaf, 7);
+         },
+         Err(err) => println!("MISS  participant gain calls: {err}"),
+      }
+      // Independent, exact old-build anchors distinguish a moved path
+      // from a changed encoding. Raw matches are NEVER accepted locators.
+      for (name, pattern) in [
+         ("gain leaf", Pattern::new("0F 57 C0 F3 0F 5F C8 F3 0F 11 89 A0 02 00 00 F3 0F 59 89 A4 02 00 00 F3 0F 11 89 98 02 00 00 C3")),
+         ("update cap", Pattern::new("66 0F EF C0 F3 0F 5F C6 F3 0F 10 35 ?? ?? ?? ?? F3 0F 5D F0 F3 0F 11 B6 44 FE FF FF 48 83 BE C0 FE FF FF 00")),
+         ("update lookup/send", Pattern::new("48 85 C0 74 ?? 48 8B 08 48 83 C1 40 0F 28 CE E8 ?? ?? ?? ?? 90")),
+         ("replay", Pattern::new("F3 0F 5F 85 84 02 00 00 48 8B 0B F3 0F 10 0D ?? ?? ?? ?? F3 0F 5D C8 48 83 C1 40 E8 ?? ?? ?? ?? 90")),
+         ("dispatcher caller", Pattern::new("48 89 4C 24 28 48 89 44 24 20 48 8D 8D D0 EB 00 00 ?? ?? ?? ?? ?? ?? ?? ?? ?? E8 ?? ?? ?? ??")),
+      ] {
+         let hits = self.image.scan(pattern);
+         println!("raw anchor {name}: {} matches (showing at most 4)", hits.len());
+         for &hit in hits.iter().take(4) {
+            self.dis(hit, 20);
+         }
+         if name == "gain leaf" && hits.len() == 1 {
+            println!("Exact leaf references (candidate callers only):");
+            self.refs(hits[0], None);
+         }
+      }
+      println!("End volume-check. MISS and raw matches require review; no compatibility verdict.");
    }
 
    fn at(&self, addr: usize) -> String {
