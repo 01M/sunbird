@@ -21,13 +21,21 @@ use sunbird::plugin::{
 const SEEN: &str = "seen:";
 /// Before Phoenix's first request of its own there is no session to ask with.
 const NOT_READY_RETRY_MS: u32 = 15_000;
+const MIN_INTERVAL_MIN: f64 = 5.0;
+const MAX_INTERVAL_MIN: f64 = 60.0;
+const DEFAULT_INTERVAL_MIN: f64 = 20.0;
+/// Host `sleep` caps one call at one hour; chunking normal waits at one minute
+/// also lets interval setting edits take effect promptly.
+const SLEEP_SLICE_MS: u64 = 60_000;
+const MAX_SLEEP_MS: u64 = 3_600_000;
+const MAX_COOLDOWN_MS: u64 = 86_400_000;
 
 #[derive(sunbird_sdk::Settings)]
 struct Options {
    #[setting(
       key = "interval",
       title = "Check every (minutes)",
-      description = "How often to look for new sessions, from 1 to 60",
+      description = "How often to look for new sessions, from 5 to 60",
       default = 20.0
    )]
    interval: f64,
@@ -65,7 +73,7 @@ enum Checked {
    Done,
    NotReady,
    /// Discord's cooldown in milliseconds.
-   RateLimited(u32),
+   RateLimited(u64),
 }
 
 /// Like "Windows · Discord Client · Berlin, Germany", skipping what Discord
@@ -88,15 +96,49 @@ fn describe(info: Option<&ClientInfo>) -> String {
 #[expect(
    clippy::cast_possible_truncation,
    clippy::cast_sign_loss,
-   reason = "clamped to 1 to 60 minutes"
+   reason = "clamped to 5 to 60 minutes"
 )]
-fn interval_ms(minutes: f64) -> u32 {
+fn interval_ms(minutes: f64) -> u64 {
    let clamped = if minutes.is_finite() {
-      minutes.clamp(1.0, 60.0)
+      minutes.clamp(MIN_INTERVAL_MIN, MAX_INTERVAL_MIN)
    } else {
-      20.0
+      DEFAULT_INTERVAL_MIN
    };
-   (clamped * 60_000.0) as u32
+   (clamped * 60_000.0) as u64
+}
+
+#[expect(
+   clippy::cast_possible_truncation,
+   clippy::cast_sign_loss,
+   reason = "clamped to 0..=MAX_COOLDOWN_MS"
+)]
+fn cooldown_ms(retry_after: f64) -> u64 {
+   if !retry_after.is_finite() || retry_after <= 0.0 {
+      return 0;
+   }
+   (retry_after * 1000.0).ceil().min(MAX_COOLDOWN_MS as f64) as u64
+}
+
+async fn sleep_chunks(mut remaining: u64, slice: u64) {
+   while remaining > 0 {
+      let step = remaining.min(slice);
+      #[expect(clippy::cast_possible_truncation, reason = "slice fits in u32")]
+      sleep(step as u32).await;
+      remaining -= step;
+   }
+}
+
+async fn wait_interval() {
+   let mut elapsed = 0u64;
+   loop {
+      let target = interval_ms(Options::load().interval);
+      let Some(remaining) = target.checked_sub(elapsed).filter(|&left| left > 0) else {
+         break;
+      };
+      let step = remaining.min(SLEEP_SLICE_MS);
+      sleep(step as u32).await;
+      elapsed += step;
+   }
 }
 
 async fn check() -> Checked {
@@ -114,14 +156,14 @@ async fn check() -> Checked {
          return Checked::Done;
       },
    };
-   if response.status == 429
-      && let Some(limit) = RateLimit::parse(&response.body)
-   {
+   if response.status == 429 {
+      let cooldown = RateLimit::parse(&response.body)
+         .map_or(0, |limit| cooldown_ms(limit.retry_after));
       write(
          Level::Warn,
          "session-notifier: listing sessions: rate limited",
       );
-      return Checked::RateLimited(interval_ms(limit.retry_after / 60.0));
+      return Checked::RateLimited(cooldown);
    }
    if response.status != 200 {
       write(
@@ -137,6 +179,10 @@ async fn check() -> Checked {
       write(Level::Warn, "session-notifier: unexpected sessions body");
       return Checked::Done;
    };
+   if sessions.user_sessions.is_empty() {
+      write(Level::Warn, "session-notifier: empty sessions response");
+      return Checked::Done;
+   }
    // An account switch during the request leaves a reply that belongs to the
    // previous account.
    if current_user() != Some(me) {
@@ -144,7 +190,7 @@ async fn check() -> Checked {
    }
    let key = format!("{SEEN}{me}");
    let stored = storage::get(&key).and_then(|text| {
-      let parsed = Seen::parse(&text);
+      let parsed = Seen::parse(&text).filter(|seen| !seen.ids.is_empty());
       if parsed.is_none() {
          write(
             Level::Warn,
@@ -202,12 +248,14 @@ impl Plugin for SessionNotifier {
 
    async fn deferred(_tag: u32, _id: u64) {
       loop {
-         let wait = match check().await {
-            Checked::Done => interval_ms(Options::load().interval),
-            Checked::NotReady => NOT_READY_RETRY_MS,
-            Checked::RateLimited(cooldown) => cooldown.max(interval_ms(Options::load().interval)),
-         };
-         sleep(wait).await;
+         match check().await {
+            Checked::Done => wait_interval().await,
+            Checked::NotReady => sleep(NOT_READY_RETRY_MS).await,
+            Checked::RateLimited(cooldown) => {
+               let wait = cooldown.max(interval_ms(Options::load().interval));
+               sleep_chunks(wait, MAX_SLEEP_MS).await;
+            },
+         }
       }
    }
 }
