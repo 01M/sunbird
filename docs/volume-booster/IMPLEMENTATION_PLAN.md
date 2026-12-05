@@ -87,3 +87,5 @@ Windows 2383 then pinned 2498; verify binary hash, locator output, stack/argumen
 No new runtime code in this plan commit. Windows merged build, objective measurement and native identity semantics still pending.
 
 **Identity capture v1 checkpoint:** all hooks cleaned up, exact key words identical across phases; target distinction not established. Revision 2 uses Russian prompts, arbitrary volume changes, A/B/A/B target labels and aliases of existing pointer snapshots; static/dynamic key semantics still need proof. No gain changes.
+
+**Identity capture v2 checkpoint:** native map and constructor's first 16 bytes distinguish A/B/A/B consistently (see TEST_RESULTS.md). This narrows the identity gap to key representation/translation and final matching. Shared second constructor word/first nested key word is not sufficient. Next `volume-identity-layout-capture.ps1` reads known functions/branches only, no observer or user volume changes. Decode length/tag/key layout and exact participant match before adding a scoped diagnostic. No production identity or new gain changes yet.

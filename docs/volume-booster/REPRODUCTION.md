@@ -191,3 +191,7 @@ Use merged minimal v13, set stock/cancel, restore ordinary values. Two consentin
 ### Identity capture revision 2 (supersedes exact-percent instructions)
 
 Two different people A/B, any initial volume. Start each phase in PowerShell, press Enter to arm, then open the correct user's menu in Discord and change volume slightly, return to PowerShell and press Enter. A, B, A, B. No required percentages, no opening menu before arming. Output volume-identity-capture-v2.json. Added aliases of existing observer peeks, no new read operations. Do not share raw event logs. Report if same target was used; no identity proof yet.
+
+### Identity layout capture (after successful revision 2)
+
+Run `pwsh -NoProfile -File .\scripts\volume-identity-layout-capture.ps1` in the running build-2383 client environment; output `volume-identity-layout-capture.json`. No voice call or slider actions required. Fingerprint and call edges checked; read code only, bounded known roots and windows, partial output saved. Windows execution pending.
