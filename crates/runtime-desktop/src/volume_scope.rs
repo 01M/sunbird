@@ -7,15 +7,22 @@ use std::{
    time::{Duration, Instant},
 };
 use phoenix_hook::image::Image;
+use phoenix_sigs::locate::volume_boost::{locate_scope_evidence_2498, ScopeEvidence2498};
 use serde::Serialize;
 use crate::os::{DesktopOs, Os};
 
 type Dispatch = unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, usize, u32) -> usize;
+// The verified 2498 call site consumes the output structure, not RAX.
+type Dispatch2498 = unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, usize, u32);
+static DISPATCH_2498: OnceLock<Dispatch2498> = OnceLock::new();
 type Lookup = unsafe extern "C-unwind" fn(usize, u32) -> usize;
 static DISPATCH: OnceLock<Dispatch> = OnceLock::new();
 static LOOKUP: OnceLock<Lookup> = OnceLock::new();
 static REPLAY_LOOKUP: OnceLock<Lookup> = OnceLock::new();
 
+pub(crate) fn shadow_2498_mode() -> bool {
+   option_env!("SUNBIRD_VOLUME_SCOPE_2498_SHADOW") == Some("1")
+}
 pub(crate) fn lifecycle_mode() -> bool {
    option_env!("SUNBIRD_VOLUME_SCOPE_LIFECYCLE") == Some("1")
 }
@@ -23,16 +30,21 @@ pub(crate) fn lifecycle_mode() -> bool {
 pub(crate) fn mode() -> bool {
    option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") == Some("1")
       || option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1")
-      || lifecycle_mode()
+      || lifecycle_mode() || shadow_2498_mode()
 }
 pub(crate) fn active_mode() -> bool {
    option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") == Some("1")
       && option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1")
-      && !lifecycle_mode()
+      && !lifecycle_mode() && !shadow_2498_mode()
 }
 fn ready() -> bool {
-   DISPATCH.get().is_some() && LOOKUP.get().is_some()
+   let dispatch_ready = if shadow_2498_mode() { DISPATCH_2498.get().is_some() }
+      else { DISPATCH.get().is_some() };
+   dispatch_ready && LOOKUP.get().is_some()
       && (!lifecycle_mode() || REPLAY_LOOKUP.get().is_some())
+}
+pub(crate) fn shadow_2498_ready() -> bool {
+   shadow_2498_mode() && ready()
 }
 pub(crate) fn lifecycle_ready() -> bool {
    lifecycle_mode() && ready()
@@ -119,8 +131,51 @@ fn validated_replay_lookup(image: &Image<'_>) -> Option<usize> {
    Some(site)
 }
 
+// All structural checks run BEFORE any CALL instructions are redirected.
+// Keep an exact reference-build allowlist during shadow.
+pub(crate) fn evidence_2498(image: &Image<'_>) -> Option<ScopeEvidence2498> {
+   if !shadow_2498_mode() || option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") != Some("1")
+      || option_env!("SUNBIRD_VOLUME_SCOPE_ACTIVE") == Some("1") || lifecycle_mode() {
+      log::warn!("volume 2498: requires stock-only shadow flags");
+      return None;
+   }
+   let found = match locate_scope_evidence_2498(image) {
+      Ok(found) => found,
+      Err(err) => { log::warn!("volume 2498: {err}"); return None; }
+   };
+   let base=Os::image_base(image);
+   if base==0 || [
+      (found.dispatcher,0xcda4590), (found.dispatcher_call,0xcd3f6f2),
+      (found.lookup,0xcda71d4), (found.lookup_fn,0xfc9faf0),
+      (found.update,0xcda71e9), (found.replay_lookup,0xcda8dda),
+      (found.replay,0xcda8e06), (found.leaf,0xfc47640),
+      (found.table,0x17c2d7f8), (found.tag11_branch,0xcda566a),
+      (found.tag9_branch,0xcda5e5a), (found.update_cap,0x12ae7ea0)
+   ].iter().any(|&(address,rva)| base.checked_add(rva)!=Some(address)) {
+      log::warn!("volume 2498: not the reference shadow build");
+      return None;
+   }
+   Some(found)
+}
+pub(crate) fn install_2498(image: &Image<'static>, found: ScopeEvidence2498) {
+   if !shadow_2498_mode() || active_mode() || lifecycle_mode()
+      || call_target(image,found.lookup)!=Some(found.lookup_fn)
+      || call_target(image,found.dispatcher_call)!=Some(found.dispatcher) {
+      return log::warn!("volume 2498: remaining call edges differ");
+   }
+   let Some(original) = (unsafe { crate::hook_call::<Lookup>(
+      image, found.lookup, lookup_call as *const () as usize, "volume 2498 shadow lookup"
+   ) }) else { return };
+   let _ = LOOKUP.set(original);
+   let Some(original) = (unsafe { crate::hook_call::<Dispatch2498>(
+      image, found.dispatcher_call, dispatch_call_2498 as *const () as usize, "volume 2498 shadow dispatch"
+   ) }) else { return };
+   let _ = DISPATCH_2498.set(original);
+   log::info!("volume 2498: stock-only shadow ready");
+}
+
 pub(crate) fn install(image: &Image<'static>, update: usize, replay: usize, leaf: usize) {
-   if !mode() { return; }
+   if !mode() || shadow_2498_mode() { return; }
    if option_env!("SUNBIRD_VOLUME_SCOPE_SHADOW") != Some("1") {
       return log::warn!("volume scope: extra modes require shadow flag");
    }
@@ -489,6 +544,21 @@ extern "C-unwind" fn dispatch_call(out: usize, connection: usize, record: usize,
    result
 }
 
+fn output_tag_ok(bytes: &[u8]) -> bool {
+   bytes.get(..4)==Some(&2u32.to_le_bytes())
+}
+extern "C-unwind" fn dispatch_call_2498(out: usize, connection: usize, record: usize,
+   a4: usize, a5: usize, a6: usize, a7: u32) {
+   let mut guard=Guard::enter(record);
+   unsafe { DISPATCH_2498.wait()(out,connection,record,a4,a5,a6,a7) };
+   // Only observe the live output slot of a tracked explicit update.
+   // Tag 2 alone does not prove gain application; Frame also requires
+   // exact lookup/object/gain agreement and one setter invocation.
+   let tracked=SCOPE.try_with(|cell| cell.get().frame.is_some()).unwrap_or(false);
+   let returned=tracked && read(out,4).is_some_and(|bytes| output_tag_ok(&bytes));
+   guard.close(returned);
+}
+
 extern "C-unwind" fn lookup_call(context: usize, handle: u32) -> usize {
    let result = unsafe { LOOKUP.wait()(context, handle) };
    record_lookup(result,false);
@@ -589,6 +659,14 @@ pub(crate) fn observe_replay(object: usize, gain: f32) {
 #[cfg(test)]
 mod volume_scope_tests {
    use super::*;
+   #[test]
+   fn output_tag_2498_requires_complete_tag_two() {
+      assert!(output_tag_ok(&2u32.to_le_bytes()));
+      assert!(!output_tag_ok(&0u32.to_le_bytes()));
+      assert!(!output_tag_ok(&6u32.to_le_bytes()));
+      assert!(!output_tag_ok(&[2,0,0]));
+      assert!(!output_tag_ok(&[]));
+   }
    #[test]
    fn exact_match() {
       let mut f = Frame::new(0, 1.25);

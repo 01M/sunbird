@@ -328,6 +328,12 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
    #[cfg(all(windows, target_arch = "x86_64"))]
    if crate::volume_scope::mode() {
       native.set("volumeScopeRevision", 1)?;
+      if crate::volume_scope::shadow_2498_mode() {
+         native.set("volumeScope2498ShadowRevision", 1)?;
+         native.set("volumeScope2498ShadowReady", Function::new(ctx.clone(), || {
+            crate::volume_scope::shadow_2498_ready()
+         })?)?;
+      }
       if crate::volume_scope::lifecycle_mode() {
          native.set("volumeScopeLifecycleRevision", 1)?;
          native.set("volumeScopeLifecycleReady", Function::new(ctx.clone(), || {

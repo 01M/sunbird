@@ -686,9 +686,19 @@ fn minimal_ready() -> bool {
 }
 
 fn install_minimal(image: &Image<'static>, index_image: &Image<'_>) {
-   let found = match phoenix_sigs::locate::volume_boost::locate_participant_gain_calls(index_image) {
-      Ok(found) => found,
-      Err(err) => return log::warn!("volume minimal: {err}"),
+   let evidence_2498 = if crate::volume_scope::shadow_2498_mode() {
+      let Some(found) = crate::volume_scope::evidence_2498(image) else { return; };
+      Some(found)
+   } else { None };
+   let found = if let Some(found) = evidence_2498 {
+      phoenix_sigs::locate::volume_boost::ParticipantGainCalls {
+         update: found.update, replay: found.replay, leaf: found.leaf
+      }
+   } else {
+      match phoenix_sigs::locate::volume_boost::locate_participant_gain_calls(index_image) {
+         Ok(found) => found,
+         Err(err) => return log::warn!("volume minimal: {err}"),
+      }
    };
    for (at, len) in [(found.leaf,32), (found.update,5), (found.replay,5)] {
       if image.read(at,len).is_none() || image.read(at,len) != index_image.read(at,len) {
@@ -705,7 +715,11 @@ fn install_minimal(image: &Image<'static>, index_image: &Image<'_>) {
       image, found.replay, minimal_replay as *const () as usize, "volume minimal replay"
    ) }) else { return };
    let _ = MINIMAL_REPLAY.set(replay);
-   crate::volume_scope::install(image, found.update, found.replay, found.leaf);
+   if let Some(evidence) = evidence_2498 {
+      crate::volume_scope::install_2498(image,evidence);
+   } else {
+      crate::volume_scope::install(image, found.update, found.replay, found.leaf);
+   }
    log::info!("volume minimal: ready; stock UI and caps retained");
 }
 
