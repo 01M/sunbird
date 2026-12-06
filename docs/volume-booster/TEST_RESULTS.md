@@ -528,3 +528,7 @@ READY; two matching events, each captured 32 frames, with 30 identical ordered P
 ### Runtime route stack range mapping (70c78ee)
 
 Exact-reference static report; 30/30 mapped, 30 distinct ranges, all return-1 probes and length arithmetic verified locally, 67387 aggregate range bytes. No MISS. No symbol/serializer verdict. Next four observed caller bodies, 7119 bytes, pending static capture.
+
+### Observed route caller capture (8ef4b56)
+
+1457 report lines exactly match console 23–1479; four complete bodies, 7119 bytes / 1426 instructions. Three indirect dispatch calls and one corroborated direct frame 21-to-20 call. No semantic serializer verdict. Next bounded metadata census; synthetic self-test and reference run pending.

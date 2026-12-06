@@ -147,3 +147,7 @@ No new independent proof of a native official-Phoenix serializer or
 persistence path was obtained. Recheck exact source/version before making
 claims, and do not infer licensing compatibility from repository metadata
 alone. Keep links and original analytical notes, not copied implementations.
+
+### RIFT feasibility follow-up (8ef4b56)
+
+Source-reviewed pinned [rift_meta.py](https://github.com/microsoft/RIFT/blob/a72edfe13b0f22331ae4f066eaed815d60a4e4a5/librift/rift_meta.py), [meta_extractor.py](https://github.com/microsoft/RIFT/blob/a72edfe13b0f22331ae4f066eaed815d60a4e4a5/librift/meta_extractor.py) and [rift_cli.py](https://github.com/microsoft/RIFT/blob/a72edfe13b0f22331ae4f066eaed815d60a4e4a5/rift_cli.py). Metadata derives from strings and a compiler hash table; missing environment marker defaults to MSVC, which we must not treat as evidence. First test narrow local path-marker census without RIFT dependencies; see latest N2.5 journal. No tools installed or executed.
