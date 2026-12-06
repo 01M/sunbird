@@ -564,3 +564,7 @@ Source review only. Two new tests for exact-name and length filtering; eleven ta
 ### Incoming names Windows build (013221b)
 
 Locked GNU dev-fast compilation 1m 55s; 11/11 tests passed, 0 failed, 119 filtered out. Loader/injector build 15.00s. No warnings in supplied console. Live coverage pending. Upstream GitHub release v0.7.0 published 2026-12-06T01:28:56Z; compared exact main 54433f4 with research head 013221b: merge base 00f0f95, one upstream-only commit, 161 research-side commits, upstream-only changes limited to Cargo.toml, Cargo.lock and plugins/Cargo.lock. Keep verified 0.6.9-based build for the bounded trial. No merge, executable update or rebuild in this checkpoint.
+
+### Incoming names live coverage and upstream checkpoint
+
+013221b build: READY, callback_seen, four USER_SETTINGS_PROTO_UPDATE callback records all at 10:03:30; budget exhausted. Positive coverage outside ordinary plugin lookup, not four unique dispatches or a pre-merge verdict. AUDIO_SETTINGS_UPDATE unknown. Trial complete. Merge fd12d8d incorporates upstream 54433f4/v0.7.0; verified 22 version edits and preserved research base64 lock entry. No new build, no Phoenix update. Next one static literal anchor search with existing sigscan, pending execution.

@@ -32,11 +32,11 @@ Run the locked GNU dev-fast test filter volume_route_origin:: (11 tests:
 nine existing, two new exact-name and length tests). Then build the
 isolated loader and injector with the same opt-in. Build verification at 013221b: all 11 targeted tests passed, 119 filtered
 out. Locked test build 1m 55s, loader/injector build 15.00s; no warnings
-reported. No new dependencies. Live capture pending. Retain the tested
+reported. No new dependencies. Live capture completed as recorded below. Retain the tested
 0.6.9-based DLL for this trial; no rebuild solely for the upstream 0.7.0
 release. The reference executable fingerprint remains required.
 
-## Trial (after build review)
+## Trial (completed; historical procedure)
 
 Close Phoenix fully, check staged updates and exact executable fingerprint,
 create a separate PHOENIX_HOME and disable other experimental plugins,
@@ -53,3 +53,7 @@ actually entered, not that any settings reducer ran. A matching name is
 positive evidence of observer coverage only, not a pre-merge boundary.
 No matching name is inconclusive; do not broaden to full gateway captures.
 N2 containment, native merge and storage remain open.
+
+## Live result
+
+READY and callback_seen observed. Four matching callbacks, all labeled USER_SETTINGS_PROTO_UPDATE at 10:03:30. Budget exhausted; no inference from absence of AUDIO_SETTINGS_UPDATE. May be fan-out of one dispatch. No payload or pre-merge evidence, no exact action correlation in the log. Trial complete; resume normal Sunbird. See NATIVE_STATE_TRACE.md for next static discriminator.

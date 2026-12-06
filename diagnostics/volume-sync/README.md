@@ -94,3 +94,7 @@ test failure. No new WASM build or voice participant is needed.
 ## Synthetic containment contract
 
 The separate fixture checker now covers 13 outgoing fixture groups and 16 incoming decision cases. These are isolated synthetic examples, not runtime hooks or storage. The incoming facts (including proven current echo and native ownership) are stipulated by tests, not derived from Phoenix. See the latest [native state trace](../../docs/volume-booster/NATIVE_STATE_TRACE.md). No new WASM build or trial required.
+
+## Upstream 0.7.0 checkpoint
+
+The captured diagnostic Cargo.lock records the tested 0.6.9 local SDK versions. Upstream version bump merged at fd12d8d changes the inherited SDK version to 0.7.0. The historical nested lockfile is therefore not a validated lock for a new build. Before any future probe build regenerate it with Cargo, verify locked resolution and build, and capture the actual resulting lockfile; do not hand-edit. No probe rebuild is required for the completed trial.

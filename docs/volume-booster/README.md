@@ -24,11 +24,11 @@ Experimental native per-user and eventual per-stream volume extension for Discor
 | Native mapping | N1 crosswalk sufficient to start N2; task/replay linkage, stream controls and production locators remain open. |
 | REST sync | Stock participant change and restoration correlated with PATCH settings-proto/1 HTTP 200. |
 | Response schema | Probe v0.1.1: four successful responses with audio field 16 and both user/stream maps; operator also tested stream volume. No values/keys decoded. |
-| Gateway | Both relevant subscriptions returned not-in-this-build. Native incoming merge not established. |
+| Gateway | Both plugin subscriptions returned not-in-this-build; native DispatchObserver later saw USER_SETTINGS_PROTO_UPDATE. Native incoming merge not established. |
 | Offline fixtures | 13/13 outgoing fixture groups checked (copy-only candidate vs goldens); 16/16 synthetic incoming decision cases checked; standalone Rust route/shape tests passed 2/2 and 4/4. Not a production codec. Diagnostic Cargo.lock captured from the tested workspace. |
 | Product readiness | Outbound containment, native persistence, lifecycle and actual stream amplification unproven. N3 blocked. |
 
-**Next: N2.5**, run the bounded [name-only DispatchObserver census](RUNTIME_INCOMING_NAMES.md) trial (11/11 tests and locked DLL/injector build passed at 013221b); [outbound aggregate diagnostic](RUNTIME_OUTBOUND_SHAPE.md) trial completed and 13/13 offline synthetic candidate fixture groups passed; Rust metadata census and [Runtime Route Origin](RUNTIME_ROUTE_ORIGIN.md) caller analysis are complete but inconclusive for serialization. See [current execution order](IMPLEMENTATION_PLAN.md#current-execution-order). No repeat of completed cache, route or response-shape experiments unless a new discriminator justifies it. No above-stock live writes or separate storage implementation while N2 is open.
+**Next: N2.5**, run the one-name static anchor search scripts/volume-native-incoming-anchor-2498.ps1 after successful [name-only DispatchObserver census](RUNTIME_INCOMING_NAMES.md); upstream v0.7.0 merged at fd12d8d (new tree not compiled); [outbound aggregate diagnostic](RUNTIME_OUTBOUND_SHAPE.md) trial completed and 13/13 offline synthetic candidate fixture groups passed; Rust metadata census and [Runtime Route Origin](RUNTIME_ROUTE_ORIGIN.md) caller analysis are complete but inconclusive for serialization. See [current execution order](IMPLEMENTATION_PLAN.md#current-execution-order). No repeat of completed cache, route or response-shape experiments unless a new discriminator justifies it. No above-stock live writes or separate storage implementation while N2 is open.
 
 ## Research library
 
