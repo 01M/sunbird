@@ -736,6 +736,11 @@ impl Engine {
    }
 
    pub fn save_choices(&self) {
+      // Safe mode's plugins are off only for this start; saving now would
+      // make that permanent.
+      if crate::safe_mode() {
+         return;
+      }
       let (mut disabled, mut enabled) = (BTreeSet::new(), BTreeSet::new());
       for (name, loaded) in &self.plugins {
          if loaded.header.default_off {
@@ -1152,7 +1157,7 @@ pub fn load_plugins(
       } else {
          !choices.disabled.contains(name)
       };
-      loaded.state = loaded.header.initial_state(enabled);
+      loaded.state = loaded.header.initial_state(enabled && !crate::safe_mode());
    }
 
    let mut engine = state

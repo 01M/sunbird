@@ -89,6 +89,33 @@ fn developer_card(b: &Builder) -> RawDiv {
          Action::OpenDevTools,
       ),
    );
+   dev_card = b.push_div(dev_card, b.divider());
+   let (desc, button, action) = if crate::safe_mode::reason().is_some() {
+      (
+         "Plugins are off for this start. Restart to load them again.",
+         "Restart Normally",
+         Action::RestartSunbird,
+      )
+   } else {
+      (
+         "Restart Discord with every plugin off for one start, to find one that crashes or \
+          freezes it. Your plugin choices are kept.",
+         "Restart Without Plugins",
+         Action::RestartWithoutPlugins,
+      )
+   };
+   dev_card = b.push_div(
+      dev_card,
+      b.action_row(
+         "sunbird-safe-mode",
+         "Safe Mode",
+         desc,
+         button,
+         BtnVariant::Secondary,
+         BtnSize::Medium,
+         action,
+      ),
+   );
    dev_card
 }
 

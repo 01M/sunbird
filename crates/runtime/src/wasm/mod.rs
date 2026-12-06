@@ -1164,7 +1164,11 @@ impl SavedChoices {
    /// Takes plugin `name`'s entry.
    fn take(&mut self, name: &str) -> Choices {
       Choices {
-         enabled: self.toggled(name),
+         enabled: if crate::safe_mode() {
+            Some(false)
+         } else {
+            self.toggled(name)
+         },
          chosen:  self.settings.remove(name).unwrap_or_default(),
       }
    }

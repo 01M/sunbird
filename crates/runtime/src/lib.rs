@@ -183,6 +183,19 @@ static PLATFORM: OnceLock<&'static dyn Platform> = OnceLock::new();
 /// the platforms set that bit while this is on.
 static STAFF: AtomicBool = AtomicBool::new(false);
 
+/// Keeps every plugin off for this start without saving that over the user's
+/// choices. Set by the platform before [`start`].
+static SAFE_MODE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_safe_mode(on: bool) {
+   SAFE_MODE.store(on, Ordering::Release);
+}
+
+#[must_use]
+pub fn safe_mode() -> bool {
+   SAFE_MODE.load(Ordering::Acquire)
+}
+
 /// The running runtime, once [`start`] published it.
 #[must_use]
 pub fn state() -> Option<&'static State> {

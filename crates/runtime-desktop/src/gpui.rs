@@ -480,6 +480,7 @@ enum Action {
    CheckUpdates,
    ApplyUpdates,
    RestartSunbird,
+   RestartWithoutPlugins,
    #[cfg(windows)]
    DiscordUpdate(DiscordStep),
    RefreshCatalog,
@@ -649,6 +650,10 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
          Action::CheckUpdates => update::check_now(),
          Action::ApplyUpdates => update::apply(),
          Action::RestartSunbird => crate::restart_after_update(),
+         // Restarting exits the process, so it runs off Discord's UI thread.
+         Action::RestartWithoutPlugins => {
+            std::thread::spawn(crate::safe_mode::restart_without_plugins);
+         },
          #[cfg(windows)]
          Action::DiscordUpdate(step) => general::run_discord_step(step),
          Action::RefreshCatalog => update::fetch_catalog(),

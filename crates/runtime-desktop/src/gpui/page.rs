@@ -138,6 +138,12 @@ fn hero(b: &Builder, all: &[PluginInfo]) -> RawDiv {
          shown = true;
       }
    }
+   if crate::safe_mode::reason().is_some()
+      && let Some(chip) = b.chip("Safe mode: plugins off", b.theme.danger, 0.16)
+   {
+      chips = b.push_div(chips, chip);
+      shown = true;
+   }
    if let Some(found) = update::found()
       && let Some(chip) = b.chip(
          if crate::update_is_staged(&found) {
