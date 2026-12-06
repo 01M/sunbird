@@ -381,7 +381,8 @@ pub fn check_optimistic_delete(channel_id: u64, message_id: u64) -> bool {
    let Some(id) = gateway.registry.id("MESSAGE_DELETE") else {
       return false;
    };
-   if !Owner::Js.among(gateway.owners(id)) || IN_JS.get() {
+   let owners = gateway.owners(id);
+   if owners == 0 || IN_JS.get() {
       return false;
    }
    let Some(state) = STATE.get() else {
@@ -389,7 +390,7 @@ pub fn check_optimistic_delete(channel_id: u64, message_id: u64) -> bool {
    };
    let json = format!("{{\"id\":\"{message_id}\",\"channel_id\":\"{channel_id}\"}}");
    matches!(
-      before_all(state, id, "MESSAGE_DELETE", &json).0,
+      before_all(state, owners, id, "MESSAGE_DELETE", &json).0,
       Before::Drop
    )
 }
