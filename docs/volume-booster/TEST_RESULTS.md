@@ -631,3 +631,7 @@ TESTED on Windows x86-64 with locked offline GNU dev-fast in the existing
 `target-volume-lab`. Six synthetic RawBytes ownership tests and 18 existing
 route-origin tests passed. See the [handoff](TASK.md#implementation-handoff)
 for commands, ownership assertions and the unverified native requirements.
+
+### VB-N26-02 acceptance (80c7810)
+
+SOURCE review verified direct parent 46b617d and the eight changed paths. The transport change registers a Windows x64 test-only module; the other Rust changes expose the existing test-only policy/fixture. The LocalBody adapter uses actual Rust-owned RawBytes and checks allocation identity and strong counts via Weak, prepares before swapping, retains original owner on refusal, and consumes local ownership at sink completion. It accepts only the local owned vtable, not a native host vtable. Accepted within the synthetic scope. Codex-reported 6/6 ownership and 18/18 route-origin tests and ordinary Clippy success; strict Clippy stopped on two warnings in the locator source (verified unchanged versus 46b617d). Commands and limits in [handoff](https://github.com/01M/sunbird/blob/80c7810b77b4a6fd7d2f7d57f0e92ca23389ea12/docs/volume-booster/TASK.md); not independently rerun. No native send, cleanup, host allocator or poll ABI evidence. Stop expanding models without a decision-changing need. Next VB-N25-01 addresses native owner and retention, with no live trial or above-stock write. N2 open, N3 blocked.
