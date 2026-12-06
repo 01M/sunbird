@@ -1473,10 +1473,13 @@ async fn sync_perks(appearance: bool) {
          set_tier(&user, NITRO);
       }
       grant_perks(&user);
-   } else if mobile && let Some(real) = real {
-      set_tier(&user, real);
+   } else {
+      if mobile && let Some(real) = real {
+         set_tier(&user, real);
+      }
       // The cached snapshot can carry the perks an earlier session granted.
-      if real == 0 {
+      let tier = if mobile { real } else { STATE.with_borrow(|state| state.premium) };
+      if tier == Some(0) {
          revoke_perks(&user);
       }
    }
@@ -1737,7 +1740,7 @@ struct Fakenitro;
    grants: [rewrite, discord_write, messages],
    description: "Unlocks Nitro stream quality, themes and app icons, sends custom emojis and \
                  stickers as links, and renders fake emojis, stickers, and GIFs as real ones",
-   version: "0.7.6",
+   version: "0.7.7",
    author: "mantikafasi",
 )]
 impl Plugin for Fakenitro {
