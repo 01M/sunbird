@@ -30,9 +30,11 @@ the same dispatch; callback count is not unique event count.
 
 Run the locked GNU dev-fast test filter volume_route_origin:: (11 tests:
 nine existing, two new exact-name and length tests). Then build the
-isolated loader and injector with the same opt-in. Compile, tests and
-live capture pending. No new dependencies. No runtime trial before
-build review.
+isolated loader and injector with the same opt-in. Build verification at 013221b: all 11 targeted tests passed, 119 filtered
+out. Locked test build 1m 55s, loader/injector build 15.00s; no warnings
+reported. No new dependencies. Live capture pending. Retain the tested
+0.6.9-based DLL for this trial; no rebuild solely for the upstream 0.7.0
+release. The reference executable fingerprint remains required.
 
 ## Trial (after build review)
 

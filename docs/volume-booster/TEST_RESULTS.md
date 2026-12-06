@@ -560,3 +560,7 @@ Source review only for native paths. Direct JS execution of checkIncoming passed
 ### Name-only observer diagnostic implementation
 
 Source review only. Two new tests for exact-name and length filtering; eleven targeted tests expected including previous route/outbound suites. No build or live result yet. Existing fingerprint and event budget reused, no new hook/dependency. See RUNTIME_INCOMING_NAMES.md.
+
+### Incoming names Windows build (013221b)
+
+Locked GNU dev-fast compilation 1m 55s; 11/11 tests passed, 0 failed, 119 filtered out. Loader/injector build 15.00s. No warnings in supplied console. Live coverage pending. Upstream GitHub release v0.7.0 published 2026-12-06T01:28:56Z; compared exact main 54433f4 with research head 013221b: merge base 00f0f95, one upstream-only commit, 161 research-side commits, upstream-only changes limited to Cargo.toml, Cargo.lock and plugins/Cargo.lock. Keep verified 0.6.9-based build for the bounded trial. No merge, executable update or rebuild in this checkpoint.
