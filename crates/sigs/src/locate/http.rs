@@ -41,7 +41,6 @@ use crate::{
       regs_of,
       seeded_steps,
    },
-   one,
 };
 
 /// Unique error string inside `ReqwestTransport::send` when handed a mobile
@@ -115,15 +114,29 @@ pub fn http_transport(ix: &Index<'_>) -> Found<HttpTransport> {
    if image.pointer_width != 8 {
       return Err("not a 64-bit image".to_owned());
    }
-   let anchor = one("transport anchor", &ix.text(HOST_FILE_ANCHOR))?;
-   let send = ix
-      .loaders(anchor..anchor + 1)
-      .one("transport anchor load")?;
-   let request = request_layout(ix, &send.flat_steps())?;
-   let send_slots = vtable_slots(image, send.start, 1..=0x2000);
-   if send_slots.is_empty() {
-      return Err("no Transport vtable holds ReqwestTransport::send".to_owned());
+   // Newer builds inline the anchor's error into other host-file
+   // callers too, so `send` is the loader a `dyn Transport` vtable holds.
+   let mut sends = Vec::new();
+   for anchor in ix.text(HOST_FILE_ANCHOR) {
+      sends.extend(
+         ix.loaders(anchor..anchor + 1)
+            .into_iter()
+            .map(|func| (func, vtable_slots(image, func.start, 1..=0x2000)))
+            .filter(|(_, slots)| !slots.is_empty()),
+      );
    }
+   sends.sort_by_key(|(func, _)| func.start);
+   sends.dedup_by_key(|(func, _)| func.start);
+   let (send, send_slots) = match <[_; 1]>::try_from(sends) {
+      Ok([only]) => only,
+      Err(found) => {
+         return Err(format!(
+            "{} functions in a Transport vtable load the transport anchor",
+            found.len()
+         ));
+      },
+   };
+   let request = request_layout(ix, &send.flat_steps())?;
    let (vtable, poll_fn, boxer) = poll_vtable(ix, &send)?;
    let mut poll_slots = vtable_slots(image, poll_fn, 0x100..=0x4000);
    if !poll_slots.contains(&(vtable + 24)) {
