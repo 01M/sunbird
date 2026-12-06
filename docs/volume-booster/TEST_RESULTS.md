@@ -425,3 +425,7 @@ Operator built sigscan in 2.94s and supplied two matching outputs (305 standalon
 ## Native state capture — c5bd23e
 
 Operator ran reference script, both SHA guards passed, standalone 619 lines match console 20–638 of 640 (Python checked). Getter source c867e10 316/82, event wrapper ac96f10 566/151, default afb6500 689/173, user b06f930 798/194: four complete bodies, total 2369 bytes/600 instructions. Getter returns f32 from 24-byte hash bucket unchanged, default 100. Default branch records f32 and schedules work; user branch constructs record and passes to d6f8eb6. No direct proof of persistence, sync, writer/reader identity or extended values. See NATIVE_STATE_TRACE.md. Next targeted static follow-up script pending run. No runtime changes.
+
+## Native state follow-up — 378968c
+
+Operator completed script, both SHA guards passed, 322-line standalone matches console lines 22–343 of 345 (Python verified). Three complete roots: afb3b90 507/105, b0332a0 387/99, d6f8eb6 199/61; total 1093 bytes/265 instructions. Native task capture, guard release-like helper and intermediate record copy classified; no direct persistence or network proof. Both literal searches succeeded: audio_context_settings 1 literal/2 shown loads; settings-proto 11 literals/11 shown loads. Next bounded literal neighborhoods and optional immutable cache metadata census. Python census passed a synthetic privacy/unchanged-bytes/WAL-skip fixture; actual Windows script/cache pending. No runtime changes.
