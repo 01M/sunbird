@@ -1,6 +1,6 @@
 # VB-N26-03: Verify settings interception capabilities
 
-State: READY (resume after dependency blocker). Planning base: 5205c84. One writer, research branch.
+State: REVIEW. Planning base: 5205c84. One writer, research branch.
 Read root and research AGENTS.md, STATUS.md, IMPLEMENTATION_PLAN.md (N2/N3),
 and [independent review](INDEPENDENT_REVIEW_2026-12-06.md).
 Previous accepted [VB-N25-01 handoff](https://github.com/01M/sunbird/blob/5205c846f9e5c1ca12b5adc0690bec91321999ac/docs/volume-booster/TASK.md).
@@ -160,3 +160,59 @@ The first execution report at [081624d](https://github.com/01M/sunbird/commit/08
 Resume this same task, not a new experiment. The only exception to the earlier offline constraint is one bounded dependency acquisition from Cargo's configured sources, using `cargo +stable-x86_64-pc-windows-gnu fetch --locked --target x86_64-pc-windows-gnu` in the clean research checkout. This may fetch other locked workspace dependencies for the selected target. Do not update dependencies, change Cargo.lock, change registries or sources, manually alter the Cargo cache, disable TLS verification, or contact Discord. Confirm the lockfile and working tree are unchanged after fetch. If fetching fails, report the exact error and stop; no repeated retries or fallback version changes. All subsequent test/build/scanner commands remain locked and offline.
 
 After successful fetch, resume only the outstanding checks in local execution steps 1–4, reusing target-volume-lab and the existing tools. Recheck the executable fingerprint and stock flags, run the stock test and dependent build, then the current-source registry/transport verification if prerequisites permit. Preserve the previous execution handoff, append results and return to REVIEW. No live client launch, injection, new implementation, or extended native writes. N2 open, N3 blocked.
+
+## Continuation results, 2026-12-06
+
+Execution HEAD `ef39975290b3e7bc3108f7858b1e3eaf37a2b6ae`, reached from
+`081624d` with `git pull --ff-only fork experiment/volume-booster` (exit 0).
+One `cargo +stable-x86_64-pc-windows-gnu fetch --locked --target x86_64-pc-windows-gnu`
+exited 0 and populated the configured Cargo cache. The checkout stayed clean.
+Cargo.lock SHA-256 before and after was
+`A507AD998B1FD6EE633DF6DB2F7F97668241A68EB68197A99FC8CFDF4DBA6840`.
+
+- TESTED (stock workflow, Windows x64 GNU dev-fast, no inherited
+  `SUNBIRD_VOLUME_*`): `status -ReferenceExe <same explicit path as above>`,
+  `test -ReuseTarget` and `build -ReuseTarget` in
+  `scripts/volume-lab.ps1` each exited 0. Test filter
+  `volume_route_origin::`: 18 passed, 0 failed, 125 filtered out. Both Cargo
+  invocations were locked and offline. The build targets were phoenix-loader
+  and phoenix-inject. Outputs relative to the repository:
+
+  | Artifact | SHA-256 |
+  | --- | --- |
+  | `target-volume-lab/x86_64-pc-windows-gnu/dev-fast/phoenix.dll` | `DF9C5839B6DB047362F561E64FF402BAFE13F46BD3BAC8B95CA08160192FF628` |
+  | `target-volume-lab/x86_64-pc-windows-gnu/dev-fast/phoenix-inject.exe` | `1CCCC57D2CE2C96821942C37FDA476A9E24D01E547DC4ED1A0B7352BC1176E86` |
+
+- STATIC: one `cargo +stable-x86_64-pc-windows-gnu build --locked --offline --profile dev-fast --target x86_64-pc-windows-gnu --target-dir target-volume-lab -p sigscan`
+  at the execution HEAD exited 0. The output `sigscan.exe` in the same
+  dev-fast directory had SHA-256
+  `B7734608F2AE09589B0311A0D2CBDD174B0702607603129481A9CA6A1672D56B`.
+  Default `sigscan.exe <same explicit reference path>` exited 0. The Phoenix
+  2498 hash immediately before and after was
+  `30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898`.
+  Registry parsed successfully with 93 events and 80 distinct handlers.
+  The positive control MESSAGE_CREATE and READY were present.
+  USER_SETTINGS_PROTO_UPDATE and AUDIO_SETTINGS_UPDATE were absent.
+  HTTP transport resolved send and poll with one slot each, plus host
+  allocation and deallocation locators.
+
+### Updated capability decision
+
+This supersedes only the unverified current build and static results in the
+previous handoff. The SOURCE and historical LIVE evidence there retains
+its original scope.
+
+| Edge | Current result and design consequence |
+| --- | --- |
+| Outgoing final body | TESTED: stock synthetic tests passed. STATIC: transport send located. Complete native export coverage, ownership, and fail-closed behavior remain UNVERIFIED. Generic request hooks still cannot serve as the final guard. |
+| GET/PATCH response | STATIC: send and poll located. SOURCE: existing response hooks are reuse candidates. Live rewrite and native application remain UNVERIFIED. |
+| READY | STATIC: registry entry present. SOURCE: conditional startup paths are reuse candidates. Live registration, complete startup rewrite and persistence remain UNVERIFIED for this build. |
+| USER_SETTINGS_PROTO_UPDATE | STATIC: absent from the located registry. SOURCE: ordinary WASM requires that registry entry for pre-reducer interception. Historical native observer delivery supplies no rewrite or merge boundary. |
+| AUDIO_SETTINGS_UPDATE | STATIC: absent from the located registry. The same SOURCE restriction applies. Native delivery and merge remain UNVERIFIED. |
+
+Ordinary WASM interception cannot cover either missing incoming event on
+reference 2498. The open host capability is a pre-application interception
+point for those events. Another registry lookup or observer-only trial
+would not resolve it. No further experiment is justified within this task.
+Phoenix was not launched or injected. N2 remains open, N3 blocked, and no
+subsequent task was started.
