@@ -1,6 +1,6 @@
 //! Pure, voice-only candidate policy for the stock-state + local overlay
 //! design. Test-only until the command/reapply and identity gates pass.
-//! No native calls, account state, persistence, audio samples or hooks.
+//! No native calls, live account state, persistence, audio samples or hooks.
 //! The mathematical stock curve is a reference, not a substitute for
 //! native rounding, snap-to-reference, mute or synchronization behavior.
 
@@ -211,3 +211,8 @@ mod tests {
       assert_eq!(plan(400.0).replacement_for_verified_stock(2.0), Some(4.0));
    }
 }
+
+// Standalone rustc --test and Cargo lib tests exercise the same model.
+#[cfg(test)]
+#[path = "volume_preferences.rs"]
+mod preferences;

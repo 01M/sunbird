@@ -393,3 +393,7 @@ Full JSON parsed. Initial operator-confirmed A=50/B=200 returned numeric ok A=14
 ## Offline candidate voice policy
 
 Python independently evaluated the reference forward curve against uploaded 91dbb106: f32(100*0.5^2.8) = 14.358729362487793 and f32(100*10^0.3) = 199.52622985839844, agreeing with the returned numbers to JSON floating representation precision. Calculated gain at 199/200/201/250/300/400 UI = 1.981527/1.995262/2.005239/2.494078/2.992893/3.990525 under the continuous linear-above-stock proposal. These are computations, not additional live captures. New Rust test-only policy has 8 tests, not compiled/run at authoring time (Rust compiler unavailable in authoring container). No change to production behavior, no setter execution, no reapply or PCM evidence. Live getter v3 pending.
+
+## Offline policy checkpoint — 037cadc
+
+Operator ran rustc --edition=2024 --test crates/runtime-desktop/src/volume_policy.rs and executed binary: all eight tests passed, zero failures/ignored/filtered, 0.00s reported. This validates only the pure candidate math and substitution predicates, not runtime integration, PCM or native setter. Added nine pure preference tests; new suite pending execution. No participant IDs or live account data recorded.
