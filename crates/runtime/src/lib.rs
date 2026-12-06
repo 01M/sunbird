@@ -40,7 +40,8 @@ use phoenix_sigs::{
 
 use crate::permissions::Permissions;
 
-mod atomic_file;
+#[doc(hidden)]
+pub mod atomic_file;
 pub mod console;
 pub mod debug;
 pub mod discord;

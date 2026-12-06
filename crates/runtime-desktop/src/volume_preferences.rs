@@ -243,3 +243,7 @@ mod tests {
 #[cfg(test)]
 #[path = "volume_transaction.rs"]
 mod transaction;
+
+#[cfg(test)]
+#[path = "volume_storage.rs"]
+mod storage;

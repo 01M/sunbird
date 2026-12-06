@@ -409,3 +409,7 @@ Operator fast-forwarded cfedf12..aa54ea9 and ran cargo +stable-x86_64-pc-windows
 ## Offline transaction checkpoint — 4226025
 
 Operator built and ran standalone rustc policy suite, 28/28 passed, 0 failed/ignored/measured/filtered, 0.01s. Eleven transaction tests passed, including reply/observation ordering, recovery, stale ticket and reconnect rules. No live execution. Added 12 test-only coordinator tests; pending compilation/run.
+
+## Offline coordinator checkpoint — 0364dd4
+
+Operator built and ran standalone Rust suite: 40/40 passed, 0 failures/ignored/measured/filtered, 0.31s. Twelve coordinator tests passed; not evidence of actual queue drain, native retirement or runtime behavior. Added nine storage tests, pending Cargo compilation/run. No native hooks changed.
