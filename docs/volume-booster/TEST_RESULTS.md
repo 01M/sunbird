@@ -496,3 +496,7 @@ the agreed scope; next action remains N2.5. No runtime source changes.
 ## N2.5 native scalar source (2071b6c)
 
 Static PE capture passed both hash guards; complete 377-byte ac05650 body (100 instructions) and two reported direct getter code refs, zero pointers. Named getter afb3260 and deferred source ac05650 both call c867e10; the latter preserves the returned f32 unchanged to XMM0, with a separate low-byte flag. No runtime or serialization/persistence evidence. Historical task layout suggests audio command path. Recovered earlier setter callback table evidence; next bounded dispatch/callback capture pending. See [NATIVE_STATE_TRACE.md](NATIVE_STATE_TRACE.md).
+
+## N2.5 native map callback (73ce814)
+
+Exact-reference static capture: two complete bodies, 595 bytes total, 135 decoded instruction lines. Verified callback slot +0x20, candidate ae53730 -> b8ac840, and post-callback map-shaped processing at +0x670 -> c8dc690. No native writes performed; actual writer body, sync and persistence remain open. Next two-body capture pending.
