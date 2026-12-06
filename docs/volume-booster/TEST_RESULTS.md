@@ -556,3 +556,7 @@ READY; two supported outbound shape observations, user 138 -> 137 all present/ot
 ### Incoming boundary review and synthetic decision contract
 
 Source review only for native paths. Direct JS execution of checkIncoming passed all 16 new synthetic decision cases, with inputs unchanged. Original 13 outgoing groups retained unchanged (not rerun this turn); Node entrypoint not run. No runtime merge, correlation, persistence or containment implementation. Name-only DispatchObserver coverage probe proposed, not implemented or executed. N3 remains blocked.
+
+### Name-only observer diagnostic implementation
+
+Source review only. Two new tests for exact-name and length filtering; eleven targeted tests expected including previous route/outbound suites. No build or live result yet. Existing fingerprint and event budget reused, no new hook/dependency. See RUNTIME_INCOMING_NAMES.md.

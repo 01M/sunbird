@@ -102,6 +102,10 @@ pub fn install(image: &Image<'static>, ix: &LazyIndex<'_>) {
       )
    } {
       let _ = REGISTER.set(original);
+      #[cfg(all(windows, target_arch = "x86_64"))]
+      if option_env!("SUNBIRD_VOLUME_INCOMING_NAMES") == Some("1") {
+         crate::volume_route_origin::incoming_names::install(image);
+      }
       log::info!(
          "dispatch observers: hooked registration @ {:#x}",
          found.register
@@ -196,6 +200,11 @@ unsafe extern "C" fn on_dispatch_detour(
       }
       return;
    };
+   #[cfg(all(windows, target_arch = "x86_64"))]
+   if option_env!("SUNBIRD_VOLUME_INCOMING_NAMES") == Some("1") {
+      // SAFETY: the observer receives a live event-name slice, as below.
+      unsafe { crate::volume_route_origin::incoming_names::record(event, event_len) };
+   }
    let action = panic::catch_unwind(|| {
       if event.is_null() {
          return ObserverAction::Pass;

@@ -11,6 +11,8 @@ use std::{
 
 #[path = "volume_outbound_shape.rs"]
 mod outbound_shape;
+#[path = "volume_incoming_names.rs"]
+pub(crate) mod incoming_names;
 
 use phoenix_hook::image::{Format, Image};
 use sha2::{Digest, Sha256};
@@ -44,6 +46,7 @@ static TRACE: OnceLock<Trace> = OnceLock::new();
 fn requested() -> bool {
    option_env!("SUNBIRD_VOLUME_ROUTE_ORIGIN") == Some("1")
       && option_env!("SUNBIRD_VOLUME_OUTBOUND") != Some("1")
+      && option_env!("SUNBIRD_VOLUME_INCOMING_NAMES") != Some("1")
       && option_env!("SUNBIRD_VOLUME_BOOST_TEST") != Some("1")
       && std::env::var("SUNBIRD_VOLUME_ROUTE_ORIGIN_ARM").is_ok_and(|value| value == "1")
 }
@@ -51,6 +54,7 @@ fn requested() -> bool {
 fn outbound_requested() -> bool {
    option_env!("SUNBIRD_VOLUME_OUTBOUND") == Some("1")
       && option_env!("SUNBIRD_VOLUME_ROUTE_ORIGIN") != Some("1")
+      && option_env!("SUNBIRD_VOLUME_INCOMING_NAMES") != Some("1")
       && option_env!("SUNBIRD_VOLUME_BOOST_TEST") != Some("1")
       && std::env::var("SUNBIRD_VOLUME_OUTBOUND_ARM").is_ok_and(|value| value == "1")
 }
