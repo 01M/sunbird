@@ -1,6 +1,6 @@
 # VB-N25-01 — Native owner and retention discriminator
 
-State: REVIEW. Execution base: 2c4f634 (fast-forward from 80c7810).
+State: ACCEPTED. Execution base: 2c4f634 (fast-forward from 80c7810).
 One writer, research branch.
 Read root and research AGENTS.md, STATUS.md, relevant N1/N2/N3 constraints.
 Previous [ownership handoff](https://github.com/01M/sunbird/blob/80c7810b77b4a6fd7d2f7d57f0e92ca23389ea12/docs/volume-booster/TASK.md).
@@ -154,3 +154,7 @@ rollback. The synthetic RawBytes tests did not establish these.
   instructions over 221 bytes, and emitted the end-of-function marker.
 - No extra bodies decoded, client launched, live probe or retention control
   run, process memory inspected, cache queried, or build/test executed.
+
+## Acceptance and next decision checkpoint
+
+Accepted after source/report review of c15ec5c, not an independent rerun of the Windows decode. Conditional shared-context readback established in the reported static subset; account/session binding, live writer publication, local-vs-server retention and incoming merge remain unverified. No new Codex implementation task is authorized by this completed handoff. Do not execute the stock retention protocol merely to repeat the operator's prior observation; it cannot resolve provenance. Before assigning the next task, select a decision-changing discriminator with explicit evidence, expected result and cost, or a separately approved isolated experiment. Preserve Native First and all gates. Prefer batching closely related checks, reuse local captures and existing tools, and keep routine reviews in the planning chat. N2 open, N3 blocked.

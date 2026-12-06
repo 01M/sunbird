@@ -80,8 +80,7 @@ Before submission recheck public issues/PRs, current Gerrit and author parallel 
 [TASK.md](TASK.md) is the sole active execution task. Neither overrides the gates
 and safety constraints above. Do not execute historical next steps.
 
-Workflow bootstrap VB-W01 accepted at be5b2e3 after source review. Resume the
-offline Rust final-body containment/local sink task VB-N26-01 via TASK.md. N2.5 remains
+Workflow bootstrap VB-W01 accepted at be5b2e3 after source review. Offline final-body and ownership feasibility tasks accepted; native context discriminator VB-N25-01 accepted. See STATUS and TASK for the current decision checkpoint. Do not start another task solely to keep the cycle running. N2.5 remains
 open for native ownership, persistence and incoming reconciliation; N3 stays
 blocked. The name-based static series and earlier route/response trials are
 closed. Reopen only when a specific discriminator changes an architectural
