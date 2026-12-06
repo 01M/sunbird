@@ -1167,6 +1167,9 @@ declare namespace Phoenix {
   /// unhook(context, target) -> i32 }` (`crates/runtime/src/native.rs`, version 1). Hooks go
   /// through Sunbird's ShadowHook, so they don't collide with Sunbird's own, and come off when the
   /// plugin unloads. The library stays mapped after that, and a reload calls `init` again.
+  /// A library may also export `int sunbird_native_early(const SunbirdApi *api)`: from the next
+  /// start on, while its plugin stays on, it runs from Sunbird's constructor before Discord's own
+  /// code, and the first `load` of such a library asks the user to restart.
   /// On Desktop the debug console's inspection methods (`strings`, `read`, `dis`, ...) are here too.
   interface Native {
     /// Downloads the library for this platform from `url` (https) unless a copy is saved, checks

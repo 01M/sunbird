@@ -8,9 +8,15 @@
 //! optionally `sunbird_native_unload()`, and the functions `call` names as
 //! [`Call`]. Libraries stay mapped once loaded (a thread may still run their
 //! code), so a reload calls `init` again on the same image.
+//!
+//! A library that also exports `sunbird_native_early(*const Api) -> i32` gets
+//! it from the loader's constructor on later starts, before Discord's own code
+//! runs ([`load_early`]), for setup that can't wait for plugins (a Vulkan layer
+//! named before the instance exists, say). The first load asks for a restart.
 
 use std::{
    collections::{
+      BTreeMap,
       BTreeSet,
       HashMap,
    },
@@ -24,7 +30,12 @@ use std::{
    },
    sync::{
       Mutex,
+      OnceLock,
       PoisonError,
+      atomic::{
+         AtomicBool,
+         Ordering,
+      },
    },
 };
 
@@ -88,6 +99,7 @@ type Unload = unsafe extern "C" fn();
 
 struct Library {
    owner:  String,
+   sha256: String,
    handle: usize,
    live:   bool,
    hooks:  Vec<Hooked>,
@@ -119,6 +131,16 @@ static LIBRARIES: Mutex<Vec<Library>> = Mutex::new(Vec::new());
 static GENERATIONS: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 /// Plugins asked this run, so a reload or a "Not now" doesn't ask again.
 static ASKED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Libraries whose `sunbird_native_early` ran in this process, by hash.
+static EARLY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Whether this run already offered a restart.
+static RESTART_OFFERED: AtomicBool = AtomicBool::new(false);
+/// Sunbird's home, for [`load_early`], which runs before the runtime starts.
+static HOME: OnceLock<PathBuf> = OnceLock::new();
+
+/// Each accepted plugin, with the hashes of the libraries it loaded while on.
+/// A plugin is in here only once the user accepted its native code.
+type Consent = BTreeMap<String, BTreeSet<String>>;
 
 fn generation(owner: &str) -> u64 {
    GENERATIONS
@@ -130,22 +152,28 @@ fn generation(owner: &str) -> u64 {
       .unwrap_or(0)
 }
 
-fn consent_path() -> Option<PathBuf> {
-   crate::state().map(|state| state.home.join("native.json"))
+fn home() -> Option<PathBuf> {
+   crate::state()
+      .map(|state| state.home.clone())
+      .or_else(|| HOME.get().cloned())
 }
 
-fn accepted() -> BTreeSet<String> {
+fn consent_path() -> Option<PathBuf> {
+   home().map(|home| home.join("native.json"))
+}
+
+fn accepted() -> Consent {
    consent_path()
       .and_then(|path| std::fs::read(path).ok())
       .and_then(|bytes| serde_json::from_slice(&bytes).ok())
       .unwrap_or_default()
 }
 
-fn store(names: &BTreeSet<String>) {
+fn store(consent: &Consent) {
    let Some(path) = consent_path() else {
       return;
    };
-   let written = serde_json::to_vec(names)
+   let written = serde_json::to_vec(consent)
       .map_err(std::io::Error::other)
       .and_then(|json| crate::atomic_file::replace(&path, &json));
    if let Err(err) = written {
@@ -156,9 +184,9 @@ fn store(names: &BTreeSet<String>) {
 /// Forgets that the user let `plugin` run native code, for an uninstall or a
 /// new copy installed by hand.
 pub fn forget(plugin: &str) {
-   let mut names = accepted();
-   if names.remove(plugin) {
-      store(&names);
+   let mut consent = accepted();
+   if consent.remove(plugin).is_some() {
+      store(&consent);
    }
    ASKED
       .lock()
@@ -173,7 +201,7 @@ pub fn grant(plugin: &str, permissions: Permissions) -> Permissions {
    let Permissions::Declared(mut declared) = permissions else {
       return permissions;
    };
-   if declared.contains(&Permission::Native) && !accepted().contains(plugin) {
+   if declared.contains(&Permission::Native) && !accepted().contains_key(plugin) {
       declared.remove(&Permission::Native);
       ask(plugin);
    }
@@ -213,16 +241,152 @@ fn ask(plugin: &str) {
       );
       log::info!("{plugin} asks to run native code: {picked:?}");
       if matches!(picked, Ok(Some(0))) {
-         let mut names = accepted();
-         names.insert(plugin.clone());
-         store(&names);
+         let mut consent = accepted();
+         consent.entry(plugin.clone()).or_default();
+         store(&consent);
          crate::reload(&plugin);
       }
    });
 }
 
-/// Unhooks and unloads every library `owner` loaded.
+/// Records whether `owner` runs library `sha256`, which [`load_early`] starts
+/// on the next run. Only for accepted plugins.
+fn record(owner: &str, sha256: Option<&str>) {
+   let mut consent = accepted();
+   let Some(hashes) = consent.get_mut(owner) else {
+      return;
+   };
+   let changed = if let Some(sha256) = sha256 {
+      hashes.insert(sha256.to_owned())
+   } else {
+      let had = !hashes.is_empty();
+      hashes.clear();
+      had
+   };
+   if changed {
+      store(&consent);
+   }
+}
+
+/// Offers once a run to restart Discord, for a library whose early setup
+/// hasn't run yet.
+fn offer_restart(owner: &str) {
+   if RESTART_OFFERED.swap(true, Ordering::AcqRel) {
+      return;
+   }
+   let owner = owner.to_owned();
+   std::thread::spawn(move || {
+      let Some(platform) = crate::platform() else {
+         return;
+      };
+      let option = |label: &str| {
+         ChoiceSpec {
+            label:  label.to_owned(),
+            icon:   None,
+            danger: false,
+         }
+      };
+      let picked = platform.choose(
+         Some("Restart Discord?"),
+         Some(&format!(
+            "{owner} finishes setting up after Discord restarts."
+         )),
+         &[option("Restart Now"), option("Later")],
+      );
+      if matches!(picked, Ok(Some(0)))
+         && let Err(err) = platform.restart()
+      {
+         log::error!("[{owner}] restart: {err:?}");
+      }
+   });
+}
+
+/// Starts, from the loader's constructor, the libraries accepted plugins ran
+/// when Discord last closed, through their `sunbird_native_early`. A library
+/// without it waits for its plugin's `load`.
+pub fn load_early(home: &Path) {
+   let _ = HOME.set(home.to_owned());
+   for (owner, hashes) in accepted() {
+      for sha256 in hashes {
+         let path = home.join("native").join(file_name(&sha256));
+         if !std::fs::read(&path).is_ok_and(|bytes| digest(&bytes) == sha256) {
+            log::warn!("[{owner}] {} is missing or changed", path.display());
+            continue;
+         }
+         // SAFETY: the user accepted this plugin's native code, and the file
+         // still has the hash its plugin pinned.
+         let handle = match unsafe { open(&path) } {
+            Ok(handle) => handle,
+            Err(err) => {
+               log::error!("[{owner}] {err}");
+               continue;
+            },
+         };
+         // SAFETY: `handle` is live, and the export has the documented
+         // signature.
+         let Some(early) = (unsafe { symbol::<Init>(handle, "sunbird_native_early") }) else {
+            continue;
+         };
+         let id = register(&owner, &sha256, handle);
+         let api = api(id);
+         // SAFETY: as above; `api` outlives the call.
+         let status = unsafe { early(&raw const api) };
+         if status == 0 {
+            EARLY
+               .lock()
+               .unwrap_or_else(PoisonError::into_inner)
+               .insert(sha256);
+            log::info!("[{owner}] started native library {} early", path.display());
+         } else {
+            retire(id);
+            log::error!("[{owner}] sunbird_native_early returned {status}");
+         }
+      }
+   }
+}
+
+/// Adds a live library for `owner` and returns its id.
+fn register(owner: &str, sha256: &str, handle: usize) -> usize {
+   let mut libraries = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
+   libraries.push(Library {
+      owner: owner.to_owned(),
+      sha256: sha256.to_owned(),
+      handle,
+      live: true,
+      hooks: Vec::new(),
+   });
+   libraries.len() - 1
+}
+
+/// Marks library `id` gone and takes its hooks off.
+fn retire(id: usize) {
+   let hooks = {
+      let mut libraries = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
+      libraries.get_mut(id).map_or_else(Vec::new, |library| {
+         library.live = false;
+         std::mem::take(&mut library.hooks)
+      })
+   };
+   for (target, hook) in hooks {
+      detach(target, hook);
+   }
+}
+
+const fn api(id: usize) -> Api {
+   Api {
+      version: ABI_VERSION,
+      context: id,
+      log:     log_from,
+      hook:    hook_from,
+      unhook:  unhook_from,
+   }
+}
+
+/// Unhooks and unloads every library `owner` loaded. A plugin turned off
+/// stops starting early too; a reload records its libraries again as it loads
+/// them.
 pub fn unload(owner: &str) {
+   record(owner, None);
    *GENERATIONS
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
@@ -436,38 +600,20 @@ fn load(owner: &str, url: &str, sha256: &str) -> Result<usize, String> {
    // SAFETY: `handle` is live, and the export has the documented signature.
    let init = unsafe { symbol::<Init>(handle, "sunbird_native_init") }
       .ok_or("the library exports no sunbird_native_init")?;
-   let id = {
-      let mut libraries = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
-      libraries.push(Library {
-         owner: owner.to_owned(),
-         handle,
-         live: true,
-         hooks: Vec::new(),
-      });
-      libraries.len() - 1
-   };
-   let api = Api {
-      version: ABI_VERSION,
-      context: id,
-      log:     log_from,
-      hook:    hook_from,
-      unhook:  unhook_from,
-   };
+   // The entry `load_early` made keeps the hooks its early setup added.
+   let early = LIBRARIES
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .iter()
+      .position(|library| library.owner == owner && library.sha256 == sha256 && library.live);
+   let id = early.unwrap_or_else(|| register(owner, sha256, handle));
+   let api = api(id);
    // SAFETY: as above; `api` outlives the call, and the library copies what it
    // keeps.
    let status = unsafe { init(&raw const api) };
    if status != 0 || generation(owner) != started {
       // Its plugin unloaded while it loaded, or it failed: undo its hooks.
-      let hooks = {
-         let mut libraries = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
-         libraries.get_mut(id).map_or_else(Vec::new, |library| {
-            library.live = false;
-            std::mem::take(&mut library.hooks)
-         })
-      };
-      for (target, hook) in hooks {
-         detach(target, hook);
-      }
+      retire(id);
       return Err(if status == 0 {
          "the plugin unloaded while its library loaded".to_owned()
       } else {
@@ -475,6 +621,15 @@ fn load(owner: &str, url: &str, sha256: &str) -> Result<usize, String> {
       });
    }
    log::info!("[{owner}] loaded native library {}", path.display());
+   record(owner, Some(sha256));
+   let started_early = EARLY
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .contains(sha256);
+   // SAFETY: as above.
+   if !started_early && unsafe { symbol::<Init>(handle, "sunbird_native_early") }.is_some() {
+      offer_restart(owner);
+   }
    Ok(id)
 }
 
