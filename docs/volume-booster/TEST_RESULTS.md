@@ -465,3 +465,14 @@ Detailed observations and limitations: [NATIVE_STATE_TRACE.md](NATIVE_STATE_TRAC
 | 4 | 137 / 137 | 62 / 61 |
 
 Both maps were present in successful settings-proto/1 responses. No actual keys or float values were decoded. The stream count increase is consistent with a newly materialized setting, not proof of its identity or precise action correlation. No alternative audio-settings callback visible. The probe was read-only; no above-stock writes or request mutations. Native lifetime, incoming merge, outgoing containment, stream amplification and N3 remain unverified. No new tests executed in this documentation consolidation.
+
+## Repository maintenance (2026-12-06)
+
+A temporary Git repository with the proposed diagnostic allowlist and nested
+ignore rules passed 22/22 git check-ignore cases: 12 permitted source,
+configuration, lockfile and synthetic fixture paths; 10 ignored build,
+private report, credential-file and unapproved paths. This verifies the
+proposed rule subset, not the operator's entire local working tree. No native
+experiment or audio code changed. Actual workspace Cargo.lock capture and
+the two route / four shape standalone Rust tests remain pending; the review
+environment has no Rust toolchain.

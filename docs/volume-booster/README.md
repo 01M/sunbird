@@ -6,6 +6,8 @@ Experimental native per-user and eventual per-stream volume extension for Discor
 
 ## Start here
 
+[Research instructions](AGENTS.md) apply alongside the upstream rules.
+
 - [Implementation plan](IMPLEMENTATION_PLAN.md): authoritative gates, constraints, current status and next action.
 - [Test results](TEST_RESULTS.md): actual executed checks and limitations.
 - [Build fingerprints](BUILD_FINGERPRINT.md): distinguish executable, source and installed host versions.

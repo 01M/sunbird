@@ -53,6 +53,26 @@
 !docs/volume-booster/
 !docs/volume-booster/*.md
 
+# VolumeBooster research diagnostics: source and synthetic fixtures only.
+!diagnostics/
+!diagnostics/volume-sync/
+!diagnostics/volume-sync/.gitignore
+!diagnostics/volume-sync/AGENTS.md
+!diagnostics/volume-sync/README.md
+!diagnostics/volume-sync/Cargo.toml
+!diagnostics/volume-sync/Cargo.lock
+!diagnostics/volume-sync/rust-toolchain.toml
+!diagnostics/volume-sync/.cargo/
+!diagnostics/volume-sync/.cargo/config.toml
+!diagnostics/volume-sync/volume-sync-probe/
+!diagnostics/volume-sync/volume-sync-probe/Cargo.toml
+!diagnostics/volume-sync/volume-sync-probe/src/
+!diagnostics/volume-sync/volume-sync-probe/src/**/
+!diagnostics/volume-sync/volume-sync-probe/src/**/*.rs
+!diagnostics/volume-sync/fixtures/
+!diagnostics/volume-sync/fixtures/vectors.json
+!diagnostics/volume-sync/fixtures/check-vectors.mjs
+
 !wit/
 !wit/*.wit
 

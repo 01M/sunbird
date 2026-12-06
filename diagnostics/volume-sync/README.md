@@ -26,8 +26,12 @@ cargo +stable-x86_64-pc-windows-gnu run --profile dev-fast -p plugin-pack -- dia
 ```
 
 If CARGO_TARGET_DIR is set, ensure it is an absolute path, or clear it
-before packing. The nested workspace's target and generated lockfile are
-local-only. Install diagnostics/volume-sync/out/volume-sync-probe.wasm from
+before packing. The nested workspace's target and out directories remain
+local-only. Its actual Cargo-generated Cargo.lock is intended to be tracked;
+the initial capture from the already built Windows workspace is pending.
+Do not hand-construct the lockfile or update dependencies for this maintenance
+step. Once captured, verify it with cargo metadata --locked; plugin-pack itself
+does not pass --locked to its nested build. Install diagnostics/volume-sync/out/volume-sync-probe.wasm from
 file in regular Sunbird 0.6.9 or later and enable it. Use a stock audio path
 (no experimental volume injector or other volume mods).
 
@@ -78,3 +82,13 @@ rustc +stable-x86_64-pc-windows-gnu --edition=2024 --test diagnostics/volume-syn
 if ($LASTEXITCODE -eq 0) { & $test }
 ```
 
+
+## Offline maintenance checks
+
+Run the two standalone route tests and four standalone shape tests from the
+repository root using the existing stable Windows GNU rustc, without running
+Phoenix. Use a unique temporary executable for each suite and stop on compile
+or test failure. Capture the actual existing workspace Cargo.lock (not the
+repository-root or plugins lockfile). If missing, report that rather than
+silently replacing the previously built dependency set. These checks do not
+require a new diagnostic WASM build or a voice participant.
