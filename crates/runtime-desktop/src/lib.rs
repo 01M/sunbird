@@ -131,7 +131,10 @@ use phoenix_runtime::{
       Request,
       Response,
    },
-   permissions::Permissions,
+   permissions::{
+      Permission,
+      Permissions,
+   },
    remote::{
       self,
       Done,
@@ -1056,15 +1059,15 @@ impl Platform for Desktop {
       &self,
       ctx: &Ctx<'js>,
       plugin: &str,
-      _permissions: &Permissions,
+      permissions: &Permissions,
       api: &Object<'js>,
       messages: &Object<'js>,
    ) -> rquickjs::Result<()> {
+      // The console holds every permission, so it gets this too.
+      if permissions.allows(Permission::Native) {
+         api.set("native", js::native::object(ctx)?)?;
+      }
       js::ui::desktop_patch_api(ctx, plugin, api, messages)
-   }
-
-   fn console<'js>(&self, ctx: &Ctx<'js>, phoenix: &Object<'js>) -> rquickjs::Result<()> {
-      phoenix.set("native", js::native::object(ctx)?)
    }
 
    fn unload(&self, ctx: &Ctx<'_>, plugin: &str) {
