@@ -940,6 +940,9 @@ fn wrap_scale_fade(
    raw.put(at.scale_from, MODAL_SCALE_FROM);
    raw.put(at.origin, 0u32);
    raw.put(at.fade, 1u8);
+   if let Some(size_full) = at.size_full {
+      raw.put(size_full, 1u8);
+   }
    // SAFETY: `into_any`, `caller_loc`, and every field offset in `at` were
    // decoded from Discord's binary and bounds-checked against `SCALE_FADE_CAP`.
    let out = unsafe {

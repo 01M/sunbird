@@ -46,6 +46,9 @@ pub struct ScaleFadeLayout {
    pub scale_from:         usize,
    pub origin:             usize,
    pub fade:               usize,
+   /// The flag that makes the wrapper `size_full`. Only later modal layers
+   /// set it.
+   pub size_full:          Option<usize>,
 }
 
 /// Discord's `ScaleFade::into_any_element`, its `Location` static, and its
@@ -238,6 +241,14 @@ impl Frame {
          (false, true) => (o1, o0),
          _ => return Err("ScaleFade progress/scale_from ambiguous".to_owned()),
       };
+      // A halfword store can set `size_full` with the fade flag, which sits
+      // after it.
+      let mut flags = self
+         .byte_imm
+         .iter()
+         .rev()
+         .filter_map(|&(dst, val)| (val == 1 && fields.contains(&dst)).then_some(dst - base));
+      let fade = flags.next().ok_or("ScaleFade fade flag not found")?;
       Ok(ScaleFadeLayout {
          size: fields.len(),
          child,
@@ -253,13 +264,8 @@ impl Frame {
          progress,
          scale_from,
          origin: self.origin.ok_or("ScaleFade origin not found")?,
-         // A halfword store can set the flag before it too, as some builds do.
-         fade: self
-            .byte_imm
-            .iter()
-            .rev()
-            .find_map(|&(dst, val)| (val == 1 && fields.contains(&dst)).then_some(dst - base))
-            .ok_or("ScaleFade fade flag not found")?,
+         fade,
+         size_full: flags.next(),
       })
    }
 }
@@ -541,7 +547,7 @@ fn validate(layout: ScaleFadeLayout) -> Found<ScaleFadeLayout> {
       (layout.element_id_key, 8),
       (layout.element_id_str, 24),
    ])?;
-   check_spans("ScaleFade", layout.size, &[
+   let mut spans = vec![
       (layout.child, layout::ANY_ELEMENT),
       (layout.opacity_range, 8),
       (layout.label_none, 1),
@@ -550,6 +556,8 @@ fn validate(layout: ScaleFadeLayout) -> Found<ScaleFadeLayout> {
       (layout.scale_from, 4),
       (layout.origin, 4),
       (layout.fade, 1),
-   ])?;
+   ];
+   spans.extend(layout.size_full.map(|at| (at, 1)));
+   check_spans("ScaleFade", layout.size, &spans)?;
    Ok(layout)
 }
