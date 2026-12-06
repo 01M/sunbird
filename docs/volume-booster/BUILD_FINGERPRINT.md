@@ -1,5 +1,16 @@
 # Build fingerprint and upstream synchronization
 
+> **Current reference:** Phoenix 2498 (SHA-256 below) for static N1/N2 evidence. The latest live probe logs identify an installed Sunbird updater version, not a freshly measured Phoenix executable hash. Recheck the actual binary before any native diagnostic or write. See [active plan](IMPLEMENTATION_PLAN.md).
+
+| Reference | Identifier | Evidence |
+| --- | --- | --- |
+| Historical Phoenix 2383 | 0.1.0.2383 | On-disk fingerprint below; v13 audible proof. |
+| Reference Phoenix 2498 | 0.1.0.2498 | On-disk fingerprint below; 2498 static captures and prior scoped tests. |
+| Research branch SDK | 0.6.9 | Probe compilation transcript; not installed host identity. |
+| Installed Sunbird host | 2026.12.06.0103-54433f4 | Operator updater console during N2.4; not an executable hash or independent upstream audit. |
+| Latest live diagnostic | volume-sync-probe 0.1.1 | Installed WASM compiled and initialized; N2.5 response-shape observation. |
+
+
 Collected from the running Windows Phoenix installation on 2026-12-04 using Get-Process, file version metadata and Get-FileHash SHA256. The main executable and crash handler were reported separately.
 
 | Field | Main executable | Crash handler |
@@ -12,7 +23,7 @@ Collected from the running Windows Phoenix installation on 2026-12-04 using Get-
 
 Full DevTools version string, commit and channel have not been supplied for this particular capture. The main executable is the research target, not the crash handler. Hashes identify the on-disk files at collection time, not an independent hash of the mapped image.
 
-## Source and runtime distinction
+## Historical 2383 source and runtime distinction
 
 - Tested runtime: diagnostics v4, [fd9a439](https://github.com/01M/sunbird/commit/fd9a439477cf56fe269ed4c60894aa2c117ef27f), Sunbird 0.6.7, original upstream d488d63.
 - Current merged source: [f5cf58d](https://github.com/01M/sunbird/commit/f5cf58dcf9c6c32264f59460a67a2ebb305e5131), upstream [9823d96](https://github.com/sunbird-tools/sunbird/commit/9823d96a4de863cc1286d87a01cf9675004e53af), Sunbird 0.6.8. Nine upstream commits integrated; local runtime and locator module blobs unchanged; two shared registration files merged.

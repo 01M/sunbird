@@ -1,6 +1,6 @@
-# Roadmap and resume point
+# Historical roadmap
 
-**Current authoritative plan:** [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), native-first revision 2026-12-06. The entries below retain historical evidence and are not the current sequence. The next active gate is N1; do not treat historical unchecked items as tasks.
+**Current authoritative plan:** [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), native-first revision 2026-12-06. The entries below retain historical evidence and are not the current sequence. Do not treat historical unchecked items as tasks. The current gate and next action are maintained only in the active plan.
 
 ## 1. UI and diagnostics
 

@@ -1,6 +1,8 @@
 # Reproduction and handoff
 
-The current checkpoint is diagnostics v4. Do not rebuild just to inspect the running instance, and do not assume any old RVA is valid after an update. The actual Windows machine is controlled by the developer; GitHub access alone does not provide live process access.
+> **Historical record, not an execution guide.** For the active Native First plan and next action, see [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). Earlier commands, blockers and next steps below refer to their original checkpoints.
+
+At the start of this historical notebook, the checkpoint was diagnostics v4. Do not rebuild just to inspect the running instance, and do not assume any old RVA is valid after an update. The actual Windows machine is controlled by the developer; GitHub access alone does not provide live process access.
 
 ## Environment record
 

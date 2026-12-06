@@ -6,7 +6,7 @@
 
 Extend native user/stream controls while keeping volume independent for every object, preserving stock behavior when disabled, avoiding global constant changes, and failing closed on incompatible binaries. Keep local amplification separate from account synchronization if the latter has a stock range restriction (not yet verified for Phoenix).
 
-## Current implementation (diagnostics v4)
+## Historical implementation (diagnostics v4)
 
 - [Runtime](../../crates/runtime-desktop/src/volume_boost.rs): compile-time environment gate, runtime toggle, call-site detours for inverse conversion and slider construction.
 - [Locators](../../crates/sigs/src/locate/volume_boost.rs): PE64 pattern matching, call-edge validation, source labels, original constants, unique filtered matches.
@@ -85,6 +85,6 @@ Explicit stock/boost/half/zero modes replace the bounded v12 state machine in mi
 
 Prefer the minimal downstream participant-gain mechanism as the working research baseline over v11's upstream range extension. The four stock caps remain intact. This is a decision about the amplification boundary, not the final storage/UI design. The existing minimal mode is diagnostic only: transient context address matching, exact near-max substitution, no stable identity or reconnect handling. Next establish safe identity association and replay/lifetime semantics before permanent per-target override state. Use native UI/stock state where practical; separately decide how to represent extended gain locally without exporting unsupported synced values. Do not preserve old upstream detours merely because they were useful in research. Retain historical code for reproducibility until a clean implementation is validated.
 
-## Product architecture proposal, post-v13
+## Superseded product architecture proposal, post-v13
 
 See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). Use a hybrid native stock control and local above-stock override if verified feasible. Unlike the prior native-map-extension preference, retain stock [0,200] native state and synchronization by default; separate local extra gain only for above-stock values, keyed by stable account/target semantics. This is a proposal, not implementation. Key challenge is forcing a legitimate native gain reapplication when two extended UI positions map to the same stock ceiling; prove a supported update route before building UI. Maintain mute/deafen precedence and safe restore. Never keep raw native pointers as persistent target keys or invoke the leaf from arbitrary thread. Both explicit and second/replay call sites must be understood before persistent gain. Keep core runtime policy and minimal typed plugin handle separate; see plan for acceptance gates.

@@ -1,5 +1,7 @@
 # N1 — Native volume site crosswalk (2026-12-06)
 
+> **Status:** sufficient N1 mapping to start N2, not full N1 closure. The first N2 steps at the end of this notebook are completed historical instructions; current work is N2.5 in the [active plan](IMPLEMENTATION_PLAN.md). Remaining N1 gaps are preserved below.
+
 Authoritative execution plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). This is an offline evidence checkpoint, not a patch list authorized for execution.
 
 ## Pinned sources and constraints

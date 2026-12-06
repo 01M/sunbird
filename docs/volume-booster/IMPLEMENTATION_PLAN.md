@@ -1,6 +1,6 @@
 # VolumeBooster — native-first implementation plan
 
-Date: 2026-12-06. **Authoritative active plan.** Replaces the post-v13 hybrid proposal. No production architecture selected yet. Research branch checkpoint [3195dc4](https://github.com/01M/sunbird/commit/3195dc415b581f2f1dda358fb95fcc673c90222b); preserve history and evidence. The [superseded plan](IMPLEMENTATION_PLAN_HYBRID_ARCHIVE.md) is historical only. Do not execute its remaining gates in parallel.
+Date: 2026-12-06. **Authoritative active plan.** Replaces the post-v13 hybrid proposal. No production architecture selected yet. Current execution status: N2.5; see [current execution order](#current-execution-order). Research branch checkpoint [3195dc4](https://github.com/01M/sunbird/commit/3195dc415b581f2f1dda358fb95fcc673c90222b); preserve history and evidence. The [superseded plan](IMPLEMENTATION_PLAN_HYBRID_ARCHIVE.md) is historical only. Do not execute its remaining gates in parallel.
 
 ## Objective and constraints
 
@@ -8,7 +8,7 @@ Port the behavior of Vencord VolumeBooster to Sunbird's Desktop Phoenix, initial
 
 Keep independent implementation: Vencord and PhoeCord are behavioral/RE references, not source to transplant. GPL compatibility and maintainers' preferred license/attribution must be checked before any reuse. Structural locators, verified original operands, bounded targets, all-or-none readiness and fail-closed behavior; fixed RVAs/hashes are research fixtures, not production fallbacks. Test on a real client or VM, not merely stand-ins.
 
-## Evidence at restart
+## Baseline evidence at Native First reset (historical)
 
 - 2383 SHA-256 2A88FBC673A73937C3995C189B8127B3477AFEE468479BBF14D9C30D1E0A2945, v13 4a1166a and merged regression: subjective audible A/B/A at stock 1.9953 versus injected 4.0, manual restore. No measured PCM gain.
 - 2498 SHA-256 30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898. Scope shadow and bounded active A/B (facf970e, 138 matched events), active mute/unmute (8b16cb84, 16 distinct matched events) passed at setter boundary; no active reconnect, replay, objective audio or automatic restore established.
@@ -34,7 +34,7 @@ Keep experimental branch, working build outputs, existing tests and reports; no 
 
 **Exit:** one authoritative plan, reproducible saved gain proof, verified baseline and no active experimental amplification. Current checkpoint satisfies documentation freeze; verify local state before new experiments. Start new native-first prototype from a clean baseline or isolated research branch only after mapping, retain the old branch as evidence.
 
-## Gate N1 — cross-reference the actual implementations (offline, next task)
+## Gate N1 — cross-reference the actual implementations (offline)
 
 Read Vencord volumeBooster/index.ts at blob 0592fca5b26c7bc48f8e3ac1291b9732cde24ba3: both slider replacements, desktop vs web branch, outbound cap and incoming protection. Read PhoeCord a32930c1089e3000c601433c7a49d944616ffc42 hooks/volume.rs, ui/voice.rs, volume_booster.rs, PRs #219/#221/#246/#249, actual registration and signature data. Their volume cap patch redirects only the instruction operand, not shared 200 literal; group failures attempt rollback. Their KV remembers boosted user/stream keys during outbound sync and restores on incoming REST/gateway; not proof of account isolation or persistence. In their 2026-12-06 docs, 2.3.16 code closed, live verification 2.5.1 pending, 2498 volume signatures task 2.4.21 open. Don't equate count of sites with count of clamp layers.
 
@@ -42,7 +42,7 @@ Produce a pinned crosswalk table per site: build/architecture, semantic operatio
 
 **Exit:** verified semantic correspondence or explicit gap for each path; shortlist of minimal sites with reasons and no actual mutation. If new build, revalidate before continuing. This can be done without voice partners.
 
-## Gate N2 — native state, persistence and synchronization boundaries (offline + stock-only solo)
+## Gate N2 — native state, persistence and synchronization boundaries (offline + controlled stock-only trials)
 
 Trace ordinary setter and getter to the actual in-memory state owner, per-user/per-stream map, defaults, update/same-value rules, snap, account ownership. On 2498 follow the shared native handler's post-clamp consumers including default/user branch and deferred tasks; identify persistence serialization, reload and incoming/outgoing merge by dataflow, not symbol name or telemetry. Examine source of runtime/store.rs (read-only SQLite, main account key can be absent), existing runtime transport APIs and settings/proto handling. Metadata/table/schema inspection only on a safe local copy or read-only database access; no SELECT * over user data, no modifying SQLite, device prefs or native map memory. Store only aggregate findings; do not commit real IDs or content.
 
@@ -76,30 +76,32 @@ Before submission recheck public issues/PRs, current Gerrit and author parallel 
 
 ## Current execution order
 
-1. N1 crosswalk and gap list, with no voice participants needed.
-2. N2 stock-only native storage/sync investigation and synthetic safety fixtures.
-3. N3 small native-first experiment only when prerequisites and appropriate live setup are satisfied.
-4. N4 UX/lifecycle, then N5 integration. Reassess after each gate; do not begin speculative production modules while prior blocking evidence missing.
+Current evidence checkpoint: [262a3a2](https://github.com/01M/sunbird/commit/262a3a28fbbdd91ed76bc57519a956249ee4db52), 2026-12-06. Detailed results in [NATIVE_STATE_TRACE.md](NATIVE_STATE_TRACE.md), [NATIVE_SITE_CROSSWALK.md](NATIVE_SITE_CROSSWALK.md) and [TEST_RESULTS.md](TEST_RESULTS.md). Earlier plan checkpoints moved verbatim to [PLAN_CHECKPOINTS.md](PLAN_CHECKPOINTS.md).
 
-Every step records exact build/source, what actually ran, evidence/unknowns, rollback, and next single action. Retain the old gain checkpoint as fallback. No code change in this planning revision; no new tests claimed.
+| Gate | State | Remaining requirement |
+| --- | --- | --- |
+| N0 | Documentation freeze complete | Recheck actual local baseline before new experiments. |
+| N1 | Sufficient to start N2; not fully closed | Exact 2498 task/dispatcher/replay linkage, stream controls, production locators and independent live confirmation. |
+| N2 | Active (N2.5) | Native ownership/lifetime, outgoing containment and incoming reconciliation. |
+| N3 | Blocked | N1/N2 prerequisites and rollback/outbound safety before any extended native write. |
+| N4 | Not started | Full UX, lifecycle, isolation, restart and stream parity validation. |
+| N5 | Not started | Minimal opt-in integration, compatibility and upstream review. |
 
-**N1 checkpoint (2026-12-06):** [NATIVE_SITE_CROSSWALK.md](NATIVE_SITE_CROSSWALK.md) records pinned PhoeCord seven installed sites versus our 2383/2498 evidence. EngineClamp shape corresponds to receiver, not final gain; two client clamps and shared menu shape correspond semantically, not exact addresses across builds. Three dedicated stream slider sites remain unlocated. PhoeCord groups can partially install; reject that as product readiness. 2498 receiver relocation is the first missing voice stage; existing gain conversion locator already validates full leaf and 100/200/1 constants. Added offline sigscan volume-native-crosswalk to capture just receiver candidates and UI/conversion details, no runtime mutation. Pending Windows compilation and output; no N1 closure or architecture selection. Next run only focused capture at exact executable fingerprint, classify caller dataflow. No new user preference modules.
+### N2 progress
 
-**N1 receiver candidate found:** 12513cb offline crosswalk built and ran on exact 2498 (21.69s). 2 raw matches / 1 filtered candidate; UI and conversion confirmed. Receiver d9bcf7a has one direct call e3ce95e and two post-clamp consumers resembling previous map/task path. Added focused volume-native-receiver reference capture for exact caller neighborhood and consumer bodies (no new runtime). N1 voice mapping remains open pending classification; stream gaps unchanged. N2 native state/sync remains the next architectural gate; no extended writes until containment verified. See crosswalk and results.
+| Substep | Status |
+| --- | --- |
+| N2.1: Vencord/PhoeCord and protocol review | Reference review complete; native behavior is not inferred from prior art. |
+| N2.2: bounded static routes | Complete as a discriminator: audio-settings literal absent in scan; AUDIO_SETTINGS_UPDATE xrefs form one chain, not two proven handlers. |
+| N2.3: passive Sunbird probe | Live registration and REST callbacks verified. Both Gateway subscriptions unavailable. |
+| N2.4: route correlation | Stock change/restore each followed by PATCH settings-proto/1 HTTP 200; no exclusive route claim. |
+| N2.5: native state and synchronization | In progress. Pinned schema, 11/11 synthetic fixture checks and four live response shapes verified. Native storage, serialization and merge remain open. |
+| N2.6: containment contract | Pending; requires evidence and synthetic validation of actual selected boundary. |
 
-**N1 receiver classification / N2 start:** d26fb92 capture compiled and passed reference guards. Receiver, keyed raw map insert/update, and outer3e/subtype12 constructor statically confirmed on 2498. One predicate MISS (no pdata bounds); exact flag semantics and live downstream routing/replay still open, as are stream controls and production locators. Do not chase generic helpers or mark N1 fully closed. Begin N2 now with four previously observed getter/setter consumer roots using `scripts/volume-native-state-2498.ps1` and existing sigscan, exact hash before/after, bounded previews only. No rebuild or live client needed. Source review of runtime/store.rs confirms read-only cache API and last-written-account fallback, not evidence of where individual volume is persisted; do not use fallback for writes. Next classify actual native state/serialization branches, then targeted local metadata inspection only if justified. No expanded volume, account requests, new fallback architecture or runtime patch.
+### Next single action (N2.5)
 
-**N2 first state capture completed:** c5bd23e script passed both hash checks, 619-line report, four complete bodies / 600 instructions. Native named getter reads 24-byte keyed map and returns f32 unchanged, default100; different from receiver's 32-byte map. Default branch writes scalar and counter under lock and schedules native work, timing-shaped constants suggest 300 ms but semantics unproved. User branch forwards a scalar/context record to d6f8eb6; no persistence/sync verdict. Details in [NATIVE_STATE_TRACE.md](NATIVE_STATE_TRACE.md). Next existing-sigscan script `volume-native-state-next-2498.ps1` follows three known direct edges and two independent protocol literal hypotheses. No rebuild or live client, no account data. If inconclusive switch to narrow read-only cache metadata rather than unbounded recursive disassembly. Native-first design still under evaluation.
+Review the existing native getter/receiver and deferred setter evidence with the concrete settings-proto request-preparation references, now that the live response schema is verified. Identify one bounded discriminator for where the native local scalar becomes a serialized setting. Prefer the native semantic boundary to a transport-only workaround. Do not follow unrelated generic helpers or repeat completed diagnostics. If a new diagnostic needs actual values/keys or additional permissions, specify minimal scope and obtain approval first. No command, new plugin build or live test is currently pending.
 
-**N2 protocol anchors found:** 378968c state follow-up completed exact hash checks and three full bodies; no direct persistence/sync proof from these consumers. Both audio_context_settings and settings-proto literals exist in 2498 with concrete code loads. Next `scripts/volume-native-sync-anchors-2498.ps1`: six focused aligned neighborhoods plus optional checkpointed SQLite metadata (no values, IDs, arbitrary key names, or writes). Python standard-library helper synthetic fixture passed; Windows wrapper and actual cache pending. Do not continue generic callee recursion. If inconclusive, consider a stock-only local retention observation with explicit test participant and normal UI, not above-stock mutation or direct account requests. See NATIVE_STATE_TRACE.md.
+The response-shape experiment is finished. Keep the temporary probe disabled unless a new scoped test needs it. Never assume that observing a response identifies the outbound body or proves application of incoming settings. The lack of a cache key match is not proof of absent native persistence. Operator-reported restart retention is not a controlled extended-state test.
 
-**N2 sync anchor checkpoint:** 6226412 report confirms six aligned neighborhoods (294 printed instructions) but neither protocol boundary nor persistent state is identified. audio_context_settings appears to be field-error context, settings-proto route-like preparation; do not patch either without dataflow evidence. Cache census skipped because Discord process running. Next complete only that skipped metadata step using existing helper with closed-client guard; do not repeat the binary capture or add more generic disassembly. Native-first choice and containment remain unresolved; no live writes above stock.
-
-**N2 cache census:** Python Launcher worked; one cache, skipped due to nonempty WAL. No keys examined. Added explicit closed-client temporary DB+WAL copy option, original database not opened via SQLite; no live snapshot guarantee. Next run only `py -3 -B .\\scripts\\volume-cache-metadata.py "$env:LOCALAPPDATA\\DiscordPhoenix" --wal-copy` with process guard. No rebuilding or broad disassembly. New option pending test.
-
-**N2 cache metadata completed:** 15b231a WAL-copy ran successfully on Windows, 1 cache / 23 tables, no matching fixed keys/patterns, no truncation. Storage mechanism remains unidentified. Stop broad static/cache search. Next normal stock UI retention control (one consenting participant, change stock percentage, reopen, full exit/restart, read same participant, restore). Can defer if alone; do not activate booster or send diagnostic account requests. Existing native HTTP locator and read-only WIT discord.observe offer a potential narrow method/status-only observer; no new network hook, payload logging or rewrite authorized by this milestone. Live route coverage and sync containment unproved; N3 still blocked. Details in NATIVE_STATE_TRACE.md.
-
-**N2 correction:** operator reports existing stock restart retention and Vencord above-stock restart retention; not a new controlled 2498 test. No voice partner now; skip redundant stock restart demonstration as next action. Vencord source confirms semantic outgoing cap and incoming MediaEngineStore protection, no own per-target storage. Community documentation identifies separate individual audio-settings route and AUDIO_SETTINGS_UPDATE event, not covered by the pinned PhoeCord plugin. Next only two static anchor searches with existing sigscan (audio-settings, AUDIO_SETTINGS_UPDATE), no rebuild or account requests. Then reassess evidence; no broad recursion, no own storage, no N3 before containment. See NATIVE_STATE_TRACE.md.
-
-
-**N2.4/N2.5 checkpoint:** stock change and restoration each correlated with PATCH settings-proto/1 HTTP 200; both Gateway subscriptions unavailable through current runtime. Prioritize observed route, not exclusive coverage. N2.5 pinned protocol schema and verified synthetic wire fixture set (6 positive + 5 rejected subset vectors; fixture validation only). No production parser/patch or retention claim. Native source of truth/lifetime and precise serialization/merge boundary remain open; see NATIVE_STATE_TRACE.md. N3 remains blocked.
+Do not develop separate preference storage, coordinator or recovery modules unless a specific native failure demonstrates need. Keep N3 blocked until the relevant N1 paths and N2 containment requirements are met. Preserve all prior evidence and record exact build/source, executed checks, limitations, rollback and next single action after each step.

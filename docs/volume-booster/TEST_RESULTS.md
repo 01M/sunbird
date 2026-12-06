@@ -1,4 +1,6 @@
-# Test results — 2026-12-04
+# Test results
+
+> **Chronological evidence log.** Entries are recorded against their original source/build and may contain superseded next-step suggestions. The [active plan](IMPLEMENTATION_PLAN.md) controls execution. Latest results: [N2 synchronization diagnostics](#n2-synchronization-diagnostics-2026-12-06). Test-only suites overlap; do not sum them into a product readiness score.
 
 Windows x64; Sunbird 0.6.7 experimental code checkpoint fd9a439. The currently inspected Phoenix executable is version 0.1.0.2383, fingerprinted after the v4 test; see [BUILD_FINGERPRINT.md](BUILD_FINGERPRINT.md). Local GNU Rust check/build and diagnostic activation succeeded; not independently reproduced on another system.
 
@@ -441,3 +443,25 @@ Operator confirmed Discord process guard passed. `python` emitted only `Python` 
 ## Cache census Windows result — 15b231a
 
 Closed-client guard passed. Python Launcher ran --wal-copy, one cache / 23 ordinary tables / no truncation / status ok. Only meta in known_tables, reported match has empty exact_keys and key_patterns_present. No matching fixed key/pattern reported; no data values or raw database supplied. Successful bounded metadata census, not proof of absence of native storage or original-byte hash verification. No runtime changes. Next stock-only retention control, then narrow passive transport observation only if needed.
+
+## N2 synchronization diagnostics (2026-12-06)
+
+Detailed observations and limitations: [NATIVE_STATE_TRACE.md](NATIVE_STATE_TRACE.md).
+
+| Checkpoint | Executed result | Limits |
+| --- | --- | --- |
+| ab6855a | Exact 2498 SHA guard; audio-settings literal scan exit 1, AUDIO_SETTINGS_UPDATE scan exit 0 with two xrefs. | Negative literal search is not absence of route. |
+| 75bceab | Two bounded disassembly neighborhoods; direct call between the functions found. | No direct native merge or dispatch direction established. |
+| 15398cc | WASM source compiled on Windows; initial packing blocked by missing wasm-opt, subsequently installed and initialized. Host compile 46.194 ms. Three REST registrations; both Gateway subscriptions not-in-this-build. | Registration alone does not establish traffic delivery. |
+| 30e9879 / e1e8db0 | Two HTTP 200 PATCH settings-proto/1 responses; operator confirmed change then restoration. | No payload fields, exclusive route or native persistence proven. |
+| 5453d41 | 11/11 synthetic wire fixture groups passed equivalent JS validator (six positive, five rejected subset cases). | Fixture validity only, not production containment or live merge. |
+| b49e1b1 / 262a3a2 | WASM v0.1.1 installed, host compile 53.9053 ms; four PATCH HTTP 200 responses with shape=ok and field 16 present. Operator also tested stream volume. | Counts are wire entry occurrences, not unique keys or complete snapshot proof. Four standalone Rust shape tests not reported as run. |
+
+| Response sequence | User entries / explicit volume | Stream entries / explicit volume |
+| --- | --- | --- |
+| 1 | 137 / 137 | 61 / 60 |
+| 2 | 137 / 137 | 61 / 60 |
+| 3 | 137 / 137 | 62 / 61 |
+| 4 | 137 / 137 | 62 / 61 |
+
+Both maps were present in successful settings-proto/1 responses. No actual keys or float values were decoded. The stream count increase is consistent with a newly materialized setting, not proof of its identity or precise action correlation. No alternative audio-settings callback visible. The probe was read-only; no above-stock writes or request mutations. Native lifetime, incoming merge, outgoing containment, stream amplification and N3 remain unverified. No new tests executed in this documentation consolidation.

@@ -1,34 +1,44 @@
-# Phoenix Volume Booster
+# Phoenix VolumeBooster
 
-Experimental native per-user (and eventually per-stream) volume extension for Discord Phoenix through Sunbird, inspired by [Vencord VolumeBooster](https://github.com/Vendicated/Vencord/tree/main/src/plugins/volumeBooster).
+Experimental native per-user and eventual per-stream volume extension for Discord Phoenix through Sunbird. Behavioral reference: [Vencord VolumeBooster](https://github.com/Vendicated/Vencord/tree/main/src/plugins/volumeBooster).
 
-**Status: research proof of concept, 2026-12-06; not a released plugin. Native-first reassessment.**
+**Research only · Windows x86-64 · 2026-12-06.** Not a released plugin. Native First is the active strategy; the hybrid prototype and its separate preference/storage models are frozen fallback research. No production architecture selected.
 
-[Current implementation plan](IMPLEMENTATION_PLAN.md) is authoritative. The previous hybrid proposal and test-only modules are frozen as a fallback, not the active product design. Preserve all earlier evidence; use native UI, state and audio path wherever viable.
+## Start here
 
-- 2383 v13 subjective audible A/B/A above stock passed with final scoped gain setter, ordinary stock restoration; no PCM measurement.
-- 2498 scoped A/B and local mute/unmute passed at setter boundary. Named getter returned two correct raw values; independent change test and named setter still pending.
-- No native extended-state persistence, sync containment, active reconnect/replay, stream parity or full plugin implementation confirmed.
-- 44/44 merged Cargo tests at aa54ea9, 40/40 standalone candidate model tests at 0364dd4; overlapping sets. Nine storage tests at 3195dc4 pending. Model tests do not establish native integration.
-- Latest checked upstream 0.7.0 (54433f4); merged baseline 00f0f95/4298165 was compile-tested, not relaunched. Keep known executable and gain DLL, check SHA before experimentation. Next: offline N1 site crosswalk, then N2 native state/storage/sync investigation.
+- [Implementation plan](IMPLEMENTATION_PLAN.md): authoritative gates, constraints, current status and next action.
+- [Test results](TEST_RESULTS.md): actual executed checks and limitations.
+- [Build fingerprints](BUILD_FINGERPRINT.md): distinguish executable, source and installed host versions.
+- [Volume Sync Probe](../../diagnostics/volume-sync/README.md): temporary passive diagnostic, not VolumeBooster.
 
-## Research and evidence
-- [Architecture (historical research + active decision pointer)](ARCHITECTURE.md)
-- [Historical roadmap](ROADMAP.md)
-- [Historical hybrid plan](IMPLEMENTATION_PLAN_HYBRID_ARCHIVE.md)
-- [Test results](TEST_RESULTS.md)
-- [Reverse engineering](REVERSE_ENGINEERING.md)
-- [Raw numeric trace](TRACE_V4.md)
-- [Development](DEVELOPMENT.md)
-- [Research history](RESEARCH_HISTORY.md)
-- [Discovery index](DISCOVERY_INDEX.md)
-- [Selected original disassembly](BINARY_EVIDENCE.md)
-- [Reference implementation](REFERENCE_IMPLEMENTATION.md)
-- [Reproduction](REPRODUCTION.md)
-- [Build fingerprint](BUILD_FINGERPRINT.md)
-- [Transport](TRANSPORT.md)
-- [Native site crosswalk (N1)](NATIVE_SITE_CROSSWALK.md)
-- [Native state and synchronization trace (N2)](NATIVE_STATE_TRACE.md)
-- [Upstream and prior art](UPSTREAM_AND_PRIOR_ART.md)
+## Current status
 
-Historical instructions are evidence only; follow the current plan for execution. No new runtime modifications in the planning checkpoint.
+| Area | Evidence / status |
+| --- | --- |
+| Audible voice gain | 2383 v13 subjective A/B/A above stock passed; no objective PCM measurement. |
+| Scope and mute | 2498 scoped A/B and local mute/unmute passed at final setter boundary. |
+| Native state | Named getter returned two correct raw values; independent change, named setter invocation, ownership and restart lifetime remain open. |
+| Native mapping | N1 crosswalk sufficient to start N2; task/replay linkage, stream controls and production locators remain open. |
+| REST sync | Stock participant change and restoration correlated with PATCH settings-proto/1 HTTP 200. |
+| Response schema | Probe v0.1.1: four successful responses with audio field 16 and both user/stream maps; operator also tested stream volume. No values/keys decoded. |
+| Gateway | Both relevant subscriptions returned not-in-this-build. Native incoming merge not established. |
+| Offline fixtures | 11/11 synthetic wire fixture groups checked; four Rust shape tests added but not reported run. Not a production codec. |
+| Product readiness | Outbound containment, native persistence, lifecycle and actual stream amplification unproven. N3 blocked. |
+
+**Next: N2.5**, identify the native serialization/merge boundary using the already captured getter, receiver, deferred task and route preparation evidence. See [current execution order](IMPLEMENTATION_PLAN.md#current-execution-order). No repeat of completed cache, route or response-shape experiments unless a new discriminator justifies it. No above-stock live writes or separate storage implementation while N2 is open.
+
+## Research library
+
+| Topic | Document |
+| --- | --- |
+| N1 native sites | [Native site crosswalk](NATIVE_SITE_CROSSWALK.md) |
+| N2 state and synchronization | [Native state trace](NATIVE_STATE_TRACE.md) |
+| Reference behavior and protocol | [Reference implementation](REFERENCE_IMPLEMENTATION.md) |
+| Upstream and prior art | [Upstream audit](UPSTREAM_AND_PRIOR_ART.md) (dated snapshot) |
+| Earlier native transport | [Transport](TRANSPORT.md), [reverse engineering](REVERSE_ENGINEERING.md), [discovery index](DISCOVERY_INDEX.md) |
+| Original selected evidence | [Binary evidence](BINARY_EVIDENCE.md), [v4 numeric trace](TRACE_V4.md) |
+| Development and reproduction | [Development](DEVELOPMENT.md), [reproduction archive](REPRODUCTION.md) |
+| Research history | [Research history](RESEARCH_HISTORY.md), [native-first plan checkpoints](PLAN_CHECKPOINTS.md) |
+| Superseded designs | [Architecture](ARCHITECTURE.md), [historical roadmap](ROADMAP.md), [hybrid plan archive](IMPLEMENTATION_PLAN_HYBRID_ARCHIVE.md) |
+
+Use the active plan for execution, not historical next-step instructions. Preserve evidence and keep future upstream submissions focused; this research library is not a PR payload.

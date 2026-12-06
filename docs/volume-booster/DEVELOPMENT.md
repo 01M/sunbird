@@ -1,5 +1,9 @@
 # Development
 
+> **Historical record, not an execution guide.** For the active Native First plan and next action, see [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). Earlier commands, blockers and next steps below refer to their original checkpoints.
+>
+> The legacy DLL build, opt-in and injector instructions below are retained for reproduction only. They are not authorized by the current N2 gate. For the already validated standalone WASM probe, see [diagnostics/volume-sync](../../diagnostics/volume-sync/README.md).
+
 Windows x64, PowerShell 7, Rust stable-x86_64-pc-windows-gnu, MSYS2 MinGW64 GCC. Existing Sunbird tools and normal upstream prerequisites still apply.
 
 ## Build from repository root (PowerShell)

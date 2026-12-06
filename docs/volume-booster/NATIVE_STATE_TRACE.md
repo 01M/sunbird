@@ -1,5 +1,7 @@
 # N2 — Native state and synchronization trace
 
+> **Evidence notebook.** This chronological log preserves earlier hypotheses and next-step decisions as written at each checkpoint. The latest result is [live response shape](#n25-live-response-shape-result--b49e1b1); current execution is defined in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). Do not rerun earlier diagnostics solely because their historical instructions remain here.
+
 Reference: Windows x64 Phoenix 2498, SHA256 30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898. Active plan: IMPLEMENTATION_PLAN.md. All RVAs are reference-build evidence, not production locators.
 
 ## State capture, c5bd23e (2026-12-06)

@@ -1,4 +1,6 @@
-# N2.3/N2.5 — volume-sync-probe
+# Volume Sync Probe (N2.3/N2.5)
+
+**Status: v0.1.1 live response-shape trial completed.** Keep disabled unless the [active plan](../../docs/volume-booster/IMPLEMENTATION_PLAN.md) explicitly calls for a new diagnostic. This is not a released VolumeBooster plugin.
 
 Temporary manual diagnostic outside the production plugin workspace/catalog.
 Rust/WASM uses the branch's SDK, not the legacy JS README. Disabled by default,
@@ -29,14 +31,14 @@ local-only. Install diagnostics/volume-sync/out/volume-sync-probe.wasm from
 file in regular Sunbird 0.6.9 or later and enable it. Use a stock audio path
 (no experimental volume injector or other volume mods).
 
-First run: only collect the console lines prefixed volume-sync-probe:
+For historical reproduction of the first run: only collect the console lines prefixed volume-sync-probe:
 three registered REST observers, two independent gateway registration
 outcomes and READY. Disable the probe after collecting. No partner needed.
 Do not share other console logs. A registered REST observer is not proof
 of a live transport hook. A gateway error does not preclude the route
 existing elsewhere. READY means init finished, not proof of traffic.
 
-Later: with one consenting partner, run a separate stock UI change trial
+For historical reproduction of the route trial: with one consenting partner, run a separate stock UI change trial
 and restore the original value. Never set above-stock volume in this probe.
 Callback counts are scoped to a plugin instance; sequence is observation
 order, not native execution order. No callback does not prove no request,
@@ -52,9 +54,13 @@ if ($LASTEXITCODE -eq 0) { & $test }
 
 Version 0.1.0 compiled and ran; both Gateway subscriptions were unavailable,
 and two stock volume changes correlated with PATCH HTTP 200 callbacks.
-Version 0.1.1 build and live verification are pending.
+Version 0.1.1 installed and ran; four HTTP 200 PATCH responses had shape=ok,
+field 16 present, and both maps. See [test results](../../docs/volume-booster/TEST_RESULTS.md#n2-synchronization-diagnostics-2026-12-06).
+No new live run is currently required. Standalone route/shape Rust test execution
+has not been reported; the separate synthetic wire fixture validator passed
+11/11 groups. No outgoing body, native merge or persistence verdict.
 
-## N2.5 response-shape trial
+## N2.5 response-shape trial (completed; reproduction only)
 
 Disable/remove the old probe before installing 0.1.1 from file. Confirm READY
 v0.1.1. With stock volume only, make one distinguishable ordinary volume change,

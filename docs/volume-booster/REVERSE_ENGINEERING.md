@@ -1,6 +1,6 @@
 # Reverse engineering notes — 2026-12-04
 
-All RVAs are build-specific evidence, not addresses for production locators. The currently inspected executable is Phoenix 0.1.0.2383; see [BUILD_FINGERPRINT.md](BUILD_FINGERPRINT.md). Do not assume these addresses apply to another build. Example observed module base: 0x7ff6fa450000.
+All RVAs are build-specific evidence, not addresses for production locators. The executable inspected for these historical notes was Phoenix 0.1.0.2383; see [BUILD_FINGERPRINT.md](BUILD_FINGERPRINT.md). Do not assume these addresses apply to another build. Example observed module base: 0x7ff6fa450000.
 
 ## UI and math
 
@@ -119,7 +119,7 @@ User constructor call anchor starts at 0x6d98da0; CALL at +20. User constructor 
 - Future polling and allocation alone do not prove an audio command reached the engine.
 - The exact command receiver, gain representation at that receiver and effective PCM processing remain unknown.
 
-See [measurements](TEST_RESULTS.md) and [resume plan](ROADMAP.md).
+See [measurements](TEST_RESULTS.md) and [historical roadmap](ROADMAP.md), and [active plan](IMPLEMENTATION_PLAN.md).
 
 For original selected byte excerpts see [BINARY_EVIDENCE.md](BINARY_EVIDENCE.md). For earlier string/reference candidates, getter paths and queue notes see [DISCOVERY_INDEX.md](DISCOVERY_INDEX.md).
 

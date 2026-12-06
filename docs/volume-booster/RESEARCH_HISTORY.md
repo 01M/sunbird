@@ -42,6 +42,10 @@ The user did not want to install a virtual audio cable for these initial tests. 
 - A successful cargo check does not validate signatures or native ABI at runtime.
 - Absence of stream events during user-only interaction is expected and cannot establish a stream failure.
 
-## Current reproducible checkpoint
+## Historical v4 reproducible checkpoint
 
-Git fd9a439 includes all five Rust source changes. The v4 numeric trace demonstrates matching forward and operation arguments. The planned follow-up was completed: 0x32ae03b and 0xdc8018e were disassembled on the fingerprinted build. Continue at the next calls in [TRANSPORT.md](TRANSPORT.md). See [roadmap](ROADMAP.md) and [binary evidence](BINARY_EVIDENCE.md).
+Git fd9a439 includes all five Rust source changes. The v4 numeric trace demonstrates matching forward and operation arguments. The planned follow-up was completed: 0x32ae03b and 0xdc8018e were disassembled on the fingerprinted build. The subsequent calls were investigated in [TRANSPORT.md](TRANSPORT.md). See [historical roadmap](ROADMAP.md) and [binary evidence](BINARY_EVIDENCE.md).
+
+## Native First reassessment (2026-12-06)
+
+The hybrid proposal was frozen, not deleted. The [active plan](IMPLEMENTATION_PLAN.md) prefers native UI/state/audio, with evidence-driven fallback. See [plan checkpoints](PLAN_CHECKPOINTS.md), [native site crosswalk](NATIVE_SITE_CROSSWALK.md) and [native state trace](NATIVE_STATE_TRACE.md) for subsequent research. No new architecture decision is implied by this index.
