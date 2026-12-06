@@ -26,11 +26,12 @@ test build 18.21 s, loader/injector build 16.30 s, no warnings reported.
 Live unwinding and locator operation remain unverified. No rebuild needed
 for this documentation-only checkpoint.
 
-## Controlled trial
+## Controlled trial (completed; historical procedure, do not repeat)
 
 Exit Phoenix fully and keep the previous WASM probe and other experimental
 plugins disabled. Use a fresh separate PHOENIX_HOME to avoid loading the
-regular installed user plugins. The explicit-DLL injector still runs
+regular installed user plugins; explicitly create that directory before launch
+(New-Item -ItemType Directory -Force $env:PHOENIX_HOME in PowerShell). The explicit-DLL injector still runs
 crates/inject/src/discord.rs::apply against the ordinary Sunbird update
 staging directory; PHOENIX_HOME does not redirect that directory. Stop if
 any staged directories are present (including incomplete stages); inspect
@@ -53,3 +54,7 @@ A zero-frame or missing-origin result is inconclusive; async scheduling can
 erase ancestry and unwinding through a trampoline can fail. The observer
 records send entry, not actual network success, outbound scalar or merge.
 Stop after the bounded trial. No recursive widening or above-stock test.
+
+## Live result and next step
+
+READY and two identical 30/32 Phoenix frame captures reported. Missing parent directory prevented locator-cache save, not stack capture. Trial is complete for origin discovery; no repeat needed. Resume normal Sunbird. Map the observed return addresses with scripts/volume-native-route-stack-2498.ps1 using existing sigscan, no rebuild. See [NATIVE_STATE_TRACE.md](NATIVE_STATE_TRACE.md). Actual serialization, request completion and persistence remain unproved.

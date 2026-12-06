@@ -520,3 +520,7 @@ Operator pulled successfully. The opt-in runtime unit-test build stopped before 
 ### Windows build verification (02aa987)
 
 Targeted route-origin tests passed: 3 passed, 0 failed, 119 filtered out. Optimized dev-fast test build 18.21 s. Loader/injector build succeeded in 16.30 s. No warnings in supplied console output. Runtime unwinding, fingerprint arm and route origin remain untested. Explicit-DLL injector still applies staged Phoenix updates from ordinary Sunbird home; preflight requires no staged directories and exact reference SHA-256. Next one bounded stock-only trial, no rebuild.
+
+### Runtime Route Origin live trial
+
+READY; two matching events, each captured 32 frames, with 30 identical ordered Phoenix RVAs. Operator reports near-immediate change-to-log appearance; latency unmeasured. Missing PHOENIX_HOME parent prevented locator cache save; no failure of observed stack capture. No request-body, scalar, persistence or merge verdict. Next bounded static return-address range mapping; no new runtime test or rebuild.

@@ -220,3 +220,15 @@ Use one ordinary UI volume change and restoration, with a quiet baseline, and co
 ## N2.5 Runtime Route Origin implementation
 
 Approved bounded diagnostic implemented in volume_route_origin.rs, connected only to the existing Windows x64 HTTP send detour and initialization after hook install. Compile-time opt-in plus runtime arm; mutually exclusive with old volume test compile opt-in. Exact on-disk executable fingerprint, canonical path/main module/Pdata identity and executable segment bounds. 300-second initialization window, atomic four-event budget, 32-frame Windows unwind and executable-image RVA filtering; only counts/ordered RVAs logged. No new dependencies, permissions, hooks, storage or request mutation. Three offline unit tests authored, not yet run. Compile/link/live unwinding not verified; build review before live trial. See RUNTIME_ROUTE_ORIGIN.md. Native persistence, containment and merge remain open; N3 blocked.
+
+## N2.5 Runtime Route Origin live result (02aa987 build)
+
+Operator reported READY and exactly two matching events. Both captured 32 frames, 30 within Phoenix executable sections; ordered RVA lists identical. Operator reports output almost immediately after normal volume change, no measured latency. No raw payload, ID, absolute pointer or credentials supplied. Only filtered return-address sequence retained below. This is a successful transport-entry origin discriminator, not proof of request completion, scalar, serialization or incoming merge. No explicit confirmation of exact UI endpoints or rollback in the supplied report; do not infer them. Return RVAs are not function entries, and absent frames do not exclude an async or out-of-depth ancestor.
+
+```
+0xbd80693,0x537366,0xb875607,0xb9a1104,0xb3609c1,0xb5b9e8b,0x534f3e,0x53383e,0x524f2d,0x524191,0x523bf3,0x522167,0xbe20bbc,0x518eeb,0x516e74,0xbd9da7d,0xeefd73,0xb51a1ac,0xb52e38b,0xee443a,0xae5391d,0xb42a1c3,0xb52e11e,0xb4110df,0xb3b865d,0xb3eaca7,0xb3eb034,0x55f3c,0x544e6,0xc2a43ca
+```
+
+The runtime emitted a locator-cache save error (missing parent directory, OS error 3). The launch instructions omitted creating the separate PHOENIX_HOME. READY and both stack records demonstrate this did not prevent the observed trace; cache persistence was not successful. Correct instructions for any future trial, do not repeat this one. Return to normal Sunbird.
+
+None of the recorded raw RVAs falls directly inside the three previously captured static sync-boundary bodies. Use scripts/volume-native-route-stack-2498.ps1 to resolve the 30 return-1 addresses to containing PE ranges using the existing sigscan dis header (decoded instructions discarded). Exact reference SHA before/after, no new scanner build, no live capture. This is one bounded lookup of actual observed frames, not a resumption of blind static recursion. Classify ranges against existing route evidence before selecting any specific body. Script authored, not run on the reference PE yet. N2 persistence and containment remain open.
