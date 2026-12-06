@@ -334,3 +334,7 @@ mod tests {
       assert!(t.pending.is_none());
    }
 }
+
+#[cfg(test)]
+#[path = "volume_coordinator.rs"]
+mod coordinator;
