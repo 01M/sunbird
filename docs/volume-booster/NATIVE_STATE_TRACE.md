@@ -1,0 +1,29 @@
+# N2 — Native state and synchronization trace
+
+Reference: Windows x64 Phoenix 2498, SHA256 30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898. Active plan: IMPLEMENTATION_PLAN.md. All RVAs are reference-build evidence, not production locators.
+
+## State capture, c5bd23e (2026-12-06)
+
+Operator completed scripts/volume-native-state-2498.ps1, both hash checks passed (end marker reached), standalone 619 lines equal console lines 20–638 of 640, Python verified. Four exact function bodies, 2369 bytes / 600 instructions total. No native calls or account access.
+
+| Root | Bytes / instructions | Classification |
+|---|---|---|
+| c867e10 | 316 / 82 | Named getter value lookup |
+| ac96f10 | 566 / 151 | Event/context wrapper, downstream meaning open |
+| afb6500 | 689 / 173 | Locked scalar/context record and scheduled work |
+| b06f930 | 798 / 194 | Context/target record consumer under client lock |
+
+### Getter
+At c867e38 loads 100.0 f32 default (previously verified constant RVA12ae7bb8); checks context+670 and +688, hash seed address +690, hash c9828e0, control pointer +670, mask +678. SIMD control-byte match and key equality 112e4e0. Bucket stride 24; key candidate bucket start, scalar at bucket+16 (c867f1e). Matched f32 returned unchanged in XMM0, missing/empty returns 100. No explicit numeric clamp in this body. This map is distinct by layout from 32-byte receiver entries. The named getter's previous two live stock readings support its semantics, not extended-state retention. Need prove writer/owner and lifetime, not mutate map or infer disk persistence.
+
+### Event wrapper
+ac96f10 saves argument registers, obtains context through [RDX] and +6f0, locks, calls b463bb0 at ac970a0 with tag-like word from caller record and two more fields; later b0332a0 at ac970e2 with context, local record and original arguments. No direct file or network conclusion. Do not follow generic lock/refcount helpers.
+
+### Default branch
+afb6500 calls acfa9e0, locks returned object+10; increments +18 counter and writes context pointer/len +20/+28, target +30, f32 +38, flag +3c. Releases lock then prepares task-like 0x38-byte capture and calls ad07e30 at afb66f9 (R9=static table RVA170d8e40, stack+28 static RVA170fe638); drops returned object through c2ad620. 0x11e1a300 (300,000,000) and 0x12c (300) appear in timing-shaped branches, consistent with 300 ms if ns/ms; units and scheduled behavior are not independently proved. Likely native delay/coalescing, not proof of persistence, dedup or guaranteed reapply. No need to invent replacement timer.
+
+### User branch
+b06f930 loads input f32 and flag, resolves context via b85e380, checks state +8d68 and optional +8da8, manipulates TLS vector, then locks client+12d0 and checks +1368 sentinel. Builds stack record at RBP-10: context pointer/length at +0/+8, target at +10, scalar at +18, flag at +1c. Calls d6f8eb6 at b06fb4d with RCX=client+13a8, stack+28 pointer to record and other arguments. Releases lock, calls 3d50f0 on original client wrapper on normal branch. No proof d6f8eb6 is sync, storage or audio transport; need classify. No direct numerical clamp in record construction.
+
+## Next bounded step
+Follow one previously uncaptured setter direct call afb58e3 -> afb3b90 and the two concrete downstream edges ac970e2 -> b0332a0, b06fb4d -> d6f8eb6. Independently search executable literals audio_context_settings and settings-proto, which are protocol hypotheses from prior-art reference, not yet identified in Phoenix. Existing sigscan strings scans at most 16 hits and 32 loads per hit; report capped preview if >400 lines, negative result is not proof of absence (packed literals, generated field code, non-string data). No general cache dump, no account payloads, no HTTP or memory changes. The two anchor searches may be slow on this large executable. If these paths are generic or inconclusive, prioritize narrowly scoped local cache schema/known key presence (closed client, read-only, no values), rather than recursively collecting arbitrary callees. No above-stock native writes before sync boundary proven. N1 gaps still tracked separately. No architecture decision yet.
