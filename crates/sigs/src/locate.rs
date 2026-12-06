@@ -263,6 +263,16 @@ impl std::fmt::Display for Frame {
    }
 }
 
+/// Where the type name of Mana's hosted `path` (`modal::Modal`) lies. Discord
+/// renamed the hosted components' crate from `mana_html` to `leyline`.
+#[cfg(desktop_locators)]
+pub(crate) fn hosted_type(ix: &Index<'_>, path: &str) -> Vec<usize> {
+   ["mana_html", "leyline"]
+      .into_iter()
+      .flat_map(|krate| ix.text(format!("{krate}::hosted::{path}").as_bytes()))
+      .collect()
+}
+
 /// `(base, offset, size)` of an x86 `and [base + offset], 0`, which clears
 /// the field as a store of zero would.
 #[cfg(desktop_locators)]
