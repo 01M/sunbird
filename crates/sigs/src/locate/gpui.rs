@@ -639,9 +639,10 @@ fn window_validation_arm64(ix: &Index<'_>) -> Found<usize> {
             Op::Cmp { reg, value } if reg == index && (FORCE_UPDATE..64).contains(&value)
          )
       });
+      // `lslv` of one by the index, or `lsrv` of the mask by it.
       let Some(shift) = near.iter().position(|step| {
          matches!(step.native, Native::Arm64(Insn::Other(word))
-            if word & 0x7FE0_FC00 == 0x1AC0_2000 && ((word >> 16) & 0x1F) as Reg == index)
+            if word & 0x7FE0_F800 == 0x1AC0_2000 && ((word >> 16) & 0x1F) as Reg == index)
       }) else {
          continue;
       };
