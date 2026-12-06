@@ -16,8 +16,8 @@ use crate::{
    locate::{
       CodePatch,
       arm64_b,
+      one_decoded,
    },
-   one,
 };
 
 /// The most steps between a value and its use here. The button's branch is 3
@@ -47,7 +47,20 @@ pub fn expand_roles(ix: &Index<'_>) -> Found<[CodePatch; 2]> {
       .collect::<Vec<_>>();
    twice.sort_unstable();
    twice.dedup();
-   let expanded = one("profile roles expanded byte", &twice)?;
+   // Windows since 2.0.3 reads other popout bytes twice too, so the
+   // expanded byte is the one both patches decode at.
+   one_decoded("profile roles expanded byte", twice, |expanded| {
+      patches(ix, &steps, &reads, expanded)
+   })
+}
+
+/// Both patches for the byte at `expanded`, read at the two `reads`.
+fn patches(
+   ix: &Index<'_>,
+   steps: &[Step],
+   reads: &[(usize, isize)],
+   expanded: isize,
+) -> Found<[CodePatch; 2]> {
    let [first, second] = reads
       .iter()
       .filter(|&&(_, offset)| offset == expanded)
@@ -61,7 +74,7 @@ pub fn expand_roles(ix: &Index<'_>) -> Found<[CodePatch; 2]> {
       .iter()
       .rfind(|step| matches!(step.op, Op::Branch(target) if target > read_at))
       .ok_or_else(|| format!("no branch skips the roles button before {read_at:#x}"))?;
-   Ok([collapsed_off(ix, &steps, first)?, always_skip(ix, guard)?])
+   Ok([collapsed_off(ix, steps, first)?, always_skip(ix, guard)?])
 }
 
 /// The offset of the byte `step` reads off a non-stack base, or on arm64 the
