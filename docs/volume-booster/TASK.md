@@ -1,6 +1,6 @@
 # VB-N26-03: Verify settings interception capabilities
 
-State: REVIEW. Planning base: 5205c84. One writer, research branch.
+State: READY (resume after dependency blocker). Planning base: 5205c84. One writer, research branch.
 Read root and research AGENTS.md, STATUS.md, IMPLEMENTATION_PLAN.md (N2/N3),
 and [independent review](INDEPENDENT_REVIEW_2026-12-06.md).
 Previous accepted [VB-N25-01 handoff](https://github.com/01M/sunbird/blob/5205c846f9e5c1ca12b5adc0690bec91321999ac/docs/volume-booster/TASK.md).
@@ -152,3 +152,11 @@ dump against the same fingerprint and check only the listed entries and
 transport indications. Continued absence would rule out ordinary WASM for
 the missing entries on 2498; presence would establish a candidate for
 registration only. No new task is started. N2 remains open and N3 blocked.
+
+## Review and bounded continuation
+
+The first execution report at [081624d](https://github.com/01M/sunbird/commit/081624d7658fe1628ae8fedd33fc34a916b74be2) is accepted as an accurate blocker report, not a completed capability verification. Planning review confirmed the exact Cargo.lock source and that the pinned [Sunhook commit 76bcec8a0327cc9bc8bd3015106879b45590a902](https://github.com/sunbird-tools/sunhook/commit/76bcec8a0327cc9bc8bd3015106879b45590a902) exists upstream. The local Cargo cache is missing the locked revision; no Rust compilation failure has yet been established.
+
+Resume this same task, not a new experiment. The only exception to the earlier offline constraint is one bounded dependency acquisition from Cargo's configured sources, using `cargo +stable-x86_64-pc-windows-gnu fetch --locked --target x86_64-pc-windows-gnu` in the clean research checkout. This may fetch other locked workspace dependencies for the selected target. Do not update dependencies, change Cargo.lock, change registries or sources, manually alter the Cargo cache, disable TLS verification, or contact Discord. Confirm the lockfile and working tree are unchanged after fetch. If fetching fails, report the exact error and stop; no repeated retries or fallback version changes. All subsequent test/build/scanner commands remain locked and offline.
+
+After successful fetch, resume only the outstanding checks in local execution steps 1–4, reusing target-volume-lab and the existing tools. Recheck the executable fingerprint and stock flags, run the stock test and dependent build, then the current-source registry/transport verification if prerequisites permit. Preserve the previous execution handoff, append results and return to REVIEW. No live client launch, injection, new implementation, or extended native writes. N2 open, N3 blocked.
