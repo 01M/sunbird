@@ -536,3 +536,7 @@ Exact-reference static report; 30/30 mapped, 30 distinct ranges, all return-1 pr
 ### Rust metadata census (2823cea)
 
 Python Launcher 3.14.7; synthetic self-test passed; exact-reference PE census completed. One rustc path hash (73dc9167f1cd099e525c9ade2e068d1907b78564), one hashbrown 0.17.1 source-path version, no other allowlisted markers. Public Rust source/issue corroborate revision 1.99.0-nightly (2026-08-01). No codec, ABI or build-flag proof. RIFT deferred. Outbound aggregate diagnostic proposed for approval only; not implemented or executed.
+
+### Outbound aggregate diagnostic implementation
+
+Source review only. Five new synthetic tests plus three existing route-origin tests pending Windows compile/run. No live evidence. Lockfile references existing base64 0.23.1 package; --locked build verification pending. See RUNTIME_OUTBOUND_SHAPE.md.

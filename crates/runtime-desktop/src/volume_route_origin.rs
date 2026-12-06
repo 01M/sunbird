@@ -9,6 +9,9 @@ use std::{
    time::{Duration, Instant},
 };
 
+#[path = "volume_outbound_shape.rs"]
+mod outbound_shape;
+
 use phoenix_hook::image::{Format, Image};
 use sha2::{Digest, Sha256};
 
@@ -40,8 +43,16 @@ static TRACE: OnceLock<Trace> = OnceLock::new();
 
 fn requested() -> bool {
    option_env!("SUNBIRD_VOLUME_ROUTE_ORIGIN") == Some("1")
+      && option_env!("SUNBIRD_VOLUME_OUTBOUND") != Some("1")
       && option_env!("SUNBIRD_VOLUME_BOOST_TEST") != Some("1")
       && std::env::var("SUNBIRD_VOLUME_ROUTE_ORIGIN_ARM").is_ok_and(|value| value == "1")
+}
+
+fn outbound_requested() -> bool {
+   option_env!("SUNBIRD_VOLUME_OUTBOUND") == Some("1")
+      && option_env!("SUNBIRD_VOLUME_ROUTE_ORIGIN") != Some("1")
+      && option_env!("SUNBIRD_VOLUME_BOOST_TEST") != Some("1")
+      && std::env::var("SUNBIRD_VOLUME_OUTBOUND_ARM").is_ok_and(|value| value == "1")
 }
 
 fn file_hash(path: &std::path::Path) -> Option<[u8; 32]> {
@@ -81,13 +92,19 @@ fn validate(image: &Image<'static>) -> Option<Trace> {
 /// Fingerprint the on-disk main executable once; this is not a full in-memory
 /// integrity attestation. Any validation failure disables only this diagnostic.
 pub(crate) fn install(image: &Image<'static>) {
-   if !requested() { return; }
+   let outbound = outbound_requested();
+   if !requested() && !outbound { return; }
    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| validate(image))) {
       Ok(Some(trace)) => {
          if TRACE.set(trace).is_ok() {
-            log::info!("volume-route-origin: READY max_events=4 max_frames=32 window_seconds=300");
+            if outbound {
+               log::info!("volume-outbound: READY max_events=4 window_seconds=300");
+            } else {
+               log::info!("volume-route-origin: READY max_events=4 max_frames=32 window_seconds=300");
+            }
          }
       },
+      _ if outbound => log::warn!("volume-outbound: disabled (validation or initialization failed)"),
       _ => log::warn!("volume-route-origin: disabled (validation or initialization failed)"),
    }
 }
@@ -137,6 +154,14 @@ pub(crate) fn record(method: &str, path: Option<&str>) {
    // A Rust panic in this optional diagnostic must not change the normal verdict.
    // This cannot catch native faults in an OS unwinder.
    let _ = std::panic::catch_unwind(|| capture(trace, seq));
+}
+
+/// Only called by the outbound compile opt-in, before the normal verdict.
+pub(crate) fn record_outbound(method: &str, path: Option<&str>, body: &[u8]) {
+   let Some(trace) = TRACE.get() else { return; };
+   if !matches_route(method, path) { return; }
+   let Some(seq) = reserve(&trace.events, trace.started.elapsed()) else { return; };
+   let _ = std::panic::catch_unwind(|| outbound_shape::record(seq, body));
 }
 
 #[cfg(test)]

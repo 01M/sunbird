@@ -1216,6 +1216,7 @@ dependencies = [
 name = "phoenix-runtime-desktop"
 version = "0.6.9"
 dependencies = [
+ "base64",
  "brotli-decompressor",
  "crc32fast",
  "libc",

@@ -1,0 +1,52 @@
+# N2.5 outbound aggregate diagnostic
+
+Approved after e198ce2. Temporary, Windows x64 only, separate from production
+VolumeBooster. Existing transport entry, before ordinary verdict; no new
+hook, request actions, native writes, storage or WIT permissions.
+
+## Scope
+
+Build with SUNBIRD_VOLUME_OUTBOUND=1 and launch with
+SUNBIRD_VOLUME_OUTBOUND_ARM=1. Clear all other SUNBIRD_VOLUME_* flags.
+Mutually exclusive with route-origin and old volume test compile opt-ins.
+Reuse exact on-disk executable SHA-256, PE/main-module/path validation,
+300-second window and atomic four-event budget from route origin.
+Only PATCH /users/@me/settings-proto/1 after normal path normalization.
+No account identifiers, keys, headers, raw URLs, actual scalar values,
+request bodies or parser error contents emitted. No new requests.
+Only buffered bytes already exposed by fields(); empty and non-buffered
+are indistinguishable and labeled unavailable-or-empty-body. Observe before
+the normal verdict; not a guarantee of bytes sent to server.
+
+Bound body to 1 MiB + 4096 bytes before JSON parse, encoded settings to
+1 MiB and decoded wire to 768 KiB / 32768 fields. JSON object with exactly
+one string settings field; other fields skipped. Standard base64 (padded
+or unpadded). Conservative wire subset derived from response shape parser
+without changing that probe. Inspect field 16 and map fields 1/2, only
+volume field 2 fixed32 interpreted. Keys not interpreted, counts describe
+serialized entries, not unique users. Categories: absent, exact raw 100,
+exact raw 150, other finite 0..200, outside or invalid. Raw 150 is a wire
+category, not assumed equal to UI 150%. Error labels fixed, no partial
+counts for rejected messages. Local temporary buffers dropped, not a
+secure erasure guarantee. No durable per-target data.
+
+## Build review
+
+Five new synthetic tests plus the three existing route-origin tests.
+Use existing GNU toolchain and a separate target-route-outbound directory.
+Run cargo test --locked --profile dev-fast -p phoenix-runtime-desktop --lib
+volume_route_origin:: then build loader/injector --locked if tests pass.
+The workspace already contains base64 0.23.1; direct dependency added and
+only its existing package name added to desktop's lock dependency list.
+Compiler validation pending. Do not run live before build/test review.
+
+## Live trial (only after build review)
+
+Follow exact-fingerprint, staged-update and isolated PHOENIX_HOME safeguards
+in RUNTIME_ROUTE_ORIGIN.md, including creating the directory. Disable other
+diagnostics and plugins. One normal stock UI change 100 -> 150 -> 100, quiet
+baseline, within 300 seconds after volume-outbound READY. Capture only
+volume-outbound lines. Restore normal Sunbird and clear runtime arm.
+No above-stock change, replay or body rewrite. Aggregate deltas cannot
+prove target identity, serializer location, server acceptance, persistence
+or merge; ambiguous results stay ambiguous. Stop after the bounded trial.

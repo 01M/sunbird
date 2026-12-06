@@ -540,7 +540,8 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
       return;
    }
    #[cfg(all(windows, target_arch = "x86_64"))]
-   if option_env!("SUNBIRD_VOLUME_ROUTE_ORIGIN") == Some("1") {
+   if option_env!("SUNBIRD_VOLUME_ROUTE_ORIGIN") == Some("1")
+      || option_env!("SUNBIRD_VOLUME_OUTBOUND") == Some("1") {
       crate::volume_route_origin::install(image);
    }
    let detour = match poll {
@@ -698,6 +699,10 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
          #[cfg(all(windows, target_arch = "x86_64"))]
          if option_env!("SUNBIRD_VOLUME_ROUTE_ORIGIN") == Some("1") {
             crate::volume_route_origin::record(&req.method, api_path(&req.url));
+         }
+         #[cfg(all(windows, target_arch = "x86_64"))]
+         if option_env!("SUNBIRD_VOLUME_OUTBOUND") == Some("1") {
+            crate::volume_route_origin::record_outbound(&req.method, api_path(&req.url), req.body);
          }
          observe(&req.method, &req.url, &req.headers, req.body)
       }))
