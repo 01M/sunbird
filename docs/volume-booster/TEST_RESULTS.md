@@ -602,3 +602,25 @@ were actually rechecked with Python in the current review session: identical
 contiguous matches at console line 23, same reported byte/line and instruction
 counts (944, 1426, 285, 332 respectively). This confirms those counts now,
 not whether a tool ran on an earlier turn.
+
+### VB-N26-01 acceptance (1ada4d1)
+
+SOURCE review verified direct parent 7b3562c and four changed paths. The
+existing outbound census file differs solely by a cfg(test, Windows x64)
+module registration; no production request hook changed. Reviewed the
+bounded reader, same-context duplicate key rejection, validation-before-copy,
+borrowed Base64 string splice, action precedence and owned recording sink.
+Accepted within its documented synthetic subset. Codex-reported Rust 18/18
+and Node 29/29 (see immutable
+[handoff](https://github.com/01M/sunbird/blob/1ada4d17c9a53febecef96f4b8a10401c06506be/docs/volume-booster/TASK.md));
+not independently rerun. Manual formatting because nightly rustfmt unavailable.
+
+Limitations: unrelated nested JSON and unknown protobuf fields are opaque,
+route classification uses an artificial unrelated allowlist, and the model
+does not exercise actual native ownership, mutation or cleanup. In real
+finish(), tag-1 replacement drops the old Bytes before constructing the
+new representation; caught finish panic still forwards to send. Drop also
+forwards for cleanup. Neither synthetic reject nor a source comment proves
+a safe host failure/cleanup path. Next VB-N26-02 tests the actual Rust-owned
+body representation offline, without live transport changes. N2 and N3 gates
+unchanged.
