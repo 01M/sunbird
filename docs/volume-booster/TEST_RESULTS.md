@@ -512,3 +512,7 @@ Exact-reference capture passed both hash guards; 959 report lines match console 
 ## N2.5 Runtime Route Origin implementation
 
 Source review only. Three unit tests authored; Windows compile, linking and execution pending. No new runtime results. See [RUNTIME_ROUTE_ORIGIN.md](RUNTIME_ROUTE_ORIGIN.md).
+
+### First Windows build attempt (8f8d83e)
+
+Operator pulled successfully. The opt-in runtime unit-test build stopped before linking with E0277: sha2 0.11 digest output does not implement LowerHex. Compiler also reported deprecated AtomicUsize::fetch_update and recommended try_update. Changed the fingerprint comparison to a fixed 32-byte array (same reference hash), copied the finalized digest bytes directly, and adopted try_update with the same ordering and reservation semantics. No diagnostic scope changes. Tests and loader/injector build did not run; retry pending. No live trial.

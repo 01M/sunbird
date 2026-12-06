@@ -12,7 +12,12 @@ use std::{
 use phoenix_hook::image::{Format, Image};
 use sha2::{Digest, Sha256};
 
-const REFERENCE_SHA: &str = "30445d313029bea0982b106460d96c9033b36e427ca0b6d47d00f7fe87684898";
+const REFERENCE_SHA: [u8; 32] = [
+   0x30, 0x44, 0x5d, 0x31, 0x30, 0x29, 0xbe, 0xa0,
+   0x98, 0x2b, 0x10, 0x64, 0x60, 0xd9, 0x6c, 0x90,
+   0x33, 0xb3, 0x6e, 0x42, 0x7c, 0xa0, 0xb6, 0xd4,
+   0x7d, 0x00, 0xf7, 0xfe, 0x87, 0x68, 0x48, 0x98,
+];
 const MAX_EVENTS: usize = 4;
 const MAX_FRAMES: usize = 32;
 const WINDOW: Duration = Duration::from_secs(300);
@@ -39,7 +44,7 @@ fn requested() -> bool {
       && std::env::var("SUNBIRD_VOLUME_ROUTE_ORIGIN_ARM").is_ok_and(|value| value == "1")
 }
 
-fn file_hash(path: &std::path::Path) -> Option<String> {
+fn file_hash(path: &std::path::Path) -> Option<[u8; 32]> {
    let mut file = File::open(path).ok()?;
    let mut digest = Sha256::new();
    let mut buf = vec![0u8; 64 * 1024];
@@ -48,7 +53,9 @@ fn file_hash(path: &std::path::Path) -> Option<String> {
       if n == 0 { break; }
       digest.update(&buf[..n]);
    }
-   Some(format!("{:x}", digest.finalize()))
+   let mut hash = [0u8; 32];
+   hash.copy_from_slice(&digest.finalize());
+   Some(hash)
 }
 
 fn validate(image: &Image<'static>) -> Option<Trace> {
@@ -58,7 +65,7 @@ fn validate(image: &Image<'static>) -> Option<Trace> {
    if base == 0 || image.pdata?.image_base != base { return None; }
    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
    if std::path::Path::new(&image.path).canonicalize().ok()? != exe { return None; }
-   if file_hash(&exe)?.as_str() != REFERENCE_SHA { return None; }
+   if file_hash(&exe)? != REFERENCE_SHA { return None; }
    let mut executable = Vec::new();
    for seg in image.segments.iter().filter(|seg| seg.executable && !seg.bytes.is_empty()) {
       let end = seg.addr.checked_add(seg.bytes.len())?;
@@ -92,7 +99,7 @@ fn matches_route(method: &str, path: Option<&str>) -> bool {
 
 fn reserve(events: &AtomicUsize, elapsed: Duration) -> Option<usize> {
    if elapsed >= WINDOW { return None; }
-   events.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+   events.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
       (n < MAX_EVENTS).then_some(n + 1)
    }).ok().map(|n| n + 1)
 }
