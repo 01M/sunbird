@@ -500,3 +500,7 @@ Static PE capture passed both hash guards; complete 377-byte ac05650 body (100 i
 ## N2.5 native map callback (73ce814)
 
 Exact-reference static capture: two complete bodies, 595 bytes total, 135 decoded instruction lines. Verified callback slot +0x20, candidate ae53730 -> b8ac840, and post-callback map-shaped processing at +0x670 -> c8dc690. No native writes performed; actual writer body, sync and persistence remain open. Next two-body capture pending.
+
+## N2.5 native map writer (4657e97)
+
+Exact-reference static capture; standalone 313 lines exactly match console 22–334 of 336. Both SHA guards passed. Two complete bodies, 1290 bytes / 302 decoded instructions. b8ac840 matches native map lookup and float offset, compares default/prior value and forwards unchanged scalar in 16-byte record to candidate insertion helper. c8dc690 processes two old/new map pairs and returns vector-like changes. No additional upper clamp in captured writer body, no live above-stock writes, no proven storage or sync. Move to bounded sync-boundary capture; see NATIVE_STATE_TRACE.md.
