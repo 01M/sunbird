@@ -771,6 +771,16 @@ pub trait Platform: Sync {
       Err(LookError::NotOnThisPlatform)
    }
 
+   /// What a native library's `query` asks the platform, like a locator's
+   /// result as JSON. `None` for what the platform doesn't know.
+   fn native_query(&self, _what: &str) -> Option<String> {
+      None
+   }
+
+   /// Asks every visible window for a frame, for a native library drawing
+   /// something that moves.
+   fn request_frames(&self) {}
+
    /// Shows a picker of `options`, or with `message` a dialog, and waits for
    /// the index picked, `None` when dismissed. Blocks, so call it off
    /// Discord's UI threads.

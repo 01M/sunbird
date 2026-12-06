@@ -32,6 +32,7 @@ use std::{
       Mutex,
       OnceLock,
       PoisonError,
+      RwLock,
       atomic::{
          AtomicBool,
          Ordering,
@@ -66,11 +67,11 @@ pub const ABI_VERSION: u32 = 1;
 /// `unhook`, so Sunbird knows which plugin's library hooked what.
 #[repr(C)]
 pub struct Api {
-   pub version: u32,
-   pub context: usize,
+   pub version:      u32,
+   pub context:      usize,
    /// Logs `text` (UTF-8, `len` bytes) as the plugin: 0 error, 1 warn, 2 info,
    /// 3 debug.
-   pub log:     unsafe extern "C" fn(context: usize, level: u32, text: *const u8, len: usize),
+   pub log:          unsafe extern "C" fn(context: usize, level: u32, text: *const u8, len: usize),
    /// Hooks `target` with Sunbird's own `ShadowHook`, which refuses a second
    /// hook on one function. The original's entry lands in `original` before
    /// the jump is written, so `original` stays valid while hooked. Returns 0
@@ -82,17 +83,67 @@ pub struct Api {
       original: *mut *mut c_void,
    ) -> i32,
    /// Removes the hook on `target`. Returns 0 on success.
-   pub unhook:  unsafe extern "C" fn(context: usize, target: *mut c_void) -> i32,
+   pub unhook:       unsafe extern "C" fn(context: usize, target: *mut c_void) -> i32,
+   /// Answers `what` (UTF-8, `len` bytes) through `reply`, as [`Call`] does.
+   /// Returns 0 when it knows `what`. `home` is Sunbird's home folder, and on
+   /// Desktop `draw-hooked` is `true` once [`Api::observe_draw`] callbacks
+   /// run.
+   pub query: unsafe extern "C" fn(
+      context: usize,
+      what: *const u8,
+      len: usize,
+      reply: Reply,
+      slot: *mut c_void,
+   ) -> i32,
+   /// Runs `callback` on the thread drawing a window, with GPUI's renderer and
+   /// 1 before it draws, then with 0 after. A draw can nest inside another,
+   /// into a texture the outer draw shows. `None` stops it. Returns 0 on
+   /// success.
+   pub observe_draw: unsafe extern "C" fn(context: usize, callback: Option<DrawCallback>) -> i32,
+   /// Asks every visible window for a frame, which presents its last scene
+   /// again when it is set to.
+   pub redraw:       unsafe extern "C" fn(context: usize),
+   /// The index of the host app's code as `phoenix_sigs::index::Parts`, for
+   /// `Index::from_parts` in the library's own copy of `phoenix-sigs`, so a
+   /// library locates what it patches without indexing Discord again. Built
+   /// the first time any library asks, which takes seconds on Desktop, so ask
+   /// from a thread of your own and keep what you locate. Null when the code
+   /// can't be indexed here. Valid for the life of the process.
+   pub index:        unsafe extern "C" fn(context: usize) -> *const c_void,
+   /// Replies, as [`Call`] does, the JSON this library saved under `name`
+   /// (UTF-8, `len` bytes) with [`Api::cache`], while the host binary and
+   /// this library are the ones it was saved with. Addresses inside the host
+   /// binary in it are moved to where the binary loaded this time. Returns 0
+   /// when there is one, so a library locates over [`Api::index`] only once
+   /// per Discord build.
+   pub cached: unsafe extern "C" fn(
+      context: usize,
+      name: *const u8,
+      len: usize,
+      reply: Reply,
+      slot: *mut c_void,
+   ) -> i32,
+   /// Saves `value` (JSON, `value_len` bytes) under `name` for [`Api::cached`]
+   /// on later starts, dropping what the plugin's earlier libraries saved.
+   /// Returns 0 on success.
+   pub cache: unsafe extern "C" fn(
+      context: usize,
+      name: *const u8,
+      len: usize,
+      value: *const u8,
+      value_len: usize,
+   ) -> i32,
 }
+
+/// How a library answers: `reply(slot, bytes, len)` copies the bytes.
+pub type Reply = unsafe extern "C" fn(slot: *mut c_void, bytes: *const u8, len: usize);
+
+/// What [`Api::observe_draw`] runs.
+pub type DrawCallback = unsafe extern "C" fn(renderer: usize, entering: i32);
 
 /// A function `phoenix.native.call` runs: it reads `len` bytes of `arg` and may
 /// answer once through `reply(slot, bytes, len)`, which copies them.
-pub type Call = unsafe extern "C" fn(
-   arg: *const u8,
-   len: usize,
-   reply: unsafe extern "C" fn(slot: *mut c_void, bytes: *const u8, len: usize),
-   slot: *mut c_void,
-);
+pub type Call = unsafe extern "C" fn(arg: *const u8, len: usize, reply: Reply, slot: *mut c_void);
 
 type Init = unsafe extern "C" fn(api: *const Api) -> i32;
 type Unload = unsafe extern "C" fn();
@@ -133,10 +184,14 @@ static GENERATIONS: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 static ASKED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Libraries whose `sunbird_native_early` ran in this process, by hash.
 static EARLY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Plugins that loaded a library since they last started.
+static STARTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Whether this run already offered a restart.
 static RESTART_OFFERED: AtomicBool = AtomicBool::new(false);
 /// Sunbird's home, for [`load_early`], which runs before the runtime starts.
 static HOME: OnceLock<PathBuf> = OnceLock::new();
+/// Draw callbacks by library id. Read on every frame, written rarely.
+static DRAWS: RwLock<Vec<(usize, DrawCallback)>> = RwLock::new(Vec::new());
 
 /// Each accepted plugin, with the hashes of the libraries it loaded while on.
 /// A plugin is in here only once the user accepted its native code.
@@ -209,6 +264,16 @@ pub fn grant(plugin: &str, permissions: Permissions) -> Permissions {
 }
 
 /// Asks on its own thread, since the dialog blocks and the engine is held.
+/// Whether the user accepted `plugin`'s native code. Wasm plugins import the
+/// grant, so they ask through this when they first load a library.
+pub(crate) fn allowed(plugin: &str) -> bool {
+   let allowed = accepted().contains_key(plugin);
+   if !allowed {
+      ask(plugin);
+   }
+   allowed
+}
+
 fn ask(plugin: &str) {
    if !ASKED
       .lock()
@@ -250,14 +315,30 @@ fn ask(plugin: &str) {
 }
 
 /// Records whether `owner` runs library `sha256`, which [`load_early`] starts
-/// on the next run. Only for accepted plugins.
-fn record(owner: &str, sha256: Option<&str>) {
+/// on the next run. Only for accepted plugins. The first library a plugin
+/// loads after starting replaces what it ran before, so an updated plugin
+/// stops starting its old libraries. True for that first one.
+fn record(owner: &str, sha256: Option<&str>) -> bool {
+   let first = {
+      let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
+      if sha256.is_some() {
+         started.insert(owner.to_owned())
+      } else {
+         started.remove(owner);
+         false
+      }
+   };
    let mut consent = accepted();
    let Some(hashes) = consent.get_mut(owner) else {
-      return;
+      return first;
    };
    let changed = if let Some(sha256) = sha256 {
-      hashes.insert(sha256.to_owned())
+      let before = hashes.clone();
+      if first {
+         hashes.clear();
+      }
+      hashes.insert(sha256.to_owned());
+      *hashes != before
    } else {
       let had = !hashes.is_empty();
       hashes.clear();
@@ -266,6 +347,7 @@ fn record(owner: &str, sha256: Option<&str>) {
    if changed {
       store(&consent);
    }
+   first
 }
 
 /// Offers once a run to restart Discord, for a library whose early setup
@@ -360,6 +442,7 @@ fn register(owner: &str, sha256: &str, handle: usize) -> usize {
 
 /// Marks library `id` gone and takes its hooks off.
 fn retire(id: usize) {
+   stop_drawing(id);
    let hooks = {
       let mut libraries = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
       libraries.get_mut(id).map_or_else(Vec::new, |library| {
@@ -374,12 +457,273 @@ fn retire(id: usize) {
 
 const fn api(id: usize) -> Api {
    Api {
-      version: ABI_VERSION,
-      context: id,
-      log:     log_from,
-      hook:    hook_from,
-      unhook:  unhook_from,
+      version:      ABI_VERSION,
+      context:      id,
+      log:          log_from,
+      hook:         hook_from,
+      unhook:       unhook_from,
+      query:        query_from,
+      observe_draw: observe_draw_from,
+      redraw:       redraw_from,
+      index:        index_from,
+      cached:       cached_from,
+      cache:        cache_from,
    }
+}
+
+/// Runs the libraries' draw callbacks. The platform's renderer draw hook
+/// calls it around each draw.
+pub fn draw(renderer: usize, entering: bool) {
+   let draws = DRAWS.read().unwrap_or_else(PoisonError::into_inner);
+   for &(_, callback) in draws.iter() {
+      // SAFETY: the library registered `callback` with this signature and
+      // stays mapped.
+      unsafe { callback(renderer, i32::from(entering)) };
+   }
+}
+
+fn stop_drawing(id: usize) {
+   DRAWS
+      .write()
+      .unwrap_or_else(PoisonError::into_inner)
+      .retain(|&(library, _)| library != id);
+}
+
+unsafe extern "C" fn observe_draw_from(context: usize, callback: Option<DrawCallback>) -> i32 {
+   let live = LIBRARIES
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .get(context)
+      .is_some_and(|library| library.live);
+   if !live {
+      return -1;
+   }
+   stop_drawing(context);
+   if let Some(callback) = callback {
+      DRAWS
+         .write()
+         .unwrap_or_else(PoisonError::into_inner)
+         .push((context, callback));
+   }
+   0
+}
+
+/// The address of the [`Parts`](phoenix_sigs::index::Parts) libraries share,
+/// or 0 when the host's code couldn't be indexed.
+static INDEX: OnceLock<usize> = OnceLock::new();
+
+unsafe extern "C" fn index_from(_context: usize) -> *const c_void {
+   let parts = *INDEX.get_or_init(|| {
+      std::panic::catch_unwind(shared_index).unwrap_or_else(|_| {
+         log::error!("native: indexing the host's code panicked");
+         0
+      })
+   });
+   std::ptr::with_exposed_provenance(parts)
+}
+
+/// Indexes the host's code for every library to share, kept for good.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "arm"))]
+fn shared_index() -> usize {
+   use phoenix_sigs::index::{
+      Index,
+      Isa,
+   };
+   let image = match crate::target() {
+      Ok(image) => image,
+      Err(err) => {
+         log::error!("native: no image to index: {err}");
+         return 0;
+      },
+   };
+   let started = std::time::Instant::now();
+   let image = Box::leak(Box::new(image));
+   let index = Box::leak(Box::new(Index::new(image, Isa::HOST)));
+   let shared = Box::leak(Box::new(index.share()));
+   log::info!(
+      "native: indexed {} for native libraries in {:?}",
+      image.path,
+      started.elapsed()
+   );
+   (&raw const *shared.parts()).expose_provenance()
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "arm")))]
+const fn shared_index() -> usize {
+   0
+}
+
+/// What native libraries saved with [`Api::cache`], for one build of the host
+/// binary, in `native-locators.json` under Sunbird's home.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Saved {
+   /// The host binary's path, size and modification time.
+   stamp:   String,
+   /// Its address range when the results were saved.
+   base:    u64,
+   end:     u64,
+   /// By `<plugin>/<library hash>/<name>`.
+   results: BTreeMap<String, serde_json::Value>,
+}
+
+impl Saved {
+   fn key(owner: &str, sha256: &str, name: &str) -> String {
+      format!("{owner}/{sha256}/{name}")
+   }
+
+   /// Saves `value` for `owner`'s library `sha256`, dropping what its other
+   /// libraries saved.
+   fn put(&mut self, owner: &str, sha256: &str, name: &str, value: serde_json::Value) {
+      let plugin = format!("{owner}/");
+      let library = format!("{owner}/{sha256}/");
+      self
+         .results
+         .retain(|key, _| !key.starts_with(&plugin) || key.starts_with(&library));
+      self.results.insert(Self::key(owner, sha256, name), value);
+   }
+}
+
+/// [`Saved`] for this run, read the first time a library asks.
+static SAVED: Mutex<Option<Saved>> = Mutex::new(None);
+
+fn saved_path() -> Option<PathBuf> {
+   home().map(|home| home.join("native-locators.json"))
+}
+
+/// Runs `f` on what is saved for this build of the host binary.
+fn with_saved<T>(f: impl FnOnce(&mut Saved) -> T) -> Option<T> {
+   let mut saved = SAVED.lock().unwrap_or_else(PoisonError::into_inner);
+   if saved.is_none() {
+      let image = crate::target().ok()?;
+      let stamp = crate::located::stamp(&image.path)?;
+      let (base, end) = crate::located::span(&image)?;
+      let mut found = saved_path()
+         .and_then(|path| std::fs::read(path).ok())
+         .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
+         .filter(|old| old.stamp == stamp)
+         .unwrap_or_default();
+      let moved = base.wrapping_sub(found.base);
+      if moved != 0 {
+         let old = found.base..found.end;
+         for value in found.results.values_mut() {
+            crate::located::rebase(value, old.clone(), moved);
+         }
+      }
+      *saved = Some(Saved {
+         stamp,
+         base,
+         end,
+         results: found.results,
+      });
+   }
+   saved.as_mut().map(f)
+}
+
+/// The plugin and hash of library `context`.
+fn library_of(context: usize) -> Option<(String, String)> {
+   LIBRARIES
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .get(context)
+      .filter(|library| library.live)
+      .map(|library| (library.owner.clone(), library.sha256.clone()))
+}
+
+unsafe extern "C" fn cached_from(
+   context: usize,
+   name: *const u8,
+   len: usize,
+   reply: Reply,
+   slot: *mut c_void,
+) -> i32 {
+   if name.is_null() {
+      return -1;
+   }
+   // SAFETY: the library passes `len` readable bytes.
+   let name = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(name, len) });
+   let Some((owner, sha256)) = library_of(context) else {
+      return -1;
+   };
+   let found = with_saved(|saved| {
+      saved
+         .results
+         .get(&Saved::key(&owner, &sha256, &name))
+         .map(ToString::to_string)
+   })
+   .flatten();
+   let Some(json) = found else {
+      return 1;
+   };
+   // SAFETY: the library passed `reply` and `slot` for this answer.
+   unsafe { reply(slot, json.as_ptr(), json.len()) };
+   0
+}
+
+unsafe extern "C" fn cache_from(
+   context: usize,
+   name: *const u8,
+   len: usize,
+   value: *const u8,
+   value_len: usize,
+) -> i32 {
+   if name.is_null() || value.is_null() {
+      return -1;
+   }
+   // SAFETY: the library passes `len` and `value_len` readable bytes.
+   let (name, value) = unsafe {
+      (
+         String::from_utf8_lossy(std::slice::from_raw_parts(name, len)),
+         std::slice::from_raw_parts(value, value_len),
+      )
+   };
+   let Ok(value) = serde_json::from_slice::<serde_json::Value>(value) else {
+      return -1;
+   };
+   let Some((owner, sha256)) = library_of(context) else {
+      return -1;
+   };
+   let written = with_saved(|saved| {
+      saved.put(&owner, &sha256, &name, value);
+      saved_path().map(|path| crate::located::save(&path, saved))
+   });
+   match written.flatten() {
+      Some(Ok(())) => 0,
+      Some(Err(err)) => {
+         log::warn!("[{owner}] saving {name}: {err}");
+         -1
+      },
+      None => -1,
+   }
+}
+
+unsafe extern "C" fn redraw_from(_context: usize) {
+   if let Some(platform) = crate::platform() {
+      platform.request_frames();
+   }
+}
+
+unsafe extern "C" fn query_from(
+   _context: usize,
+   what: *const u8,
+   len: usize,
+   reply: Reply,
+   slot: *mut c_void,
+) -> i32 {
+   if what.is_null() {
+      return -1;
+   }
+   // SAFETY: the library passes `len` readable bytes.
+   let what = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(what, len) });
+   let answer = match what.as_ref() {
+      "home" => home().map(|home| home.to_string_lossy().into_owned()),
+      what => crate::platform().and_then(|platform| platform.native_query(what)),
+   };
+   let Some(answer) = answer else {
+      return -1;
+   };
+   // SAFETY: the library passed `reply` and `slot` for this answer.
+   unsafe { reply(slot, answer.as_ptr(), answer.len()) };
+   0
 }
 
 /// Unhooks and unloads every library `owner` loaded. A plugin turned off
@@ -396,14 +740,16 @@ pub fn unload(owner: &str) {
    let mut libraries = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
    let mine = libraries
       .iter_mut()
-      .filter(|library| library.owner == owner && library.live)
-      .map(|library| {
+      .enumerate()
+      .filter(|(_, library)| library.owner == owner && library.live)
+      .map(|(id, library)| {
          library.live = false;
-         (library.handle, std::mem::take(&mut library.hooks))
+         (id, library.handle, std::mem::take(&mut library.hooks))
       })
       .collect::<Vec<_>>();
    drop(libraries);
-   for (handle, hooks) in mine {
+   for (id, handle, hooks) in mine {
+      stop_drawing(id);
       // SAFETY: `handle` is a library `open` loaded and never closed, and the
       // export has the documented signature.
       if let Some(unload) = unsafe { symbol::<Unload>(handle, "sunbird_native_unload") } {
@@ -580,7 +926,15 @@ fn digest(bytes: &[u8]) -> String {
 
 /// Downloads the library unless a copy with its hash is saved already, loads
 /// it and runs its `init`. Returns its id.
-fn load(owner: &str, url: &str, sha256: &str) -> Result<usize, String> {
+pub(crate) fn load(owner: &str, url: &str, sha256: &str) -> Result<usize, String> {
+   let lower = sha256.to_ascii_lowercase();
+   let sha256 = lower.as_str();
+   if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+      return Err("sha256 is 64 hex digits".to_owned());
+   }
+   if !url.starts_with("https://") {
+      return Err("the URL must be https".to_owned());
+   }
    let started = generation(owner);
    let state = crate::state().ok_or("the runtime is not running")?;
    let path = state.home.join("native").join(file_name(sha256));
@@ -621,7 +975,28 @@ fn load(owner: &str, url: &str, sha256: &str) -> Result<usize, String> {
       });
    }
    log::info!("[{owner}] loaded native library {}", path.display());
-   record(owner, Some(sha256));
+   if record(owner, Some(sha256)) {
+      // ponytail: libraries started early that differ from the first one the
+      // plugin loads are from an older version, which holds for one library
+      // per plugin; a plugin with several would lose its other early ones.
+      let older = LIBRARIES
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner)
+         .iter()
+         .enumerate()
+         .filter(|(_, library)| library.owner == owner && library.live && library.sha256 != sha256)
+         .map(|(id, library)| (id, library.handle))
+         .collect::<Vec<_>>();
+      for (id, handle) in older {
+         // SAFETY: `handle` is a live library, and the export has the
+         // documented signature.
+         if let Some(unload) = unsafe { symbol::<Unload>(handle, "sunbird_native_unload") } {
+            // SAFETY: as above.
+            unsafe { unload() };
+         }
+         retire(id);
+      }
+   }
    let started_early = EARLY
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
@@ -758,6 +1133,33 @@ unsafe extern "C" fn take_reply(slot: *mut c_void, bytes: *const u8, len: usize)
    }
 }
 
+/// Runs export `name` of `owner`'s library `id` with `arg`, and returns what
+/// it replied.
+pub(crate) fn call(
+   owner: &str,
+   id: u32,
+   name: &str,
+   arg: &[u8],
+) -> Result<Option<Vec<u8>>, String> {
+   let handle = usize::try_from(id).ok().and_then(|id| {
+      LIBRARIES
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner)
+         .get(id)
+         .filter(|library| library.owner == owner && library.live)
+         .map(|library| library.handle)
+   });
+   let handle = handle.ok_or("no such library")?;
+   // SAFETY: `handle` is live, and the plugin's library declares `name` as a
+   // `Call`.
+   let function = unsafe { symbol::<Call>(handle, name) }
+      .ok_or_else(|| format!("the library exports no {name}"))?;
+   let mut reply = None::<Vec<u8>>;
+   // SAFETY: as above; `arg` and `reply` outlive the call.
+   unsafe { function(arg.as_ptr(), arg.len(), take_reply, (&raw mut reply).cast()) };
+   Ok(reply)
+}
+
 /// Adds `load` and `call` to `native`, the plugin's `phoenix.native`.
 pub fn add_api<'js>(ctx: &Ctx<'js>, plugin: &str, native: &Object<'js>) -> rquickjs::Result<()> {
    let owner = plugin.to_owned();
@@ -766,19 +1168,6 @@ pub fn add_api<'js>(ctx: &Ctx<'js>, plugin: &str, native: &Object<'js>) -> rquic
       Function::new(
          ctx.clone(),
          move |ctx: Ctx<'js>, url: String, sha256: String| {
-            let sha256 = sha256.to_ascii_lowercase();
-            if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-               return Err(Exception::throw_type(
-                  &ctx,
-                  "native.load: sha256 is 64 hex digits",
-               ));
-            }
-            if !url.starts_with("https://") {
-               return Err(Exception::throw_type(
-                  &ctx,
-                  "native.load: the URL must be https",
-               ));
-            }
             let loader = owner.clone();
             in_background(&ctx, &owner, move || {
                Settlement::Int(
@@ -794,35 +1183,29 @@ pub fn add_api<'js>(ctx: &Ctx<'js>, plugin: &str, native: &Object<'js>) -> rquic
       "call",
       Function::new(
          ctx.clone(),
-         move |ctx: Ctx<'js>, id: i32, name: String, arg: rquickjs::prelude::Opt<String>| {
-            let handle = usize::try_from(id).ok().and_then(|id| {
-               LIBRARIES
-                  .lock()
-                  .unwrap_or_else(PoisonError::into_inner)
-                  .get(id)
-                  .filter(|library| library.owner == owner && library.live)
-                  .map(|library| library.handle)
-            });
-            let Some(handle) = handle else {
-               return Err(Exception::throw_type(&ctx, "native.call: no such library"));
-            };
-            // SAFETY: `handle` is live, and the plugin's library declares
-            // `name` as a `Call`.
-            let Some(function) = (unsafe { symbol::<Call>(handle, &name) }) else {
-               return Err(Exception::throw_type(
-                  &ctx,
-                  &format!("native.call: the library exports no {name}"),
-               ));
-            };
+         move |ctx: Ctx<'js>, id: u32, name: String, arg: rquickjs::prelude::Opt<String>| {
             let arg = arg.0.unwrap_or_default();
-            let mut reply = None::<Vec<u8>>;
-            // SAFETY: as above; `arg` and `reply` outlive the call.
-            unsafe {
-               function(arg.as_ptr(), arg.len(), take_reply, (&raw mut reply).cast());
-            }
-            Ok(reply.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+            call(&owner, id, &name, arg.as_bytes())
+               .map(|reply| reply.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+               .map_err(|err| Exception::throw_type(&ctx, &format!("native.call: {err}")))
          },
       )?,
    )?;
    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+   use super::*;
+
+   #[test]
+   fn a_new_library_drops_what_its_plugin_saved_before() {
+      let mut saved = Saved::default();
+      saved.put("shader", "old", "draw", serde_json::json!(1));
+      saved.put("other", "old", "draw", serde_json::json!(2));
+      saved.put("shader", "new", "draw", serde_json::json!(3));
+      saved.put("shader", "new", "present", serde_json::json!(4));
+      let keys = saved.results.keys().map(String::as_str).collect::<Vec<_>>();
+      assert_eq!(keys, ["other/old/draw", "shader/new/draw", "shader/new/present"]);
+   }
 }

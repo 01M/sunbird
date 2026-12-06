@@ -1035,6 +1035,14 @@ impl Platform for Desktop {
       recovery::restart().map_err(LookError::Failed)
    }
 
+   fn native_query(&self, what: &str) -> Option<String> {
+      (what == "draw-hooked").then(|| gpui_theme::draw_hooked().to_string())
+   }
+
+   fn request_frames(&self) {
+      Os::force_redraw(0);
+   }
+
    fn copy(&self, text: &str) -> Result<(), UiRefusal> {
       phoenix_ui_desktop::copy(text).map_err(|err| {
          log::warn!("copy: {err}");
