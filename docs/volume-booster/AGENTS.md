@@ -6,6 +6,7 @@ Follow the repository-root [AGENTS.md](../../AGENTS.md) and [CONTRIBUTING.md](..
 
 - Start with [README.md](README.md), then [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), especially Current execution order. The plan is authoritative; historical notebooks are evidence, not task lists.
 - Native First: prefer native UI, state, storage and audio path. The hybrid preference/transaction/coordinator/storage models are frozen fallback research. Do not develop or promote them without a demonstrated native failure and a documented decision.
+- Consult [REFERENCES.md](REFERENCES.md) for pinned external sources and limitations. Third-party implementations are comparisons, not evidence of official Phoenix internals; do not add dependencies or execute new tools merely because they are listed.
 - Check current branch head, relevant source and executable fingerprint before new native experiments. Do not silently update the client or reuse old RVAs as production locators.
 - Do not repeat completed experiments without a new discriminator. Prefer one bounded diagnostic with a clear question, expected evidence and stop condition.
 - Keep N3 blocked until the relevant N1 and N2 gates are satisfied. No above-stock native writes on a connected real account before outbound containment and rollback are established.

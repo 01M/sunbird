@@ -10,6 +10,7 @@ Experimental native per-user and eventual per-stream volume extension for Discor
 
 - [Implementation plan](IMPLEMENTATION_PLAN.md): authoritative gates, constraints, current status and next action.
 - [Test results](TEST_RESULTS.md): actual executed checks and limitations.
+- [External research references](REFERENCES.md): curated sources with provenance and limits.
 - [Build fingerprints](BUILD_FINGERPRINT.md): distinguish executable, source and installed host versions.
 - [Volume Sync Probe](../../diagnostics/volume-sync/README.md): temporary passive diagnostic, not VolumeBooster.
 
@@ -27,7 +28,7 @@ Experimental native per-user and eventual per-stream volume extension for Discor
 | Offline fixtures | 11/11 synthetic wire fixture groups checked; standalone Rust route/shape tests passed 2/2 and 4/4. Not a production codec. Diagnostic Cargo.lock captured from the tested workspace. |
 | Product readiness | Outbound containment, native persistence, lifecycle and actual stream amplification unproven. N3 blocked. |
 
-**Next: N2.5**, identify the native serialization/merge boundary using the already captured getter, receiver, deferred task and route preparation evidence. See [current execution order](IMPLEMENTATION_PLAN.md#current-execution-order). No repeat of completed cache, route or response-shape experiments unless a new discriminator justifies it. No above-stock live writes or separate storage implementation while N2 is open.
+**Next: N2.5**, compile/test the [Runtime Route Origin diagnostic](RUNTIME_ROUTE_ORIGIN.md), then review the result before the bounded stock-only trial. See [current execution order](IMPLEMENTATION_PLAN.md#current-execution-order). No repeat of completed cache, route or response-shape experiments unless a new discriminator justifies it. No above-stock live writes or separate storage implementation while N2 is open.
 
 ## Research library
 
@@ -35,7 +36,7 @@ Experimental native per-user and eventual per-stream volume extension for Discor
 | --- | --- |
 | N1 native sites | [Native site crosswalk](NATIVE_SITE_CROSSWALK.md) |
 | N2 state and synchronization | [Native state trace](NATIVE_STATE_TRACE.md) |
-| Reference behavior and protocol | [Reference implementation](REFERENCE_IMPLEMENTATION.md) |
+| Reference behavior and protocol | [Reference implementation](REFERENCE_IMPLEMENTATION.md), [external references](REFERENCES.md) |
 | Upstream and prior art | [Upstream audit](UPSTREAM_AND_PRIOR_ART.md) (dated snapshot) |
 | Earlier native transport | [Transport](TRANSPORT.md), [reverse engineering](REVERSE_ENGINEERING.md), [discovery index](DISCOVERY_INDEX.md) |
 | Original selected evidence | [Binary evidence](BINARY_EVIDENCE.md), [v4 numeric trace](TRACE_V4.md) |
