@@ -397,3 +397,7 @@ Python independently evaluated the reference forward curve against uploaded 91db
 ## Offline policy checkpoint — 037cadc
 
 Operator ran rustc --edition=2024 --test crates/runtime-desktop/src/volume_policy.rs and executed binary: all eight tests passed, zero failures/ignored/filtered, 0.00s reported. This validates only the pure candidate math and substitution predicates, not runtime integration, PCM or native setter. Added nine pure preference tests; new suite pending execution. No participant IDs or live account data recorded.
+
+## Offline preference checkpoint — cfedf12
+
+Operator built and ran standalone rustc policy suite, 17/17 tests passed, zero failed/ignored/measured/filtered, 0.01s. All nine preference tests passed, including capacity and account isolation. Model remains test-only, no native state or disk persistence. Upstream merged at 4298165, full tree/overlap verification passed; Windows compile/regression of merged source pending. Existing live getter v3 and reapply still unverified.
