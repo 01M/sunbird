@@ -1459,6 +1459,12 @@ fn entity_slots(ix: &Index<'_>) -> Found<EntitySlots> {
          ) => {
             vacant = Some((regs.get(base), offset, u8::MAX));
          },
+         // An indexed `cmp byte [map + idx * stride], 0` lowers to no `CmpMem`.
+         (_, Native::X86(iced_x86::Mnemonic::Cmp)) => {
+            if let Some((Expr::Field(base, offset, 1), Expr::Imm(0))) = comparison(ix, step, regs) {
+               vacant = Some((*base, offset, u8::MAX));
+            }
+         },
          (
             _,
             Native::Arm64(Insn::Tbz {
