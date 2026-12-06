@@ -86,15 +86,13 @@ pub fn message_row(ix: &Index<'_>) -> Found<MessageRow> {
       }
    }
    let (id, (rc, value)) = row.ok_or("no message-content helper takes the row")?;
-   let render = common
+   // The render alone loads the visit id template. Build 2383 reaches the
+   // helpers only through a function pointer, and 2.0.3 through a closure
+   // that becomes their one common caller, so that caller is a fallback.
+   let render = ix
+      .literal(b"chat-visit-")
       .one("MessageRow::render")
-      // Build 2383 calls the row's helper through a function pointer, so the
-      // render calls no helper directly. It alone loads the visit id template.
-      .or_else(|err| {
-         ix.literal(b"chat-visit-")
-            .one("MessageRow::render")
-            .map_err(|_| err)
-      });
+      .or_else(|err| common.one("MessageRow::render").map_err(|_| err));
    let (func, any_element, redraw) = match render {
       Ok(func) => (func.start, true, super::gpui::render_args(ix, &func)),
       // Then only a table of renderers reaches the row's helper.
