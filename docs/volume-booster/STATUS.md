@@ -30,17 +30,17 @@ Windows x86-64 only. Native First; no production architecture selected.
 | Native UI/state | STATIC + LIVE: native getter, two raw readbacks, writer family and deferred getter linkage; extended native UI, actual persistence and merge unproven. |
 | Outgoing settings | LIVE: stock PATCH settings-proto/1 HTTP 200; four response shapes, two pre-verdict outbound shapes; field 16 and both maps. Not complete export coverage. |
 | Incoming settings | LIVE: USER_SETTINGS_PROTO_UPDATE appears in native observer callbacks despite missing public registry entry. Callback fan-out not unique events. STATIC: filters and task scheduling, no merge site. AUDIO_SETTINGS_UPDATE coverage unknown. |
-| Containment | TESTED (synthetic): 13 outgoing fixture groups and 16 incoming decision cases; incoming facts assumed by fixtures. No Rust final-body guard or runtime safety proof. |
+| Containment | TESTED (synthetic): Rust final-body model and recording sink matched 7 positive and 6 rejected outgoing fixture groups. The Node oracle also passed 16 incoming decision cases with assumed facts. Native containment remains unverified. |
 | Restart/persistence | UNVERIFIED for extended native state. Stock restart retention operator-reported, not a controlled local-vs-server test. |
 | Stream boost / production locators / release | UNVERIFIED. No upstream submission authorized. |
 
 ## Gates and next work
 
 N0 frozen. N1 sufficient for N2 research but not closed. N2.5 unresolved.
-N2.6 next product task: offline Rust final-body decision and local test sink
-([scope](NATIVE_STATE_TRACE.md#next-decision-n26-concrete-offline-containment-before-further-native-exploration)).
+N2.6 offline Rust final-body decision and local test sink are at REVIEW
+([VB-N26-01 handoff](TASK.md#implementation-handoff)).
 N3 blocked on native evidence, complete containment and rollback. N4/N5 not
-started. VB-W01 accepted after source review of be5b2e3; operator/Codex-reported Windows checks, not independently rerun. Resume N2.6 via VB-N26-01. The lab target marker identifies intended stock build directory, not individual DLL provenance; explicitly specify reference executable for future native work. Further wrapper migration and CI automation deferred until concrete repeatable needs.
+started. VB-W01 accepted after source review of be5b2e3; operator/Codex-reported Windows checks, not independently rerun. The lab target marker identifies intended stock build directory, not individual DLL provenance; explicitly specify reference executable for future native work. Further wrapper migration and CI automation deferred until concrete repeatable needs.
 
 Closed experiments: cache census, route/response/outbound shape and route
 stack, Rust metadata, incoming names and bounded static name-based series.

@@ -1,7 +1,7 @@
 # VB-N26-01 — Offline Rust final-body containment
 
-State: READY for local Codex. Base: be5b2e3 (VB-W01 accepted); pull the
-task-publication commit before implementation. One writer, research branch only.
+State: REVIEW. Implementation base: 7b3562c (fast-forward from be5b2e3).
+One writer, research branch only.
 Read AGENTS.md (root and research), STATUS.md and N2/N3 in IMPLEMENTATION_PLAN.md.
 Previous task and review evidence: [VB-W01 handoff](https://github.com/01M/sunbird/blob/be5b2e3f7304434726e4a2d28d1ea1441537aeb4/docs/volume-booster/TASK.md).
 
@@ -84,3 +84,74 @@ tests from native execution. No CI changes required yet. Review diff, keep
 fixtures synthetic, no artifacts/private logs. Update TASK.md to REVIEW and
 STATUS.md only for newly supported facts. Commit and push to the authorized
 research branch, then stop. N2 and N3 remain open; no new native experiment.
+
+## Implementation handoff
+
+TESTED (synthetic): [volume_final_body.rs](../../crates/runtime-desktop/src/volume_final_body.rs)
+is Windows x64 test-only and reuses the outbound census's bounded wire reader.
+An owned final body reaches the recording sink after the armed exact-route
+decision. The model preserves stock/disarmed and explicitly unrelated action
+semantics. Armed unknown routes, absent/opaque candidate bodies, invalid
+candidates and failed final replacement reach no sink. The model uses an
+exact supplied path and rejects query and other route variants.
+
+The subset accepts a JSON object with unique top-level keys and a literal,
+unescaped standard Base64 settings string, with or without padding. Limits
+are 1 MiB + 4096 bytes for the body, 1 MiB for the encoded field, 768 KiB for
+decoded protobuf and 32,768 protobuf fields across all traversed levels.
+The unchanged path keeps the original body byte-for-byte. The changed path
+caps finite nonnegative fixed32 volumes over 200 by editing four bytes per
+volume in a decoded copy after validation. It splices only the Base64 string
+contents, retaining padding style and all surrounding JSON bytes (including
+whitespace, key order and number spellings). Unrelated nested JSON is opaque
+after Serde parsing. Unknown protobuf fields on supported wire types are
+opaque and preserved, including repeated unknown fields. User and stream
+keys are independent. Audio and volume may be absent. Escaped settings
+values, noncanonical Base64, other alphabets, JSON values outside Serde's
+supported range, protobuf groups and map entries using implicit key/value
+defaults are outside the subset.
+
+SOURCE review:
+
+- [send_detour and finish](../../crates/runtime-desktop/src/discord.rs#L688):
+  failed observation falls back to Pass. Wrapper refusal falls back to Pass
+  with the prior replacement available. Unsupported host body tags or a null
+  Bytes vtable can leave original bytes in place. Tag 0 can take a replacement.
+  The host send still runs after a caught finish unwind. Drop substitutes a
+  local failure path or clears the URL before calling host send.
+- [observe and with_sent](../../crates/runtime-desktop/src/discord.rs#L1381):
+  request observers see the prior onSend body, if present. Pass retains that
+  replacement and an explicit Replace or Drop takes precedence.
+- [deferred wrap, poll and drop](../../crates/runtime-desktop/src/discord.rs#L872):
+  polling waits for a verdict, then finishes once and retains the host future.
+  Drop before verdict calls finish(Drop) for host cleanup. The model covers
+  terminal outcomes, including cancellation, and omits the native poll ABI,
+  allocation, wakeups and cleanup.
+
+TESTED on Windows x86-64 at 7b3562c90689a27ec100527808752ea5a20b29ff
+with implementation dirty, stock environment (no SUNBIRD_VOLUME flags).
+Both Rust suites used the same locked offline GNU dev-fast build,
+rustc 1.100.1 (20ddd0171), Cargo 1.100.1 (3acc79c0c), existing
+target-volume-lab/wintools and the GNU compiler directory on PATH.
+
+```powershell
+cargo +stable-x86_64-pc-windows-gnu test --locked --offline --profile dev-fast --target x86_64-pc-windows-gnu --target-dir target-volume-lab -p phoenix-runtime-desktop --lib volume_route_origin::
+node diagnostics/volume-sync/fixtures/check-vectors.mjs
+```
+
+- Rust exit 0. 18 passed (7 new, 11 existing), 119 filtered out. Compared
+  exact output on all 7 positive golden groups in both Base64 forms and all
+  6 rejected groups. Also tested idempotence, unrelated byte preservation,
+  malformed or ambiguous bodies, parser bounds, mode/route, immediate and
+  deferred decisions, prior precedence and prior/final replacement failure.
+- Node v26.12.1 exit 0. 29 passed (7 outgoing positive, 6 outgoing rejected
+  and 16 incoming). Checked-in fixtures and the incoming oracle are unchanged.
+- Matched local three-space style manually. Nightly rustfmt invocation exited
+  1 because the installed nightly lacks the component.
+
+UNVERIFIED: native routing/export coverage, native body ownership/replacement,
+and production containment. The injected failure applies only to the local
+model. Host allocation failure, panic abort, FFI faults and partial mutation
+are outside its coverage. No client/loader run, injection, real bodies,
+account access, sockets or native writes. N2.5 and N2 remain open and N3
+remains blocked. Acceptance and independent review remain at REVIEW.

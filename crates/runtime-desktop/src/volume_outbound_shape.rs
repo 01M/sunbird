@@ -4,6 +4,10 @@
 use base64::{Engine, prelude::{BASE64_STANDARD, BASE64_STANDARD_NO_PAD}};
 use serde::Deserialize;
 
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+#[path = "volume_final_body.rs"]
+mod volume_final_body;
+
 pub(super) const MAX_ENCODED: usize = 1024 * 1024;
 const MAX_WIRE: usize = MAX_ENCODED / 4 * 3;
 const MAX_FIELDS: usize = 32768;
