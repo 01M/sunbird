@@ -1,6 +1,6 @@
 [package]
 name = "volume-sync-probe"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 publish = false
 
@@ -9,3 +9,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 sunbird-sdk = { path = "../../../crates/sdk" }
+base64 = "0.22"

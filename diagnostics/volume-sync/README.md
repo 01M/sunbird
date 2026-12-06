@@ -1,12 +1,17 @@
-# N2.3 — volume-sync-probe
+# N2.3/N2.5 — volume-sync-probe
 
 Temporary manual diagnostic outside the production plugin workspace/catalog.
 Rust/WASM uses the branch's SDK, not the legacy JS README. Disabled by default,
 unlisted; only explicitly enable for a short observation session. No runtime
 build or Phoenix patch required. Only gateway and discord-read grants.
-No requests are issued; no bodies, payloads, IDs, paths, cache or storage
-are read beyond checking the request route and method. Log contains fixed
-labels, statuses, sequence/counters and gateway registration results.
+No requests are issued or modified. Version 0.1.1 additionally inspects the
+settings string from the JSON body of an exact HTTP 200 PATCH settings-proto/1
+response, transiently in memory. All other bodies and Gateway payloads are
+ignored. The host can parse JSON before the plugin's length guard; the guard
+limits base64 decoding to 1 MiB encoded input and wire traversal to 32768 fields.
+The diagnostic never interprets IDs or float values, logs raw data or uses
+storage. Map counts are serialized entry occurrences, not unique accounts.
+Malformed/unsupported shapes yield only fixed diagnostic labels.
 
 ## Build from repository root (Windows)
 
@@ -45,4 +50,25 @@ rustc +stable-x86_64-pc-windows-gnu --edition=2024 --test diagnostics/volume-syn
 if ($LASTEXITCODE -eq 0) { & $test }
 ```
 
-Build and live runtime verification remain pending.
+Version 0.1.0 compiled and ran; both Gateway subscriptions were unavailable,
+and two stock volume changes correlated with PATCH HTTP 200 callbacks.
+Version 0.1.1 build and live verification are pending.
+
+## N2.5 response-shape trial
+
+Disable/remove the old probe before installing 0.1.1 from file. Confirm READY
+v0.1.1. With stock volume only, make one distinguishable ordinary volume change,
+wait for the PATCH callback, restore the original value and disable the probe.
+Share only the prefixed lines. A positive shape reports field 16 presence and
+user/stream wire entry counts plus counts with an explicit volume field; no
+values or IDs. Zero counts, missing settings, or a skipped shape are not proof
+of missing native state. No outgoing body or incoming merge is observed.
+
+Optional offline shape tests (no SDK dependencies):
+
+```powershell
+$test = Join-Path $env:TEMP "volume-sync-shape-tests.exe"
+rustc +stable-x86_64-pc-windows-gnu --edition=2024 --test diagnostics/volume-sync/volume-sync-probe/src/shape.rs -o $test
+if ($LASTEXITCODE -eq 0) { & $test }
+```
+
