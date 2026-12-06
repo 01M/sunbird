@@ -126,7 +126,7 @@ Changes land through Gerrit at https://review.sunbird.tools, which replicates `m
 
 ## Host facts
 
-Read the decompiled host before guessing or bisecting. `jadx -q -j 16 --no-res -d out <base apk>` decompiles Java. The native host is `lib/arm64-v8a/liblibdiscord_wasm_host.so` (97 MB, stripped, JNI exports visible to `nm -D`); the `armeabi-v7a` copy is 68 MB of Thumb-2 and inlines differently, so an arm64 byte pattern says nothing about arm32.
+Read the decompiled host before guessing or bisecting. `jadx -q -j 16 --no-res -d out <base apk>` decompiles Java. The native host is `lib/arm64-v8a/libapp.so` from 358207 (95 MB, stripped; `liblibdiscord_wasm_host.so` shrank to a 12 MB JNI shim that opens it and keeps `nativeDispatch`), and `liblibdiscord_wasm_host.so` itself before that (97 MB, JNI exports visible to `nm -D`); the `armeabi-v7a` copy is 68 MB of Thumb-2 and inlines differently, so an arm64 byte pattern says nothing about arm32.
 
 **Hooks and update risks**
 ShadowHook comes from `sunhook-sys` (`sunbird-tools/sunhook`). On arm32 no island fits inside the host library, so a hook rewrites the first 8 or 10 bytes of its target in place. Install hooks from the loader's constructor before any thread can be inside the target, and pass Thumb targets with bit 0 set or ShadowHook writes an ARM jump. On Discord updates, watch `crates/ui-mobile/src/props.in` (props are indexed by position, so new props shift later indices), `GuestHost.d(byte[], Function0)` (obfuscated), and `templates.json`. Host module, method, event, and field numbers are read at startup by `host.rs`, so the numbers below are for hand-reading frames; everything else is resolved by names, strings, and patterns.

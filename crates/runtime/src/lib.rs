@@ -1019,16 +1019,16 @@ pub fn reload_all() {
    }
 }
 
-/// The first loaded library named in [`LIBRARIES`], else on Windows the
+/// The loaded library [`LIBRARIES`] lists first, else on Windows the
 /// process's executable.
 pub fn target() -> Result<Image<'static>, Error> {
    // SAFETY: the target is the host app's own library, which stays mapped for
    // the life of the process, and scans run before the host's threads touch its
    // data.
    let mut images = unsafe { Image::loaded() };
-   let at = images
+   let at = LIBRARIES
       .iter()
-      .position(|image| LIBRARIES.contains(&image.file_name()));
+      .find_map(|name| images.iter().position(|image| image.file_name() == *name));
    // The launcher injects only into Phoenix, whose executable it reads from
    // Discord's packaging file, so a name not listed yet is still the client.
    // The executable is the first module listed.

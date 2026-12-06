@@ -674,6 +674,8 @@ fn left_button(ix: &Index<'_>, wrappers: &[usize], pressed_button: usize) -> Fou
       let steps = wrapper.steps();
       let events = holders(ix.isa, &steps, event);
       for (step, events) in steps.iter().zip(events) {
+         // 0xFF is `None`: a listener that only checks some button is down
+         // compares with it before matching the button another way.
          if let Op::CmpMem {
             base,
             offset,
@@ -681,6 +683,7 @@ fn left_button(ix: &Index<'_>, wrappers: &[usize], pressed_button: usize) -> Fou
             value,
          } = step.op
             && offset == button
+            && value != 0xFF
             && events & 1 << base != 0
          {
             *counts.entry(value).or_default() += 1;

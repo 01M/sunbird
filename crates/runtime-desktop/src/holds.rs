@@ -33,6 +33,7 @@ use crate::{
       Tweak,
    },
    stream,
+   user_link,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,6 +46,7 @@ pub enum Hold {
    CollapsedChannels,
    ExpandRoles,
    StayAfterForward,
+   OpenUnloadedUsers,
    QuickReactions(u8),
    SoundVolume(u8),
    HiddenGift,
@@ -70,6 +72,7 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
       Hold::CollapsedChannels => sidebar::collapse(true),
       Hold::ExpandRoles => roles::acquire(),
       Hold::StayAfterForward => forward::acquire(),
+      Hold::OpenUnloadedUsers => user_link::acquire(),
       #[cfg(target_os = "linux")]
       Hold::WheelLineHeight => wheel::acquire(),
       #[cfg(not(target_os = "linux"))]
@@ -134,6 +137,7 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
             sidebar::collapse(false);
          },
          Hold::StayAfterForward => forward::release(),
+         Hold::OpenUnloadedUsers => user_link::release(),
          Hold::ExpandRoles => roles::release(),
          #[cfg(target_os = "linux")]
          Hold::WheelLineHeight => wheel::release(),
