@@ -58,6 +58,7 @@ const ID_RELOAD_ALL: usize = 1002;
 const ID_CHECK_UPDATES: usize = 1003;
 const ID_COPY_URL: usize = 1004;
 const ID_OPEN_PLUGINS: usize = 1005;
+const ID_SAFE_RESTART: usize = 1007;
 
 const IDI_APPLICATION: usize = 32512;
 const TRAY_UID: u32 = 0x5342_5244; // "SBRD"
@@ -600,6 +601,7 @@ fn run_menu_action(cmd: usize) {
       ID_CHECK_UPDATES => TrayAction::CheckUpdates,
       ID_COPY_URL => TrayAction::CopyUrl,
       ID_OPEN_PLUGINS => TrayAction::OpenPlugins,
+      ID_SAFE_RESTART => TrayAction::SafeRestart,
       _ => return,
    };
    action.run();
@@ -641,6 +643,7 @@ unsafe extern "system" fn tray_wnd_proc(
                      let update_lbl = wide("Check for Updates");
                      let copy_lbl = wide("Copy DevTools URL");
                      let folder_lbl = wide("Open Plugins Folder");
+                     let safe_lbl = wide("Restart Without Plugins");
 
                      AppendMenuW(menu, MF_STRING, ID_OPEN_DEVTOOLS, devtools_lbl.as_ptr());
                      AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
@@ -649,6 +652,8 @@ unsafe extern "system" fn tray_wnd_proc(
                      AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
                      AppendMenuW(menu, MF_STRING, ID_COPY_URL, copy_lbl.as_ptr());
                      AppendMenuW(menu, MF_STRING, ID_OPEN_PLUGINS, folder_lbl.as_ptr());
+                     AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+                     AppendMenuW(menu, MF_STRING, ID_SAFE_RESTART, safe_lbl.as_ptr());
                      SetMenuDefaultItem(menu, 0, 1);
 
                      let mut pt = Point { x: 0, y: 0 };

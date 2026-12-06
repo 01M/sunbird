@@ -51,6 +51,8 @@ pub struct TrayConfig {
    pub plugins_dir:      PathBuf,
    pub on_reload_all:    Option<Arc<dyn Fn() + Send + Sync>>,
    pub on_check_updates: Option<Arc<dyn Fn() + Send + Sync>>,
+   /// Restarts Discord with every plugin off for one start.
+   pub on_safe_restart:  Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// What the tray menu offers, the same on every OS.
@@ -65,6 +67,7 @@ enum TrayAction {
    CheckUpdates,
    CopyUrl,
    OpenPlugins,
+   SafeRestart,
 }
 
 impl TrayAction {
@@ -76,7 +79,7 @@ impl TrayAction {
          reason = "the Windows menu has its own labels with hotkey hints"
       )
    )]
-   const MENU: [Option<Self>; 7] = [
+   const MENU: [Option<Self>; 9] = [
       Some(Self::OpenDevtools),
       None,
       Some(Self::ReloadAll),
@@ -84,6 +87,8 @@ impl TrayAction {
       None,
       Some(Self::CopyUrl),
       Some(Self::OpenPlugins),
+      None,
+      Some(Self::SafeRestart),
    ];
 
    #[cfg_attr(
@@ -100,6 +105,7 @@ impl TrayAction {
          Self::CheckUpdates => "Check for Updates",
          Self::CopyUrl => "Copy DevTools URL",
          Self::OpenPlugins => "Open Plugins Folder",
+         Self::SafeRestart => "Restart Without Plugins",
       }
    }
 
@@ -121,6 +127,13 @@ impl TrayAction {
          Self::CheckUpdates => {
             if let Some(check) = &config.on_check_updates {
                check();
+            }
+         },
+         Self::SafeRestart => {
+            if let Some(restart) = config.on_safe_restart.clone() {
+               // Restarting exits the process, so it runs off the menu's
+               // thread.
+               std::thread::spawn(move || restart());
             }
          },
          Self::CopyUrl => {
@@ -394,7 +407,7 @@ mod tests {
    #[test]
    fn tray_menu_lists_every_action_once() {
       let actions = TrayAction::MENU.iter().flatten().collect::<Vec<_>>();
-      assert_eq!(actions.len(), 5);
+      assert_eq!(actions.len(), 6);
       for (at, action) in actions.iter().enumerate() {
          assert!(!actions[at + 1..].contains(action));
          assert_ne!(action.label(), "");
