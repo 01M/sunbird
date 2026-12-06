@@ -572,3 +572,7 @@ Locked GNU dev-fast compilation 1m 55s; 11/11 tests passed, 0 failed, 119 filter
 ### Incoming name anchor static report (cdcf45a)
 
 Exact-reference search exited 0; attached 24-line, 1665-byte report read locally. Six literal occurrences, nine code references, six function roots; two direct-reference owners selected for bounded classification. No reducer or merge verdict. Next script authored, execution pending. No runtime changes.
+
+### Direct incoming event filter capture (04f6e4a)
+
+Local attachment comparison: 296 report lines, 14865 bytes, exactly match console 23–318. Two complete bodies, 1229 bytes/285 instructions. Both filter accepted names and call distinct success-path targets b4cf660 and 991f60. No direct volume operation or proven reducer/merge. Next one bounded two-target capture authored, not run; no runtime change.
