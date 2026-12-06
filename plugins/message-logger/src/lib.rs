@@ -261,7 +261,7 @@ fn excluded(
    guild: Option<u64>,
    bot: Option<bool>,
 ) -> bool {
-   (options.ignore_bots && bot != Some(false))
+   (options.ignore_bots && bot == Some(true))
       || excluded_id(&options.ignore_users, author)
       || excluded_id(&options.ignore_channels, channel)
       || excluded_id(&options.ignore_guilds, guild)
@@ -552,8 +552,7 @@ fn bind(id: Option<u64>) {
             author.get("id")?.unsigned()?;
             Some(author.get("bot").and_then(|flag| flag.boolean()).unwrap_or(false))
          });
-         // Keep legacy rows in memory so a later fetch can establish the author type.
-         if excluded(&options, row.author, row.channel, row.guild, bot.or(Some(false))) {
+         if excluded(&options, row.author, row.channel, row.guild, bot) {
             continue;
          }
          let message = row.message.filter(|_| {
@@ -640,7 +639,7 @@ fn mark_deleted(id: u64, channel: Option<u64>, guild: Option<u64>) -> bool {
                guild.or(entry.guild),
             )
          },
-         None if desktop => (None, Some(false), channel, guild),
+         None if desktop => (None, None, channel, guild),
          _ => return None,
       };
       if own(&options, author, state.account) || excluded(&options, author, channel, guild, bot) {
@@ -804,7 +803,7 @@ struct MessageLogger;
 #[sunbird_sdk::plugin(
    grants: [rewrite, discord_write],
    description: "Keeps deleted messages and edit history",
-   version: "0.4.6",
+   version: "0.4.7",
    author: "amaanq",
    tags: Hook,
    settings: Options,
