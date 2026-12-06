@@ -738,7 +738,7 @@ fn on_mouse_down(
                      && usize::from(phase) == tested.number()
                })
          },
-         Native::Arm64(Insn::Cbz { rt, .. }) => rt == phase,
+         Native::Arm64(Insn::Cbz { rt, .. } | Insn::Tbz { rt, bit: 0, .. }) => rt == phase,
          _ => false,
       }
    };
