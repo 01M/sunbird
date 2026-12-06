@@ -476,3 +476,19 @@ proposed rule subset, not the operator's entire local working tree. No native
 experiment or audio code changed. Actual workspace Cargo.lock capture and
 the two route / four shape standalone Rust tests remain pending; the review
 environment has no Rust toolchain.
+
+### Maintenance completion: Windows results (d4f3b34)
+
+Operator successfully pulled the maintenance commit and ran both standalone
+Rust suites: routes 2/2, shape 4/4, no failures or ignored tests. The standalone
+shape compile produced one dead_code warning for Error::label, used by the
+full plugin. Git status listed only the nested diagnostic Cargo.lock in the
+diagnostic directory. The supplied Cargo-generated lockfile was parsed as
+TOML v4, 41 distinct packages (38 crates.io dependencies and three local
+crates), with all dependency names resolved within the lockfile and registry
+checksum strings structurally valid. No dependency update or regeneration:
+the original 9393-byte file is tracked, SHA-256
+b6a2741815d868ec72c150d18fed6df33d0660db125043c624993a75ebc383fe.
+This is structural validation, not a registry checksum audit or a fresh
+cargo metadata --locked / WASM build. Repository maintenance complete for
+the agreed scope; next action remains N2.5. No runtime source changes.

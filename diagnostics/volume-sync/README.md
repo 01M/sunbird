@@ -27,11 +27,11 @@ cargo +stable-x86_64-pc-windows-gnu run --profile dev-fast -p plugin-pack -- dia
 
 If CARGO_TARGET_DIR is set, ensure it is an absolute path, or clear it
 before packing. The nested workspace's target and out directories remain
-local-only. Its actual Cargo-generated Cargo.lock is intended to be tracked;
-the initial capture from the already built Windows workspace is pending.
-Do not hand-construct the lockfile or update dependencies for this maintenance
-step. Once captured, verify it with cargo metadata --locked; plugin-pack itself
-does not pass --locked to its nested build. Install diagnostics/volume-sync/out/volume-sync-probe.wasm from
+local-only. Its actual Cargo-generated Cargo.lock is tracked, captured from the operator's
+previously built v0.1.1 Windows workspace. Do not hand-construct or casually
+update it. Use cargo metadata --locked from the nested workspace before a
+future build; plugin-pack itself does not pass --locked to its nested build.
+Locked Cargo resolution has not yet been rerun. Install diagnostics/volume-sync/out/volume-sync-probe.wasm from
 file in regular Sunbird 0.6.9 or later and enable it. Use a stock audio path
 (no experimental volume injector or other volume mods).
 
@@ -60,9 +60,8 @@ Version 0.1.0 compiled and ran; both Gateway subscriptions were unavailable,
 and two stock volume changes correlated with PATCH HTTP 200 callbacks.
 Version 0.1.1 installed and ran; four HTTP 200 PATCH responses had shape=ok,
 field 16 present, and both maps. See [test results](../../docs/volume-booster/TEST_RESULTS.md#n2-synchronization-diagnostics-2026-12-06).
-No new live run is currently required. Standalone route/shape Rust test execution
-has not been reported; the separate synthetic wire fixture validator passed
-11/11 groups. No outgoing body, native merge or persistence verdict.
+No new live run is currently required. Standalone route/shape Rust tests passed 2/2 and 4/4 on Windows; the
+separate synthetic wire fixture validator passed 11/11 groups. No outgoing body, native merge or persistence verdict.
 
 ## N2.5 response-shape trial (completed; reproduction only)
 
@@ -74,7 +73,7 @@ user/stream wire entry counts plus counts with an explicit volume field; no
 values or IDs. Zero counts, missing settings, or a skipped shape are not proof
 of missing native state. No outgoing body or incoming merge is observed.
 
-Optional offline shape tests (no SDK dependencies):
+Offline shape tests (no SDK dependencies; passed on Windows):
 
 ```powershell
 $test = Join-Path $env:TEMP "volume-sync-shape-tests.exe"
@@ -85,10 +84,9 @@ if ($LASTEXITCODE -eq 0) { & $test }
 
 ## Offline maintenance checks
 
-Run the two standalone route tests and four standalone shape tests from the
-repository root using the existing stable Windows GNU rustc, without running
-Phoenix. Use a unique temporary executable for each suite and stop on compile
-or test failure. Capture the actual existing workspace Cargo.lock (not the
-repository-root or plugins lockfile). If missing, report that rather than
-silently replacing the previously built dependency set. These checks do not
-require a new diagnostic WASM build or a voice participant.
+Both standalone suites passed on Windows at d4f3b34. The actual nested
+workspace Cargo.lock is captured (41 packages, including three local crates).
+The standalone shape suite emits one expected dead_code warning for Error::label,
+which is used by the full WASM plugin. No change to the working code required.
+For regression runs use unique temporary executables and stop on compile or
+test failure. No new WASM build or voice participant is needed.

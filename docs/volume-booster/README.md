@@ -24,7 +24,7 @@ Experimental native per-user and eventual per-stream volume extension for Discor
 | REST sync | Stock participant change and restoration correlated with PATCH settings-proto/1 HTTP 200. |
 | Response schema | Probe v0.1.1: four successful responses with audio field 16 and both user/stream maps; operator also tested stream volume. No values/keys decoded. |
 | Gateway | Both relevant subscriptions returned not-in-this-build. Native incoming merge not established. |
-| Offline fixtures | 11/11 synthetic wire fixture groups checked; four Rust shape tests added but not reported run. Not a production codec. |
+| Offline fixtures | 11/11 synthetic wire fixture groups checked; standalone Rust route/shape tests passed 2/2 and 4/4. Not a production codec. Diagnostic Cargo.lock captured from the tested workspace. |
 | Product readiness | Outbound containment, native persistence, lifecycle and actual stream amplification unproven. N3 blocked. |
 
 **Next: N2.5**, identify the native serialization/merge boundary using the already captured getter, receiver, deferred task and route preparation evidence. See [current execution order](IMPLEMENTATION_PLAN.md#current-execution-order). No repeat of completed cache, route or response-shape experiments unless a new discriminator justifies it. No above-stock live writes or separate storage implementation while N2 is open.
