@@ -1,6 +1,6 @@
 # VB-N26-03: Verify settings interception capabilities
 
-State: READY. Planning base: 5205c84. One writer, research branch.
+State: REVIEW. Planning base: 5205c84. One writer, research branch.
 Read root and research AGENTS.md, STATUS.md, IMPLEMENTATION_PLAN.md (N2/N3),
 and [independent review](INDEPENDENT_REVIEW_2026-12-06.md).
 Previous accepted [VB-N25-01 handoff](https://github.com/01M/sunbird/blob/5205c846f9e5c1ca12b5adc0690bec91321999ac/docs/volume-booster/TASK.md).
@@ -101,3 +101,54 @@ At 5205c84:
   creating a new notebook. Commit focused documentation, push only to
   the research branch, stop. N2 open, N3 blocked; no product implementation
   or upstream submission authorized.
+
+## Execution handoff, 2026-12-06
+
+Execution HEAD `87ffbec97726a4700b381bee55936b3462673f04`. The clean
+`experiment/volume-booster` branch fast-forwarded from `eb1c7b9` via
+`git pull --ff-only fork experiment/volume-booster` (exit 0, GitHub fork
+`01M/sunbird`). Windows x86-64, GNU stable, dev-fast, stock flags. No
+inherited `SUNBIRD_VOLUME_*` environment entries.
+
+- STATIC: `Get-FileHash` matched Phoenix 2498 before and after the checks.
+  Explicit path `%USERPROFILE%\AppData\Local\DiscordPhoenix\app\Discord.exe`,
+  SHA-256 `30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898`.
+- TESTED (workflow): `pwsh -NoProfile -File scripts/volume-lab.ps1 status -ReferenceExe <explicit path above>`
+  exited 0, found all required tools and accepted the existing stock target
+  marker. `pwsh -NoProfile -File scripts/volume-lab.ps1 test -ReuseTarget`
+  exited 101 during locked offline dependency resolution. Cargo could not
+  check out `sunhook-sys` at pinned revision `76bcec8a` offline. Zero
+  tests executed. The dependent `build -ReuseTarget` was skipped. Existing
+  `target-volume-lab/x86_64-pc-windows-gnu/dev-fast/phoenix.dll` and
+  `phoenix-inject.exe` are pre-existing, with no current build hashes or provenance.
+- UNVERIFIED (current static coverage): no compatible dump with established
+  scanner provenance was available. One
+  `cargo +stable-x86_64-pc-windows-gnu build --locked --offline --profile dev-fast --target x86_64-pc-windows-gnu --target-dir target-volume-lab -p sigscan`
+  exited 101 on the same pin. No scanner ran. Registry parse, total, READY,
+  both incoming entries, MESSAGE_CREATE control and HTTP send/poll locators
+  therefore have no current static result. No dependency fetch or alternate scan.
+
+## Capability decision
+
+The source reviewed above is unchanged between the planning and execution
+revisions in the relevant crates and FakeNitro. Historical LIVE observations
+retain their original provenance in [the native trace](NATIVE_STATE_TRACE.md)
+and [test results](TEST_RESULTS.md).
+
+| Edge | Evidence and reusable capability | Missing edge / decision impact |
+| --- | --- | --- |
+| Outgoing final body | SOURCE: existing request observation/replacement and host-owned Drop path. LIVE (historical): stock settings-proto/1 PATCH and two pre-verdict forms. TESTED (historical, synthetic): final-body model and recording sink. | Native ownership, cleanup and complete export coverage are UNVERIFIED. Existing generic hooks can pass the original and cannot serve as the fail-closed guard. |
+| GET/PATCH response | SOURCE: FakeNitro precedent and buffered/streamed transport hooks. LIVE (historical): stock PATCH HTTP 200 and response shapes. | Current send/poll resolution and native application of rewritten volume are UNVERIFIED. Replacement requires working poll hooks and body consumption, with original-response fallback on timeout. Reuse is conditional. |
+| READY | SOURCE: two conditional native paths. LIVE (historical): READY observed. | Current registry/locator coverage and delivery of a rewritten volume value through both paths are UNVERIFIED. Reuse for startup only, with no persistence or full incoming coverage inferred. |
+| USER_SETTINGS_PROTO_UPDATE | SOURCE: ordinary WASM subscribe and intercept share registry lookup. LIVE (historical, operator evidence): registration returned NotInThisBuild and native observer callbacks saw the event name. | The missing WASM pre-reducer entry on the historically tested setup blocks reuse there. Current membership and native state application are UNVERIFIED. Observer fan-out does not provide rewrite coverage. |
+| AUDIO_SETTINGS_UPDATE | SOURCE: same lookup requirement. STATIC (historical): native name reference. LIVE (historical, operator evidence): registration returned NotInThisBuild, native delivery unestablished. | The same WASM capability is missing on the historically tested setup. Current membership, delivery and native application are UNVERIFIED. |
+
+The reusable response and READY paths cover only part of Native First.
+Current-source static verification is blocked, and historical registration
+failures give no basis for treating ordinary WASM interception as complete.
+At most one subsequent discriminator is justified: once the exact pinned
+dependency is available offline, run the current-source default sigscan
+dump against the same fingerprint and check only the listed entries and
+transport indications. Continued absence would rule out ordinary WASM for
+the missing entries on 2498; presence would establish a candidate for
+registration only. No new task is started. N2 remains open and N3 blocked.
