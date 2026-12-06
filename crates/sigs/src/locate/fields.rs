@@ -601,7 +601,9 @@ fn pick_set_value(
       }
    };
    let tail = |func: usize, flat: bool| -> Option<(Vec<Step>, usize)> {
-      let most = if flat { 0x40 } else { 0x20 };
+      // An `Arc` decrement through an outline-atomics helper needs a frame,
+      // 0x44 bytes.
+      let most = if flat { 0x60 } else { 0x20 };
       let func = ix.func(func).ok().filter(|func| func.size() <= most)?;
       let steps = if flat { func.flat_steps() } else { func.steps() };
       let target = steps.iter().find_map(|step| {
