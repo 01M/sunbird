@@ -48,6 +48,8 @@ pub mod media_viewer;
 #[cfg(desktop_locators)]
 pub mod message;
 #[cfg(desktop_locators)]
+pub mod message_fade;
+#[cfg(desktop_locators)]
 pub mod modal;
 pub mod menu;
 #[cfg(desktop_locators)]
@@ -479,6 +481,14 @@ pub struct Locator {
    pub run:      for<'ix> fn(&'ix Index<'ix>) -> Found<String>,
 }
 
+#[cfg(desktop_locators)]
+const fn redraw_desktop(ix: &Index<'_>) -> bool {
+   use crate::index::Isa;
+   use phoenix_hook::image::Format;
+   matches!(ix.isa, Isa::X86_64 { .. })
+      || matches!((ix.isa, ix.image.format), (Isa::Aarch64, Format::MachO))
+}
+
 pub const LOCATORS: &[Locator] = &[
    Locator {
       name:     "access gate",
@@ -649,6 +659,19 @@ pub const LOCATORS: &[Locator] = &[
       families: DESKTOP,
       run:      |ix| menu::message_context_menu(ix).map(|menu| format!("{menu:x?}")),
    },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "target context menus",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.isa == crate::index::Isa::Aarch64 {
+            Ok("arm64 not supported yet".to_owned())
+         } else {
+            let item = menu::message_context_menu(ix)?.layout.size;
+            menu::target_menus(ix, item).map(|menus| format!("{menus:x?}"))
+         }
+      },
+   },
    Locator {
       name:     "menu submenu",
       families: DESKTOP,
@@ -781,6 +804,18 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "message fade",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.isa == crate::index::Isa::Aarch64 {
+            Ok("arm64 not supported yet".to_owned())
+         } else {
+            message_fade::message_fade(ix).map(|found| format!("{found:x?}"))
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "mouse move",
       families: DESKTOP,
       run:      |ix| {
@@ -801,6 +836,22 @@ pub const LOCATORS: &[Locator] = &[
             Ok("arm64 not supported yet".to_owned())
          } else {
             selectable::selectable(ix).map(|found| format!("{found:x?}"))
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "GPUI shortcuts",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.image.format == phoenix_hook::image::Format::MachO
+            || matches!(ix.isa, crate::index::Isa::X86_64 { .. })
+         {
+            gpui::keystroke_dispatch(ix).map(|(dispatch, drop)| {
+               format!("dispatch {dispatch:#x}, drop {drop:#x}")
+            })
+         } else {
+            Ok("legacy shortcuts on this platform".to_owned())
          }
       },
    },
@@ -933,6 +984,44 @@ pub const LOCATORS: &[Locator] = &[
       name:     "animation frame",
       families: DESKTOP,
       run:      |ix| modal::animation_frame(ix).map(|func| format!("{func:#x}")),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "GPUI view notify",
+      families: DESKTOP,
+      run:      |ix| {
+         if redraw_desktop(ix) {
+            gpui::view_notify(ix).map(|found| format!("{found:x?}"))
+         } else {
+            Ok("unsupported desktop target".to_owned())
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "GPUI app borrow",
+      families: DESKTOP,
+      run:      |ix| {
+         if redraw_desktop(ix) {
+            gpui::app_borrow(ix).map(|found| format!("{found:x?}"))
+         } else {
+            Ok("unsupported desktop target".to_owned())
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "GPUI linux loop",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.image.format == phoenix_hook::image::Format::Elf
+            && matches!(ix.isa, crate::index::Isa::X86_64 { win64: false })
+         {
+            gpui::linux_event_loop(ix).map(|found| format!("{found:x?}"))
+         } else {
+            Ok("Linux x86-64 only".to_owned())
+         }
+      },
    },
    #[cfg(desktop_locators)]
    Locator {

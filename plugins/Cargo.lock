@@ -17,7 +17,7 @@ dependencies = [
 
 [[package]]
 name = "anonymise-file-names"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "sunbird-sdk",
 ]
@@ -271,7 +271,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "new-guild-settings"
+version = "0.1.0"
+dependencies = [
+ "sunbird-sdk",
+]
+
+[[package]]
 name = "no-accidental-calls"
+version = "0.1.0"
+dependencies = [
+ "sunbird-sdk",
+]
+
+[[package]]
+name = "no-animations"
 version = "0.1.0"
 dependencies = [
  "sunbird-sdk",
@@ -460,6 +474,13 @@ dependencies = [
 
 [[package]]
 name = "server-list-indicators"
+version = "1.0.0"
+dependencies = [
+ "sunbird-sdk",
+]
+
+[[package]]
+name = "session-notifier"
 version = "1.0.0"
 dependencies = [
  "sunbird-sdk",

@@ -107,6 +107,9 @@ names! {
       /// Wheel scrolling in the message and DM lists goes as far per line as in Settings,
       /// following Discord's zoom. Linux only.
       WheelLineHeight = "wheel-line-height",
+      /// New and deleted messages appear and disappear without fading.
+      /// x86-64 only.
+      NoAnimationMessageFade = "no-animation-message-fade",
    }
 }
 

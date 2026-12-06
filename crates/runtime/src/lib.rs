@@ -77,6 +77,7 @@ pub use platform::{
    Look,
    LookError,
    MenuEntry,
+   MenuTarget,
    MountSlot,
    Notice,
    PageEvent,
@@ -372,6 +373,9 @@ pub enum Control {
    },
    Number(f64),
    Button,
+   Notice {
+      danger: bool,
+   },
 }
 
 impl Control {
@@ -394,7 +398,12 @@ impl Control {
                .collect();
             Some(Chosen::List(next))
          },
-         Self::Switch(_) | Self::Text(_) | Self::Secret(_) | Self::Number(_) | Self::Button => None,
+         Self::Switch(_)
+         | Self::Text(_)
+         | Self::Secret(_)
+         | Self::Number(_)
+         | Self::Button
+         | Self::Notice { .. } => None,
       }
    }
 }
@@ -583,12 +592,25 @@ pub fn wasm_decorate_with(decorator: u64, id: u64) -> Option<Rendered> {
    wasm::decorations::render_one(decorator, id)
 }
 
-/// Whether wasm action `action` shows for `message`, the message's JSON as
-/// Phoenix cached it. Blocks on its plugin, so call it off Discord's UI
-/// threads.
+/// Whether wasm action `action` shows on `message`, and `None` when the
+/// plugin could not be asked: busy with an event of its own, or gone. Blocks.
 #[must_use]
-pub fn wasm_action_visible(action: u64, message: &str) -> bool {
-   wasm::actions::visible(action, message)
+pub fn wasm_action_asked(action: u64, message: &str) -> Option<bool> {
+   wasm::actions::asked(action, message)
+}
+
+/// Whether wasm menu row `action` shows on the thing the menu is on, and
+/// `None` when the plugin could not be asked. Blocks.
+#[must_use]
+pub fn wasm_menu_asked(action: u64, target: MenuTarget, id: u64) -> Option<bool> {
+   wasm::actions::menu_asked(action, target, id)
+}
+
+/// The rows of wasm menu row `action`'s submenu for the thing the menu is on,
+/// as the plugin labels them now. `None` when it could not be asked. Blocks.
+#[must_use]
+pub fn wasm_menu_children(action: u64, target: MenuTarget, id: u64) -> Option<Vec<ChoiceSpec>> {
+   wasm::actions::menu_children(action, target, id)
 }
 
 /// What a wasm plugin puts in the message box for a press on custom emoji
@@ -630,6 +652,12 @@ pub fn wasm_button_pressed(id: u64) {
 /// Runs wasm action `action` on `message`, or its submenu row `child`.
 pub fn wasm_action_press(action: u64, child: Option<u32>, message: &str) {
    wasm::actions::press(action, child, message);
+}
+
+/// Runs wasm menu row `action` on the thing the menu is on, or its submenu
+/// row `child`.
+pub fn wasm_menu_press(action: u64, child: Option<u32>, target: MenuTarget, id: u64) {
+   wasm::actions::menu_press(action, child, target, id);
 }
 
 /// Redraws the platform's settings pages.

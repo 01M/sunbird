@@ -31,6 +31,8 @@ mod forward;
 mod gateway_send;
 mod gif_picker;
 mod gpui;
+#[cfg(any(x86_desktop, target_os = "macos"))]
+mod gpui_shortcuts;
 mod gpui_font;
 mod gpui_theme;
 mod headers;
@@ -43,6 +45,8 @@ mod looks;
 pub mod mana_theme;
 mod members;
 mod message;
+#[cfg(x86_desktop)]
+mod message_fade;
 mod modal;
 mod notices;
 mod observers;
@@ -51,6 +55,8 @@ mod os;
 mod reactions;
 mod ready;
 mod recovery;
+#[cfg(any(x86_desktop, target_os = "macos"))]
+mod redraw;
 #[cfg(windows)]
 mod restart;
 mod roles;
@@ -358,7 +364,11 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("staff", || staff::prepare(&ix));
    #[cfg(windows)]
    modal::install_redraw(&ix);
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   feature("targeted_redraw", || redraw::install(&image, &ix));
    modal::install(&image, &ix);
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   feature("gpui_shortcuts", || gpui_shortcuts::install(&image, &ix));
    feature("modal_dismiss", || modal::install_dismiss(&ix));
    if X86_CODE {
       selectable::install(&ix);
@@ -410,6 +420,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("volume_boost_test", || volume_boost::install(&image));
    #[cfg(target_os = "linux")]
    feature("wheel", || wheel::install(&image, &ix));
+   #[cfg(x86_desktop)]
+   feature("message_fade", || message_fade::install(&image, &ix));
    feature("call_buttons", || call_buttons::install(&image, &ix));
    feature("call_idle_dm", || call_idle::install_dm(&image, &ix));
    feature("call_idle_afk", || call_idle::install_guild_afk(&image, &ix));
@@ -785,13 +797,9 @@ impl Platform for Desktop {
       }
    }
 
-   fn add_shortcut(&self, id: u64, shortcut: ShortcutSpec) -> Result<(), UiRefusal> {
-      shortcuts::hold_wasm(id, phoenix_ui_desktop::Shortcut {
-         key:   shortcut.key,
-         ctrl:  shortcut.ctrl,
-         shift: shortcut.shift,
-         alt:   shortcut.alt,
-      });
+   fn add_shortcut(&self, id: u64, mut shortcut: ShortcutSpec) -> Result<(), UiRefusal> {
+      shortcut.key = shortcuts::key_name(&shortcut.key).ok_or(UiRefusal::NotFoundInThisBuild)?;
+      shortcuts::hold_wasm(id, shortcut);
       Ok(())
    }
 
@@ -893,11 +901,14 @@ impl Platform for Desktop {
          Tweak::SpotifyKeepActivityWhenIdle => Hold::Spotify(spotify::Tweak::IdleActivity),
          Tweak::UnlockStreamQuality => Hold::StreamQuality,
          Tweak::WheelLineHeight if cfg!(target_os = "linux") => Hold::WheelLineHeight,
+         Tweak::NoAnimationMessageFade if cfg!(x86_desktop) => Hold::NoMessageFade,
          Tweak::QuickReactions(count) if (1..=reactions::MOST).contains(&count) => {
             Hold::QuickReactions(count)
          },
          Tweak::QuickReactions(_) => return Err(UiRefusal::Failed),
-         Tweak::NoHaptics | Tweak::WheelLineHeight => return Err(UiRefusal::NotOnThisPlatform),
+         Tweak::NoHaptics | Tweak::WheelLineHeight | Tweak::NoAnimationMessageFade => {
+            return Err(UiRefusal::NotOnThisPlatform);
+         },
       };
       holds::take(plugin, hold)
          .map(Holding::Tweak)
@@ -1113,7 +1124,7 @@ impl Platform for Desktop {
    }
 
    fn refresh(&self) {
-      modal::force_redraw();
+      settings::refresh();
    }
 
    fn toast(&self, message: &str) {
@@ -1330,14 +1341,18 @@ impl Platform for Desktop {
             failed.join(", ")
          )
       };
-      vec![
+      let mut info = vec![
          ("System", format!("{} ({})", Os::system(), std::env::consts::ARCH)),
          (
             "Discord",
             discord_version::installed().unwrap_or_else(|| "unknown".to_owned()),
          ),
          ("Patches", patches),
-      ]
+      ];
+      if config::load().developer_mode {
+         info.push(("Sunbird developer mode", "on".to_owned()));
+      }
+      info
    }
 
    fn choose(
@@ -1366,8 +1381,12 @@ impl Platform for Desktop {
       Ok(u32::try_from(picked).ok())
    }
 
-   fn action_added(&self, action: &WasmAction) {
+   fn action_added(&self, action: &WasmAction) -> Result<(), UiRefusal> {
+      if !context_menu::supports(action.target) {
+         return Err(UiRefusal::NotOnThisPlatform);
+      }
       context_menu::wasm_added(action);
+      Ok(())
    }
 
    fn action_removed(&self, action: &WasmAction) {
@@ -1638,14 +1657,52 @@ fn macos_loader_path() -> Option<PathBuf> {
 
 // Only record successful in-app installs. The launcher's version file can
 // disagree with the loader on disk after a failed replacement.
-static INSTALLED_UPDATE: Mutex<Option<String>> = Mutex::new(None);
+static INSTALLED_UPDATE: Mutex<Option<InstalledUpdate>> = Mutex::new(None);
+
+struct InstalledUpdate {
+   version: String,
+   staged:  Option<phoenix_runtime::update::Update>,
+}
+
+impl InstalledUpdate {
+   fn ready_for(&self, update: &phoenix_runtime::update::Update) -> bool {
+      self.staged.as_ref().is_some_and(|staged| {
+         staged.loader == update.loader
+            && update.plugin_crcs.iter().all(|(name, crc)| {
+               staged.plugin_crcs.get(name) == Some(crc)
+                  && staged.wasm.contains(name) == update.wasm.contains(name)
+            })
+      })
+   }
+}
 
 fn loader_is_installed(version: &str) -> bool {
    INSTALLED_UPDATE
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .as_deref()
-      .is_some_and(|installed| installed >= version)
+      .as_ref()
+      .is_some_and(|installed| installed.version.as_str() >= version)
+}
+
+fn update_is_staged(update: &phoenix_runtime::update::Update) -> bool {
+   INSTALLED_UPDATE
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_ref()
+      .is_some_and(|installed| installed.ready_for(update))
+}
+
+fn restart_after_update() {
+   let Some(slot) = phoenix_runtime::update::begin("Restarting Sunbird...") else {
+      return;
+   };
+   std::thread::spawn(move || {
+      if let Err(err) = recovery::restart() {
+         let msg = format!("Couldn't restart Sunbird: {err}");
+         slot.finish(Some(msg.clone()));
+         phoenix_ui_desktop::toast(&msg);
+      }
+   });
 }
 
 fn install_update(
@@ -1655,17 +1712,41 @@ fn install_update(
 ) -> Result<String, String> {
    use phoenix_runtime::update;
 
-   slot.step(format!("Downloading Sunbird {version}..."));
+   let ready = format!("Updated to Sunbird {version}. Restart Sunbird to apply.");
+   if update_is_staged(update) {
+      return Ok(ready);
+   }
    if !loader_is_installed(version) {
+      slot.step(format!("Downloading Sunbird {version}..."));
       recovery::install_loader(version, update)?;
       *INSTALLED_UPDATE
          .lock()
-         .unwrap_or_else(PoisonError::into_inner) = Some(version.to_owned());
+         .unwrap_or_else(PoisonError::into_inner) = Some(InstalledUpdate {
+         version: version.to_owned(),
+         staged:  None,
+      });
    }
 
+   slot.step("Staging plugin updates...");
+   // Staging replaces the previous batch, so its record is no longer valid
+   // even if the new batch fails partway through.
+   if let Some(installed) = INSTALLED_UPDATE
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_mut()
+   {
+      installed.staged = None;
+   }
    let failed_plugins = update::stage_plugins(version, update);
    Ok(if failed_plugins.is_empty() {
-      format!("Updated to Sunbird {version}. Restart Sunbird to apply.")
+      if let Some(installed) = INSTALLED_UPDATE
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner)
+         .as_mut()
+      {
+         installed.staged = Some(update.clone());
+      }
+      ready
    } else {
       format!(
          "Updated loader to Sunbird {version}, but failed to stage {} plugin(s) ({}). Restart \

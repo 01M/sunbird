@@ -36,7 +36,7 @@ use crate::{
    accessories::{
       self,
       RenderedAccessory,
-      invalidate_discord_windows,
+      redraw,
    },
    cache::BoundedCache,
    members::{
@@ -428,7 +428,7 @@ fn resolver() -> &'static mpsc::Sender<u64> {
                   .is_ok_and(|mut map| map.replace_at(message_id, revision, author).is_some());
                // Queues the decorations, or redraws with ones already known.
                if stored && HEADERS.lookup(author).is_some() {
-                  invalidate_discord_windows();
+                  redraw();
                }
             }
          });

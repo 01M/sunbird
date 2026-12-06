@@ -306,7 +306,7 @@ unsafe fn element_press(
          && let Some(action) = lookup_action((data as u64).wrapping_sub(1))
       {
          run(action, window.cast_mut().cast(), app.cast());
-         crate::modal::force_redraw();
+         crate::settings::refresh();
       }
    });
 }
@@ -426,6 +426,8 @@ struct UiState {
    filter_open:         bool,
    catalog_filter:      Option<CatalogGroup>,
    catalog_filter_open: bool,
+   #[cfg(windows)]
+   manifest_open:       bool,
 }
 
 /// The catalog's plugins by desktop support.
@@ -444,6 +446,8 @@ impl Default for UiState {
          filter_open:         false,
          catalog_filter:      None,
          catalog_filter_open: false,
+         #[cfg(windows)]
+         manifest_open:       false,
       }
    }
 }
@@ -459,12 +463,14 @@ enum Action {
    ToggleCatalogFilterMenu,
    OpenPlugin(String),
    ToggleStaff,
+   ToggleDeveloperMode,
    SetStartupSetting(fn(&mut crate::config::LauncherConfig, bool)),
    ReloadAll,
    OpenDevTools,
    JoinServer,
    CheckUpdates,
    ApplyUpdates,
+   RestartSunbird,
    #[cfg(windows)]
    DiscordUpdate(DiscordStep),
    RefreshCatalog,
@@ -486,6 +492,11 @@ enum DiscordStep {
    Download,
    Cancel,
    Restart,
+   RefreshManifests,
+   SelectManifest(usize),
+   ToggleManifestMenu,
+   InstallSelected,
+   CustomManifest,
 }
 
 static ACTIONS: LazyLock<Mutex<Vec<Action>>> = LazyLock::new(|| Mutex::new(Vec::new()));
@@ -525,6 +536,16 @@ unsafe fn switch_callback(
       };
       match action {
          Action::ToggleStaff => phoenix_runtime::set_staff_enabled(on),
+         Action::ToggleDeveloperMode => {
+            if on {
+               confirm_developer_mode();
+            } else {
+               crate::config::update(|config| config.developer_mode = false);
+               std::thread::spawn(crate::config::save_or_report);
+               log::info!("sunbird developer mode disabled");
+            }
+            crate::settings::refresh();
+         },
          Action::SetStartupSetting(set) => {
             crate::config::update(|config| set(config, on));
             // The login entry is the registry or a file, so it is written off
@@ -617,16 +638,9 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
          },
          Action::CheckUpdates => update::check_now(),
          Action::ApplyUpdates => update::apply(),
+         Action::RestartSunbird => crate::restart_after_update(),
          #[cfg(windows)]
-         Action::DiscordUpdate(step) => {
-            use crate::discord_update as discord;
-            match step {
-               DiscordStep::Check => discord::check(),
-               DiscordStep::Download => discord::download(),
-               DiscordStep::Cancel => discord::cancel(),
-               DiscordStep::Restart => discord::restart(),
-            }
-         },
+         Action::DiscordUpdate(step) => run_discord_step(step),
          Action::RefreshCatalog => update::fetch_catalog(),
          Action::EditPluginCode(name) => {
             let Some(source) = phoenix_runtime::source(&name) else {
@@ -647,7 +661,7 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
                   Ok(installed) => {
                      log::info!("sunbird settings: {installed} from {file_name}");
                      phoenix_ui_desktop::toast(&installed.to_string());
-                     crate::modal::force_redraw();
+                     crate::settings::refresh();
                   },
                   Err(err) => {
                      log::warn!("sunbird settings: install file {file_name}: {err}");
@@ -2551,11 +2565,16 @@ fn render_header(b: &Builder, total: usize, enabled: usize) -> RawDiv {
          shown = true;
       }
    }
-   let waiting = update::found().is_some_and(|found| {
-      found.loader.is_some() || !found.plugins.is_empty()
-   });
-   if waiting
-      && let Some(chip) = b.chip("Update available", positive, 0.16)
+   if let Some(found) = update::found()
+      && let Some(chip) = b.chip(
+         if crate::update_is_staged(&found) {
+            "Restart to apply"
+         } else {
+            "Update available"
+         },
+         positive,
+         0.16,
+      )
    {
       chips = b.push_div(chips, chip);
       shown = true;
@@ -3083,6 +3102,12 @@ fn refresh_plugin_page(name: &str) {
    if let (Some(id), Some(spec)) = (plugin_page_id(name), plugin_page(name)) {
       crate::modal::replace_page(id, spec);
    }
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   crate::redraw::invalidate_or_fallback(&[
+      crate::redraw::Target::Settings,
+      crate::redraw::Target::Overlays,
+   ]);
+   #[cfg(not(any(x86_desktop, target_os = "macos")))]
    crate::modal::force_redraw();
 }
 
@@ -3245,6 +3270,13 @@ fn setting_section(plugin: &str, setting: &phoenix_runtime::Setting) -> ModalSec
             buttons: vec![page_button(&setting.title, false, move || {
                phoenix_runtime::press(&plugin, &key);
             })],
+         }
+      },
+      Control::Notice { danger } => {
+         ModalSection::Notice {
+            title:  setting.title.clone(),
+            text:   setting.description.clone().unwrap_or_default(),
+            danger: *danger,
          }
       },
       Control::Text(value) => {
@@ -3439,6 +3471,20 @@ fn developer_card(b: &Builder) -> RawDiv {
    dev_card = b.push_div(dev_card, b.divider());
    dev_card = b.push_div(
       dev_card,
+      b.switch_row(
+         "sunbird-developer-mode",
+         "Developer Mode",
+         Some(
+            "Unlock unsupported options such as installing any Windows Discord build from \
+             manifests. You will not receive support while this is enabled.",
+         ),
+         crate::config::load().developer_mode,
+         Action::ToggleDeveloperMode,
+      ),
+   );
+   dev_card = b.push_div(dev_card, b.divider());
+   dev_card = b.push_div(
+      dev_card,
       b.action_row(
          "sunbird-open-devtools",
          "Runtime Console & DevTools",
@@ -3548,9 +3594,243 @@ fn updates_card(b: &Builder) -> RawDiv {
    #[cfg(windows)]
    {
       upd_card = b.push_div(b.push_div(upd_card, b.divider()), discord_row(b));
+      if crate::config::load().developer_mode {
+         upd_card = b.push_div(b.push_div(upd_card, b.divider()), discord_manifest_row(b));
+      }
    }
    upd_card = b.push_div(b.push_div(upd_card, b.divider()), server_row(b));
    upd_card
+}
+
+/// Asks for explicit confirmation before enabling Sunbird Developer Mode.
+fn confirm_developer_mode() {
+   use crate::modal::{
+      ModalButton,
+      ModalSection,
+      PageModalSpec,
+   };
+
+   let page_id = Arc::new(OnceLock::<u64>::new());
+   let close_id = Arc::clone(&page_id);
+   let id = crate::modal::open_page(PageModalSpec {
+      title:    "Enable Sunbird Developer Mode?".to_owned(),
+      sections: vec![
+         ModalSection::Text {
+            title: Some("No support while enabled".to_owned()),
+            text:  "Developer Mode unlocks unsupported tools such as installing unverified or \
+                    older Discord builds from manifests. Builds installed this way can break \
+                    Sunbird patches or crash Discord.\n\nYou will not receive support while \
+                    Developer Mode is enabled."
+               .to_owned(),
+         },
+         ModalSection::Footer(vec![ModalButton {
+            label:    "Enable Developer Mode".to_owned(),
+            danger:   true,
+            primary:  false,
+            on_press: Arc::new(move || {
+               if let Some(&id) = close_id.get() {
+                  crate::modal::close_page(id);
+               }
+               crate::config::update(|config| config.developer_mode = true);
+               std::thread::spawn(crate::config::save_or_report);
+               log::warn!("sunbird developer mode enabled");
+               crate::settings::refresh();
+            }),
+         }]),
+      ],
+   });
+   let _ = page_id.set(id);
+}
+
+#[cfg(windows)]
+fn run_discord_step(step: DiscordStep) {
+   use crate::discord_update as discord;
+   match step {
+      DiscordStep::Check => discord::check(),
+      DiscordStep::Download => discord::download(),
+      DiscordStep::Cancel => discord::cancel(),
+      DiscordStep::Restart => discord::restart(),
+      DiscordStep::RefreshManifests => discord::refresh_manifests(),
+      DiscordStep::SelectManifest(index) => {
+         UI_STATE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .manifest_open = false;
+         discord::select_manifest(index);
+      },
+      DiscordStep::ToggleManifestMenu => {
+         let mut ui = UI_STATE.lock().unwrap_or_else(PoisonError::into_inner);
+         ui.manifest_open = !ui.manifest_open;
+         drop(ui);
+         crate::settings::refresh();
+      },
+      DiscordStep::InstallSelected => discord::install_selected_manifest(),
+      DiscordStep::CustomManifest => open_custom_manifest_prompt(),
+   }
+}
+
+/// Developer-mode inline select and controls to install any Windows Discord
+/// build from live manifests or a custom channel/version.
+#[cfg(windows)]
+fn discord_manifest_row(b: &Builder) -> RawDiv {
+   use crate::discord_update::{
+      self as discord,
+      ManifestState,
+   };
+
+   let state = discord::manifests();
+   if matches!(state, ManifestState::Unchecked) {
+      discord::refresh_manifests();
+   }
+   let busy = discord::busy();
+   let mut stack = b.v_stack(10.0);
+
+   match state {
+      ManifestState::Unchecked | ManifestState::Loading => {
+         b.push_div(
+            stack,
+            b.action_row(
+               "sunbird-discord-manifest-loading",
+               "Discord Manifest Builds",
+               "Fetching live Windows manifests (canary, development, ptb, stable) and Sunbird's \
+                pinned build...",
+               "Loading...",
+               BtnVariant::Secondary,
+               BtnSize::Medium,
+               Action::DiscordUpdate(DiscordStep::RefreshManifests),
+            ),
+         )
+      },
+      ManifestState::Loaded { catalog, selected } => {
+         let mut desc = "Developer Mode: select any Windows build from live manifests (including \
+                         downgrades and channel switches) or enter a custom channel and version."
+            .to_owned();
+         if !catalog.errors.is_empty() {
+            desc.push_str(" Unavailable: ");
+            desc.push_str(&catalog.errors.join("; "));
+            desc.push('.');
+         }
+         stack = b.push_div(stack, b.text_block("Discord Manifest Builds", &desc));
+         let actions = discord_manifest_actions(b, !catalog.entries.is_empty(), busy);
+         if catalog.entries.is_empty() {
+            return b.push_div(stack, actions);
+         }
+         discord_manifest_picker(b, stack, &catalog.entries, selected, actions)
+      },
+   }
+}
+
+#[cfg(windows)]
+fn discord_manifest_actions(b: &Builder, has_entries: bool, busy: bool) -> RawDiv {
+   let mut actions = b.h_row(8.0, true);
+   if has_entries {
+      let install_label = if busy { "Working..." } else { "Install" };
+      actions = b.push_button(
+         actions,
+         "sunbird-discord-manifest-install",
+         install_label,
+         BtnVariant::Primary,
+         BtnSize::Medium,
+         Action::DiscordUpdate(DiscordStep::InstallSelected),
+      );
+   }
+   actions = b.push_button(
+      actions,
+      "sunbird-discord-manifest-custom",
+      "Custom...",
+      BtnVariant::Secondary,
+      BtnSize::Medium,
+      Action::DiscordUpdate(DiscordStep::CustomManifest),
+   );
+   b.push_button(
+      actions,
+      "sunbird-discord-manifest-refresh",
+      "Refresh",
+      BtnVariant::Secondary,
+      BtnSize::Medium,
+      Action::DiscordUpdate(DiscordStep::RefreshManifests),
+   )
+}
+
+#[cfg(windows)]
+fn discord_manifest_picker(
+   b: &Builder,
+   mut stack: RawDiv,
+   entries: &[crate::discord_update::ManifestEntry],
+   selected: usize,
+   actions: RawDiv,
+) -> RawDiv {
+   let chosen = selected.min(entries.len().saturating_sub(1));
+   let names: Vec<&str> = entries.iter().map(|entry| entry.label.as_str()).collect();
+   let choose = register_action(Action::Choose(
+      (0..entries.len())
+         .map(|idx| Action::DiscordUpdate(DiscordStep::SelectManifest(idx)))
+         .collect(),
+   ));
+
+   let mut controls = b.h_row(12.0, true);
+   if b.sym.div_push_any.is_some()
+      && let Some(mut select) = native_select(
+         "sunbird-discord-manifest-select",
+         &names,
+         Some(chosen),
+         &raw const SELECT_FN_VTBL,
+         choose,
+      )
+   {
+      let mut wrap = b.raw_div();
+      b.style_div(&mut wrap, |s| s.length(s.at.size[0], fraction(0.55)));
+      if b.push_any(&mut wrap, &mut select) {
+         controls = b.push_div(controls, wrap);
+         controls = b.push_div(controls, actions);
+         return b.push_div(stack, controls);
+      }
+   }
+
+   let open = UI_STATE
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .manifest_open;
+   let labels: Vec<(&str, bool)> = names
+      .iter()
+      .enumerate()
+      .map(|(idx, &label)| (label, idx == chosen))
+      .collect();
+   let current_label = names.get(chosen).copied().unwrap_or("Select build");
+   let (picker, menu) = b.dropdown(current_label, open, &labels, false, |div, at| {
+      let action = at.map_or(
+         Action::DiscordUpdate(DiscordStep::ToggleManifestMenu),
+         |idx| Action::DiscordUpdate(DiscordStep::SelectManifest(idx)),
+      );
+      b.clickable(div, action)
+   });
+   controls = b.push_div(controls, picker);
+   controls = b.push_div(controls, actions);
+   stack = b.push_div(stack, controls);
+   if let Some(menu) = menu {
+      stack = b.push_div(stack, menu);
+   }
+   stack
+}
+
+#[cfg(windows)]
+fn open_custom_manifest_prompt() {
+   use crate::modal::Prompt;
+
+   if crate::discord_update::busy() {
+      phoenix_ui_desktop::toast("A Discord download is already in progress.");
+      return;
+   }
+   let known = crate::discord_update::known_manifests();
+   crate::modal::open_prompt(Prompt {
+      title:     "Channel & version (e.g. canary 2.0.100809 or development 2.0.1)".to_owned(),
+      on_submit: Arc::new(move |text| {
+         match crate::discord_update::parse_custom_manifest(&text, &known) {
+            Ok(entry) => crate::discord_update::install_manifest(entry),
+            Err(err) => phoenix_ui_desktop::toast(&err),
+         }
+      }),
+   });
 }
 
 /// Discord's own update: the pinned build, downloaded only on a press, with
@@ -3623,6 +3903,16 @@ fn updates_card_state() -> (String, &'static str, BtnVariant, Action) {
       );
    }
    if let Some(found) = update::found() {
+      if let Some(version) = &found.loader
+         && crate::update_is_staged(&found)
+      {
+         return (
+            format!("Sunbird {version} is ready. Restart to apply it."),
+            "Restart Sunbird",
+            BtnVariant::Primary,
+            Action::RestartSunbird,
+         );
+      }
       if !found.plugins.is_empty() {
          let desc = match &found.loader {
             Some(version) => {
@@ -3651,14 +3941,6 @@ fn updates_card_state() -> (String, &'static str, BtnVariant, Action) {
       }
       if let Some(version) = found.loader {
          if crate::recovery::installs_loader() {
-            if crate::loader_is_installed(&version) {
-               return (
-                  "Restart Sunbird to apply the installed update.".to_owned(),
-                  "Check for Updates",
-                  BtnVariant::Secondary,
-                  Action::CheckUpdates,
-               );
-            }
             return (
                status.unwrap_or_else(|| format!("Sunbird {version} is available.")),
                "Apply Updates",
@@ -3686,7 +3968,37 @@ fn updates_card_state() -> (String, &'static str, BtnVariant, Action) {
 
 #[cfg(test)]
 mod tests {
+   use std::collections::{BTreeMap, BTreeSet};
+
    use super::matches_query;
+
+   #[test]
+   fn staged_update_covers_only_the_same_release_and_plugin_contents() {
+      let mut update = phoenix_runtime::update::Update {
+         loader:      Some("1".to_owned()),
+         loader_crcs: BTreeMap::new(),
+         plugins:     vec!["example".to_owned()],
+         plugin_crcs: [("example".to_owned(), 42)].into(),
+         wasm:        BTreeSet::new(),
+      };
+      let mut installed = crate::InstalledUpdate {
+         version: "1".to_owned(),
+         staged:  None,
+      };
+      assert!(!installed.ready_for(&update));
+      installed.staged = Some(update.clone());
+      assert!(installed.ready_for(&update));
+      update.wasm.insert("example".to_owned());
+      assert!(!installed.ready_for(&update));
+      update.wasm.clear();
+      update.plugin_crcs.insert("example".to_owned(), 43);
+      assert!(!installed.ready_for(&update));
+      update.plugins.clear();
+      update.plugin_crcs.clear();
+      assert!(installed.ready_for(&update));
+      update.loader = Some("2".to_owned());
+      assert!(!installed.ready_for(&update));
+   }
 
    #[test]
    fn search_ignores_dashes_and_word_order() {

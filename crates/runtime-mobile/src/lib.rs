@@ -267,7 +267,8 @@ impl Platform for Mobile {
          | Tweak::SpotifyKeepPlayingInVoice
          | Tweak::SpotifyKeepActivityWhenIdle
          | Tweak::UnlockStreamQuality
-         | Tweak::WheelLineHeight => Err(UiRefusal::NotOnThisPlatform),
+         | Tweak::WheelLineHeight
+         | Tweak::NoAnimationMessageFade => Err(UiRefusal::NotOnThisPlatform),
       }
    }
 
@@ -473,8 +474,8 @@ impl Platform for Mobile {
       patches::wasm::choose(title, message, options)
    }
 
-   fn action_added(&self, action: &WasmAction) {
-      patches::wasm::action_added(action);
+   fn action_added(&self, action: &WasmAction) -> Result<(), UiRefusal> {
+      patches::wasm::action_added(action)
    }
 
    fn action_removed(&self, action: &WasmAction) {

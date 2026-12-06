@@ -10,6 +10,7 @@
 !AGENTS.md
 !Cargo.lock
 !Cargo.toml
+!CONTRIBUTING.md
 !README.md
 !flake.lock
 !flake.nix

@@ -7,6 +7,7 @@ use std::{
    ffi::c_void,
    path::Path,
    str::FromStr,
+   sync::Arc,
 };
 
 use phoenix_hook::image::Image;
@@ -136,6 +137,8 @@ pub enum Tweak {
    /// Wheel scrolling in the message and DM lists goes GPUI's line height per
    /// line, as Settings does, in place of a fixed 53/3 px. Linux only.
    WheelLineHeight,
+   /// New and deleted messages appear and disappear without fading.
+   NoAnimationMessageFade,
    /// The message hover bar shows this many quick reactions.
    QuickReactions(u8),
 }
@@ -164,6 +167,7 @@ impl FromStr for Tweak {
          "spotify-keep-activity-when-idle" => Self::SpotifyKeepActivityWhenIdle,
          "unlock-stream-quality" => Self::UnlockStreamQuality,
          "wheel-line-height" => Self::WheelLineHeight,
+         "no-animation-message-fade" => Self::NoAnimationMessageFade,
          _ => {
             let count = name.strip_prefix(QUICK_REACTIONS).ok_or(())?;
             return count.parse().map(Self::QuickReactions).map_err(drop);
@@ -249,10 +253,10 @@ pub struct WasmDecorator {
    pub title:      String,
 }
 
-/// A letter or digit key, `A`-`Z` or `0`-`9`, held with Ctrl or Alt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A GPUI key name held with Ctrl or Alt.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortcutSpec {
-   pub key:   u8,
+   pub key:   Arc<str>,
    pub ctrl:  bool,
    pub shift: bool,
    pub alt:   bool,
@@ -398,17 +402,34 @@ pub struct ChoiceSpec {
    pub danger: bool,
 }
 
-/// A wasm plugin's row in the message long-press menu.
+/// Which context menu a plugin's row belongs in. Every menu but the
+/// message one is Desktop only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuTarget {
+   /// The message menu, which every platform has.
+   Message,
+   /// A person, wherever one is right clicked.
+   User,
+   /// A channel in the server's channel list.
+   Channel,
+   /// A server in the server list.
+   Guild,
+}
+
+/// A wasm plugin's row in a context menu.
 #[derive(Clone, Debug)]
 pub struct WasmAction {
    pub id:          u64,
    pub plugin:      String,
    pub row:         ChoiceSpec,
    pub priority:    i32,
-   /// Shown only where [`crate::wasm_action_visible`] says so.
+   /// Shown only where [`crate::wasm_action_asked`] (or, for the other
+   /// menus, [`crate::wasm_menu_asked`]) answers `Some(true)`.
    pub conditional: bool,
    /// A submenu on Desktop.
    pub children:    Vec<ChoiceSpec>,
+   /// Which menu it sits in.
+   pub target:      MenuTarget,
 }
 
 /// Why a theme or font change did not happen.
@@ -750,7 +771,9 @@ pub trait Platform: Sync {
       Err(UiRefusal::NotOnThisPlatform)
    }
 
-   fn action_added(&self, _action: &WasmAction) {}
+   fn action_added(&self, _action: &WasmAction) -> Result<(), UiRefusal> {
+      Err(UiRefusal::NotOnThisPlatform)
+   }
 
    fn action_removed(&self, _action: &WasmAction) {}
 
