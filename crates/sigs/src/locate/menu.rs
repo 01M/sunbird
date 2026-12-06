@@ -499,20 +499,7 @@ fn separator_tag(ix: &Index<'_>, vec_push: &Func<'_>, layout: &MenuLayout) -> Op
 ///   [with_icon(icon)] -> [with_color(2)] -> push`, and each
 ///   `MenuItem::new::<F>` reaches an `Action` core a few small calls down.
 #[cfg(desktop_locators)]
-#[expect(clippy::too_many_lines, reason = "one pass per located part")]
 pub fn message_context_menu(ix: &Index<'_>) -> Found<MessageMenu> {
-   const HEAD: usize = 64;
-   const ANCHOR: usize = 40;
-   const CHECK: usize = 32;
-   const SMALL: usize = 0x400;
-   const DEPTH: usize = 3;
-   let input = ix.isa.slot_arg(0).ok_or("ISA has no input register")?;
-   let (Some(first), Some(second)) = (ix.isa.arg(0), ix.isa.arg(1)) else {
-      return Err("ISA has no argument registers".to_owned());
-   };
-   let (Some(value), Some(len)) = (ix.isa.slot_arg(1), ix.isa.slot_arg(2)) else {
-      return Err("ISA has no setter argument registers".to_owned());
-   };
    let sites = ix
       .text(b"MessageContextMenu")
       .into_iter()
@@ -526,7 +513,45 @@ pub fn message_context_menu(ix: &Index<'_>) -> Found<MessageMenu> {
       .collect::<Vec<_>>();
    builders.sort_unstable();
    builders.dedup();
-   let build = ix.func(one("MessageContextMenu builder", &builders)?)?;
+   // 2.0.3 also loads the name from enum name tables, whose functions decode
+   // no menu, so the builder is the one candidate that decodes.
+   let menus = builders
+      .iter()
+      .filter_map(|&build| menu_from(ix, ix.func(build).ok()?, &sites).ok())
+      .collect::<Vec<_>>();
+   match <[MessageMenu; 1]>::try_from(menus) {
+      Ok([menu]) => Ok(menu),
+      Err(menus) if menus.is_empty() => {
+         menu_from(
+            ix,
+            ix.func(one("MessageContextMenu builder", &builders)?)?,
+            &sites,
+         )
+      },
+      Err(menus) => {
+         Err(format!(
+            "{} MessageContextMenu builders decode",
+            menus.len()
+         ))
+      },
+   }
+}
+
+#[cfg(desktop_locators)]
+#[expect(clippy::too_many_lines, reason = "one pass per located part")]
+fn menu_from(ix: &Index<'_>, build: Func<'_>, sites: &[usize]) -> Found<MessageMenu> {
+   const HEAD: usize = 64;
+   const ANCHOR: usize = 40;
+   const CHECK: usize = 32;
+   const SMALL: usize = 0x400;
+   const DEPTH: usize = 3;
+   let input = ix.isa.slot_arg(0).ok_or("ISA has no input register")?;
+   let (Some(first), Some(second)) = (ix.isa.arg(0), ix.isa.arg(1)) else {
+      return Err("ISA has no argument registers".to_owned());
+   };
+   let (Some(value), Some(len)) = (ix.isa.slot_arg(1), ix.isa.slot_arg(2)) else {
+      return Err("ISA has no setter argument registers".to_owned());
+   };
    let steps = build.flat_steps();
 
    let head = &steps[..steps.len().min(HEAD)];
