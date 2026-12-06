@@ -1,7 +1,7 @@
 # VolumeBooster status
 
-Updated 2026-12-06. Research baseline: 2d890f5; upstream main 54433f4
-(v0.7.0) integrated at fd12d8d. Last accepted task: [VB-N25-01](TASK.md); next assignment pending a decision-changing discriminator.
+Updated 2026-12-06. Research baseline: 2d890f5; upstream main 30b2793 integrated at eb1c7b9 (post-merge build unverified).
+Last accepted task: [VB-N25-01](https://github.com/01M/sunbird/blob/5205c846f9e5c1ca12b5adc0690bec91321999ac/docs/volume-booster/TASK.md). Current assignment: [VB-N26-03](TASK.md), based on the [independent review](INDEPENDENT_REVIEW_2026-12-06.md).
 Windows x86-64 only. Native First; no production architecture selected.
 
 ## Baseline
@@ -39,7 +39,7 @@ Windows x86-64 only. Native First; no production architecture selected.
 N0 frozen. N1 sufficient for N2 research but not closed. N2.5 unresolved.
 N2.6 offline Rust final-body decision accepted at 1ada4d1 after source
 review ([handoff](https://github.com/01M/sunbird/blob/1ada4d17c9a53febecef96f4b8a10401c06506be/docs/volume-booster/TASK.md)). The earlier Node run reported 29/29 cases.
-VB-N26-02 accepted at 80c7810 after source review ([handoff](https://github.com/01M/sunbird/blob/80c7810b77b4a6fd7d2f7d57f0e92ca23389ea12/docs/volume-booster/TASK.md)). Codex-reported 6/6 ownership and 18/18 route-origin tests, ordinary Clippy passed, strict Clippy blocked by two baseline locator warnings. Not independently rerun. No production transport changes. The Rust-owned adapter is feasible only in its synthetic subset; native cleanup and full export coverage remain unproven. VB-N25-01 accepted at c15ec5c: reported bounded resolver decode confirms conditional shared context for named getter and deferred readback, not account/session ownership or live map publication. No independent rerun. Stock online restart protocol cannot discriminate local persistence from server reload; defer as redundant to operator-reported stock retention. Pause further Codex tasks until a decision-changing discriminator is scoped; no generic scans or additional synthetic models.
+VB-N26-02 accepted at 80c7810 after source review ([handoff](https://github.com/01M/sunbird/blob/80c7810b77b4a6fd7d2f7d57f0e92ca23389ea12/docs/volume-booster/TASK.md)). Codex-reported 6/6 ownership and 18/18 route-origin tests, ordinary Clippy passed, strict Clippy blocked by two baseline locator warnings. Not independently rerun. No production transport changes. The Rust-owned adapter is feasible only in its synthetic subset; native cleanup and full export coverage remain unproven. VB-N25-01 accepted at c15ec5c: reported bounded resolver decode confirms conditional shared context for named getter and deferred readback, not account/session ownership or live map publication. No independent rerun. Stock online restart protocol cannot discriminate local persistence from server reload; defer as redundant to operator-reported stock retention. VB-N26-03 is now scoped: verify the post-merge stock baseline and current-source registry/transport capabilities offline. Source review confirms WASM subscription and rewrite share registry lookup; FakeNitro is a precedent, not a bypass for missing events. No generic scans or additional synthetic models.
 N3 blocked on native evidence, complete containment and rollback. N4/N5 not
 started. VB-W01 accepted after source review of be5b2e3; operator/Codex-reported Windows checks, not independently rerun. The lab target marker identifies intended stock build directory, not individual DLL provenance; explicitly specify reference executable for future native work. Further wrapper migration and CI automation deferred until concrete repeatable needs.
 
