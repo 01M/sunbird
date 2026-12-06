@@ -145,13 +145,23 @@ pub fn scale_fade(ix: &Index<'_>) -> Found<ScaleFade> {
       return Err("ScaleFade caller_loc (x1) not found".to_owned());
    }
 
-   // `fcmp sN, #0.0` clamps `progress` for the modal scrim.
+   // `fcmp sN, #0.0` clamps `progress` for the modal scrim, either on its
+   // register or on an `fcsel sN, sA, sB` choosing between it and another.
    let mut clamped = [false; 32];
+   let mut selected = [0_u32; 32];
    for step in &steps[..call_at] {
-      if let Native::Arm64(Insn::Other(word)) = step.native
-         && word & 0xFFFF_FC1F == 0x1E20_2008
-      {
-         clamped[((word >> 5) & 0x1F) as usize] = true;
+      let Native::Arm64(Insn::Other(word)) = step.native else {
+         continue;
+      };
+      let rn = ((word >> 5) & 0x1F) as usize;
+      if word & 0xFFFF_FC1F == 0x1E20_2008 {
+         clamped[rn] = true;
+         for (reg, from) in clamped.iter_mut().enumerate() {
+            *from |= selected[rn] & 1 << reg != 0;
+         }
+      } else if word & 0xFFE0_0C00 == 0x1E20_0C00 {
+         let rm = (word >> 16) & 0x1F;
+         selected[(word & 0x1F) as usize] = 1 << rn | 1 << rm;
       }
    }
 
@@ -243,7 +253,13 @@ impl Frame {
          progress,
          scale_from,
          origin: self.origin.ok_or("ScaleFade origin not found")?,
-         fade: byte_field(1).ok_or("ScaleFade fade flag not found")?,
+         // A halfword store can set the flag before it too, as some builds do.
+         fade: self
+            .byte_imm
+            .iter()
+            .rev()
+            .find_map(|&(dst, val)| (val == 1 && fields.contains(&dst)).then_some(dst - base))
+            .ok_or("ScaleFade fade flag not found")?,
       })
    }
 }
@@ -348,6 +364,41 @@ fn reads_x1(steps: &[Step]) -> bool {
       })
 }
 
+/// The bytes halfword stores set in the frame, through `sp` or a register
+/// pointing into the frame, as flag bytes side by side can be set at once.
+fn halfword_flags(ix: &Index<'_>, window: &[Step], sp: Reg) -> Vec<(usize, u8)> {
+   let mut bytes = Vec::new();
+   let mut from_frame = [None::<isize>; 32];
+   from_frame[usize::from(sp)] = Some(0);
+   flow::walk(ix.isa, window, |_, step, regs| {
+      if let Op::Store {
+         value: Value::Reg(value),
+         base,
+         offset,
+         size: 2,
+      } = step.op
+         && let Val::Imm(held) = regs[usize::from(value)]
+         && let Some(at) = from_frame[usize::from(base)]
+         && let Ok(at) = usize::try_from(at + offset)
+      {
+         bytes.extend((at..).zip(held.to_le_bytes()[..2].iter().copied()));
+      }
+      match step.op {
+         Op::Offset { reg, base, offset } if base == sp => {
+            from_frame[usize::from(reg)] = Some(offset);
+         },
+         _ => {
+            for (reg, slot) in from_frame.iter_mut().enumerate() {
+               if reg != usize::from(sp) && step.writes & 1 << reg != 0 {
+                  *slot = None;
+               }
+            }
+         },
+      }
+   });
+   bytes
+}
+
 /// Reads [`Frame`] off `window`, whose `sp` holds still.
 fn frame(ix: &Index<'_>, window: &[Step], sp: Reg, anchor: usize, fields: &Range<usize>) -> Frame {
    let zero = ix.isa.zero();
@@ -360,6 +411,7 @@ fn frame(ix: &Index<'_>, window: &[Step], sp: Reg, anchor: usize, fields: &Range
    let mut vectors = [None::<usize>; 32];
    // The `d` registers holding the `(0.0, 1.0)` range.
    let mut ranges = [false; 32];
+   frame.byte_imm = halfword_flags(ix, window, sp);
    flow::walk(ix.isa, window, |_, step, regs| {
       match step.op {
          Op::Store {
@@ -384,6 +436,10 @@ fn frame(ix: &Index<'_>, window: &[Step], sp: Reg, anchor: usize, fields: &Range
                8 => {
                   if regs[usize::from(value)] == Val::Addr(anchor) {
                      frame.ptr_slot = Some(offset);
+                  }
+                  // The `(0.0, 1.0)` range as one `mov` of its bits.
+                  if held == Some(u64::from(1.0f32.to_bits()) << 32) {
+                     frame.opacity_range = base(offset).or(frame.opacity_range);
                   }
                   frame.qwords.push((offset, held));
                },
