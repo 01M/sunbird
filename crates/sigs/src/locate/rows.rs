@@ -481,16 +481,23 @@ fn option_user(steps: &[Step], anchor: usize, base: Reg) -> Option<(usize, usize
       .iter()
       .position(|step| frame_slot(store(step)).is_some_and(|(_, at)| at == user))?;
    let (user_reg, _) = frame_slot(store(&steps[at]))?;
-   let [load_some, store_some, load_user] = steps.get(at.checked_sub(3)?..at)? else {
+   let (id, from, 8) = load(steps.get(at.checked_sub(1)?)?)? else {
       return None;
    };
-   let (some_reg, some) = frame_slot(store(store_some))?;
-   let (Some((tag, props, 0)), Some((id, from, 8))) = (load(load_some), load(load_user)) else {
-      return None;
-   };
-   if tag != some_reg || id != user_reg {
+   if id != user_reg {
       return None;
    }
+   // The tag's load from the props sits just above the id's; 2.0.3 keeps it
+   // in a callee-saved register and spills it to the frame later.
+   let tag_at = (at.saturating_sub(NEAR)..at - 1)
+      .rev()
+      .find(|&before| matches!(load(&steps[before]), Some((_, base, 0)) if base == from))?;
+   let (tag, props, _) = load(&steps[tag_at])?;
+   let some = steps[tag_at + 1..]
+      .iter()
+      .take_while(|step| step.writes & 1 << tag == 0)
+      .find_map(|step| frame_slot(store(step)).filter(|&(reg, _)| reg == tag))
+      .map(|(_, some)| some)?;
    let tested = steps.iter().any(|step| {
       step.op
          == Op::CmpMem {
@@ -550,7 +557,18 @@ fn tested(steps: &[Step], from: usize, reg: Reg) -> bool {
       step.writes & 1 << reg == 0
          && !(flow::calls(step) && Isa::Aarch64.caller_saved() & 1 << reg != 0)
    };
-   let frame = |base: Reg| base == 31 || base == 29;
+   // Windows 2.0.3 also spills through `x19`, set to `sp` in the prologue.
+   let sp_copies = steps
+      .iter()
+      .take(NEAR * 2)
+      .filter_map(|step| {
+         match step.op {
+            Op::Offset { reg, base: 31, .. } | Op::Move { dst: reg, src: 31 } => Some(reg),
+            _ => None,
+         }
+      })
+      .collect::<Vec<_>>();
+   let frame = |base: Reg| base == 31 || base == 29 || sp_copies.contains(&base);
    let spill = steps.iter().skip(from).take_while(live).find_map(|step| {
       match (store(step), step.op) {
          (Some((value, base, offset)), _) if value == reg && frame(base) => {
