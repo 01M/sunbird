@@ -342,3 +342,17 @@ Close this bounded name-based static series as inconclusive for merge. Do not fo
 The outgoing shape has been observed on stock requests and the offline JS candidate passed 13 groups; neither establishes final send containment. The 16 incoming decision cases assume facts not yet obtainable from Phoenix. Instead of accumulating more event-name scans or synthetic policy examples, prioritize a concrete Rust final-body decision and local test sink (no Discord endpoint, real traffic, native call or connected account). Reuse the bounded diagnostic wire-reading logic where justified, keeping the already tested diagnostic behavior stable. Define and test exact stock pass-through, extended finite fixed32 copy/cap on supported fixture subset, unchanged unrelated fields, duplicate/invalid/unsupported/oversize rejection, and no send of rejected or unvalidated bodies in the isolated armed harness. Model immediate/deferred paths and failures explicitly; verify against the actual source action pipeline, not merely a standalone clamp. Compare against existing byte goldens. No integration into live transport yet; a local sink cannot establish complete native export coverage, host ABI, runtime error behavior or server acceptance. Resolve how stock/unrelated settings continue to operate rather than globally blocking updates. Review evidence before proposing a narrowly scoped integration.
 
 Native persistence remains an open empirical question: operator reports stock and Vencord values survive restart, but Phoenix local persistence versus server reload and extended-value retention are not controlled. Do not infer native storage from cache presence, observer scheduling or successful HTTP response. Later select a controlled isolation test with an explicit rollback and no connected above-stock writes until containment is established. No parallel preference storage unless A/B fail. Keep N3 blocked. No user build/test required at this documentation checkpoint.
+
+## VB-N25-01 — context pointer provenance
+
+STATIC at 2c4f634 on exact reference 2498. Existing sigscan confirmed the
+PE entry b85e380 and exclusive end b85e45d, then decoded the single
+221-byte body (70 instructions). Both executable SHA-256 checks matched.
+b85e39e saves the supplied context in RSI and b85e448 writes RSI to the
+output pointer unchanged after guard handling. The named getter and
+deferred scalar source derive the same context from the same Client slot
+(+0x6f0, then +0x10) and read the map via c867e10. The mutation wrapper
+derives the same slot and runs its own guard sequence before callback/map
+processing. The slot's binding to the account/session from get_state,
+its lifetime, and publication of the temporary map remain unverified.
+See [TASK](TASK.md#implementation-handoff) for exact edges and retention limits.
