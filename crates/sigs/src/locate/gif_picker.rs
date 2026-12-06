@@ -86,7 +86,6 @@ fn search_bar(ix: &Index<'_>, render: &Func<'_>) -> Found<(usize, bool)> {
    let (children, builders): (Vec<usize>, Vec<usize>) = found
       .into_iter()
       .partition(|&callee| ix.function(callee).is_some_and(|func| func.calls().len() <= 2));
-   let builder = crate::one("GIF search bar", &builders)?;
    let in_render = |callee: usize| {
       ix.call_sites(callee)
          .iter()
@@ -94,6 +93,22 @@ fn search_bar(ix: &Index<'_>, render: &Func<'_>) -> Found<(usize, bool)> {
          .filter(|&site| ix.function(site).is_some_and(|func| func.start == render.start))
          .max()
    };
+   // Later builds also share the empty results view with favorites mode, and
+   // build it after the bar's steps.
+   let first_child = children.iter().filter_map(|&child| in_render(child)).min();
+   let before = builders
+      .iter()
+      .copied()
+      .filter(|&builder| first_child.is_none_or(|child| in_render(builder) < Some(child)))
+      .collect::<Vec<usize>>();
+   let builder = crate::one(
+      "GIF search bar",
+      if before.is_empty() {
+         &builders
+      } else {
+         &before
+      },
+   )?;
    let built = in_render(builder).ok_or("GIF search bar is not called from the render")?;
    Ok(children
       .into_iter()
@@ -104,7 +119,13 @@ fn search_bar(ix: &Index<'_>, render: &Func<'_>) -> Found<(usize, bool)> {
 }
 
 pub fn gif_picker(ix: &Index<'_>) -> Found<GifPicker> {
-   let render = ix.literal(b"gif-search").one("GIF picker render")?;
+   // Later builds load `gif-search` in a second function and prefix the
+   // literals of the back, play, hover and preview ids with it.
+   let render = ix
+      .literal(b"gif-search")
+      .filter(|func| search_bar(ix, func).is_ok())
+      .one("GIF picker render")
+      .or_else(|_| ix.literal(b"gif-search").one("GIF picker render"))?;
    let (search_bar, steps) = search_bar(ix, &render)?;
    let header_row = if steps {
       Some(header_row(ix, &render, search_bar)?)
