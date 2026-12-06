@@ -161,6 +161,13 @@
           200
         ]
       ]
+    },
+    {
+      "name": "absent-audio-field",
+      "input_hex": "a0064daa0603010203",
+      "expected_hex": "a0064daa0603010203",
+      "expected_input_volumes": [],
+      "expected_output_volumes": []
     }
   ],
   "uncertain_or_invalid": [
@@ -188,6 +195,11 @@
       "name": "duplicate-volume",
       "input_hex": "8201170a15090100000000000000120a1500007a43150000c842",
       "expected": "Legal protobuf can have duplicate singular fields; fixture deliberately excludes this from the accepted surgical subset until semantics are verified."
+    },
+    {
+      "name": "duplicate-same-context-key",
+      "input_hex": "82013a0a1b09010000000000000012101500007a43192a0000000000000020010a1b09010000000000000012101500007a43192a000000000000002001",
+      "expected": "No approved modified output; repeated same-context key excluded from synthetic subset."
     }
   ],
   "incoming_semantic_cases": [

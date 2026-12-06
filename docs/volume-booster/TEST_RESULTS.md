@@ -548,3 +548,7 @@ Locked test compilation succeeded (1m 51s), without warnings in the supplied out
 ### Outbound Windows retry (0b355e4)
 
 Locked GNU dev-fast build 12.94 s, all 9 targeted tests passed, 0 failed, 119 filtered out. Locked loader/injector build 15.28 s. No warnings in supplied console. Live capture and outbound shape/units remain unverified. Next one bounded stock-only trial using existing isolated build, no rebuild; exact fingerprint and staged-update preflight, create PHOENIX_HOME before launch.
+
+### Outbound live trial and offline containment feasibility
+
+READY; two supported outbound shape observations, user 138 -> 137 all present/other-stock, stream 62 both (1 absent, 2 raw100, 59 other-stock), no outside/invalid. Action correlation not independently confirmed. All category partitions sum correctly. No repeat. Direct JS execution of authored fixture checker on original 11 and final 13 groups passed; actual copy-only candidate output compared with goldens, input unchanged, idempotent, rejected fixtures unchanged. No Node entrypoint run, no live rewriter or persistence test. See NATIVE_STATE_TRACE.md.

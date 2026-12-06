@@ -38,9 +38,9 @@ Run cargo test --locked --profile dev-fast -p phoenix-runtime-desktop --lib
 volume_route_origin:: then build loader/injector --locked if tests pass.
 The workspace already contains base64 0.23.1; direct dependency added and
 only its existing package name added to desktop's lock dependency list.
-Locked compiler and test validation complete. Live capture is not yet verified. No rebuild needed for this documentation checkpoint.
+Locked compiler and test validation complete. Live capture verified by the subsequent trial below. No rebuild needed for this documentation checkpoint.
 
-## Live trial (only after build review)
+## Live trial (completed; historical procedure)
 
 Follow exact-fingerprint, staged-update and isolated PHOENIX_HOME safeguards
 in RUNTIME_ROUTE_ORIGIN.md, including creating the directory. Disable other
@@ -50,3 +50,7 @@ volume-outbound lines. Restore normal Sunbird and clear runtime arm.
 No above-stock change, replay or body rewrite. Aggregate deltas cannot
 prove target identity, serializer location, server acceptance, persistence
 or merge; ambiguous results stay ambiguous. Stop after the bounded trial.
+
+## Live result
+
+READY, two successful censuses. User entries 138 -> 137, all present and other-stock. Stream entries unchanged 62 (1 absent, 2 exact raw100, 59 other-stock). No outside/invalid values. No exact raw150. Exact UI endpoints/restore not independently confirmed in log. Consistent with default removal if the planned actions correspond. Supported outbound field path verified at pre-verdict observation point. No target, final-send, persistence or merge verdict. No repeat needed; resume ordinary Sunbird.
