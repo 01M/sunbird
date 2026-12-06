@@ -294,8 +294,8 @@ pub fn gpui(ix: &Index<'_>) -> Found<Gpui> {
       .first()
       .ok_or("alloc_or_oom not found in Switch::on_change")?;
 
-   let (tester, anchor, _) = anchored(ix, b"tester-updates-sign-in")?;
-   let after_btn = tester
+   let (logs, anchor, _) = anchored(ix, b"phoenix-upload-logs")?;
+   let after_btn = logs
       .calls_at()
       .into_iter()
       .filter(|&(site, _)| site > anchor)
@@ -315,15 +315,63 @@ pub fn gpui(ix: &Index<'_>) -> Found<Gpui> {
       .ok_or("ActionRow no longer calls div_new and flex first")?
       + 1;
    let action_row = after_btn[row_at];
-   let button_on_click = *after_btn[..row_at]
+   let alloc = ix.func(alloc_or_oom)?;
+   let alloc_calls = alloc.calls();
+   // macOS arm64 2233 boxes the handler through an outlined stub that jumps
+   // to a byte-identical copy of `alloc_or_oom`.
+   let allocates = |callee: usize| {
+      callee == alloc_or_oom
+         || ix
+            .func(callee)
+            .is_ok_and(|func| func.size() == alloc.size() && func.calls() == alloc_calls)
+   };
+   let button_on_click = *after_btn[1..row_at]
       .iter()
-      .rfind(|&&callee| {
-         ix.function(callee).is_some_and(|func| func.size() > GLUE) && !ix.is_block_copy(callee)
+      .find(|&&callee| {
+         ix.func(callee).is_ok_and(|func| {
+            func
+               .flat_steps()
+               .iter()
+               .filter_map(|step| {
+                  match step.op {
+                     Op::Call(target) => Some(target),
+                     _ => None,
+                  }
+               })
+               .take(3)
+               .any(allocates)
+         })
       })
       .ok_or("Button::on_click not found before ActionRow")?;
-   let div_into_any = *after_btn
-      .get(row_at + 1)
-      .ok_or("Div::into_any_element not found after ActionRow")?;
+   // The logs row goes into `div_child_div`, other rows into
+   // `into_any_element`, so the callee most `ActionRow` calls lead into wins.
+   let mut next = HashMap::<usize, usize>::new();
+   for site in ix.call_sites(action_row) {
+      let follows = ix.function(site).and_then(|func| {
+         func
+            .calls_at()
+            .into_iter()
+            .find(|&(at, _)| at > site)
+            .map(|(_, callee)| callee)
+      });
+      if let Some(callee) = follows {
+         *next.entry(callee).or_default() += 1;
+      }
+   }
+   let mut ranked = next
+      .into_iter()
+      .map(|(callee, count)| (count, callee))
+      .collect::<Vec<(usize, usize)>>();
+   ranked.sort_unstable_by(|a, b| b.cmp(a));
+   let div_into_any = match ranked[..] {
+      [(top, callee), (next, _), ..] if top > next => callee,
+      [(_, callee)] => callee,
+      _ => {
+         return Err(format!(
+            "Div::into_any_element has no clear winner in {ranked:x?}"
+         ));
+      },
+   };
 
    let row = ix.func(action_row)?.calls();
    let second = row[1..]
