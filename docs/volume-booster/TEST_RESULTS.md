@@ -429,3 +429,7 @@ Operator ran reference script, both SHA guards passed, standalone 619 lines matc
 ## Native state follow-up — 378968c
 
 Operator completed script, both SHA guards passed, 322-line standalone matches console lines 22–343 of 345 (Python verified). Three complete roots: afb3b90 507/105, b0332a0 387/99, d6f8eb6 199/61; total 1093 bytes/265 instructions. Native task capture, guard release-like helper and intermediate record copy classified; no direct persistence or network proof. Both literal searches succeeded: audio_context_settings 1 literal/2 shown loads; settings-proto 11 literals/11 shown loads. Next bounded literal neighborhoods and optional immutable cache metadata census. Python census passed a synthetic privacy/unchanged-bytes/WAL-skip fixture; actual Windows script/cache pending. No runtime changes.
+
+## Native sync anchors — 6226412
+
+Operator report 318 physical lines (Python inspected), exact 2498 SHA and end marker. Six aligned neighborhoods present, 294 printed instructions total, no MISS. Two audio_context_settings branches resemble generated field-error context; four settings-proto neighborhoods resemble route construction. No proven serialization/merge or sync boundary. Cache census skipped by Discord process guard, so not a cache test. Next run only existing metadata helper while client closed; no rebuild/runtime change.
