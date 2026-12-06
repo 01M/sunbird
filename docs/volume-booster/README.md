@@ -18,6 +18,28 @@ Local Codex works from TASK.md; ChatGPT reviews results and defines the next
 task. Do not run old commands from the archive merely because they exist.
 Current workflow task: local offline bootstrap. See TASK for exact scope.
 
+## Local offline workflow
+
+From the repository root in PowerShell 7 on Windows x86-64:
+
+```powershell
+./scripts/volume-lab.ps1 status
+./scripts/volume-lab.ps1 test -Plan
+./scripts/volume-lab.ps1 test
+./scripts/volume-lab.ps1 build -ReuseTarget
+```
+
+Use `status -ReferenceExe <path>` to check a different on-disk executable.
+The SHA-256 comparison is read-only. Missing and mismatched references are
+reported in status and do not block offline tests. `-Plan` prints the Cargo
+command for test or build without invoking it or creating its target.
+
+Test and build use the installed GNU toolchain and cached Cargo dependencies
+in locked offline mode. They reject inherited `SUNBIRD_VOLUME_*` variables
+and report the dedicated `target-volume-lab` directory. Add `-ReuseTarget`
+on subsequent test or build runs to select that directory after checking its
+stock provenance. The build compiles the loader and injector only.
+
 ## Research library
 
 | Topic | Document |

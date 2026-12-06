@@ -10,10 +10,14 @@ Windows x86-64 only. Native First; no production architecture selected.
   `30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898`.
   Recheck on-disk executable before native work; installed host version is not
   an executable fingerprint.
+- Latest offline baseline: ad00d3e (Sunbird 0.7.0), stock locked GNU dev-fast,
+  11 targeted tests passed and loader/injector built in `target-volume-lab`.
+  The on-disk Phoenix 2498 hash matched when the executable was supplied
+  explicitly. See [VB-W01](TASK.md) for commands and scope.
 - Last verified diagnostic build: 013221b (Sunbird 0.6.9), locked GNU dev-fast,
-  11 targeted tests passed; loader/injector built. Observer live trial complete.
-  The merged 0.7.0 source has not yet been compiled. Nested WASM lockfile is
-  historical; regenerate with Cargo only if that completed probe is needed.
+  11 targeted tests passed and loader/injector built. Observer live trial
+  complete. The nested WASM lockfile is historical. Regenerate with Cargo
+  only if that completed probe is needed.
 - Preserve existing target directories and binaries. No active experimental
   amplification is authorized; local process state must be verified, not assumed.
 
