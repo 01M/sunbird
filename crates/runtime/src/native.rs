@@ -133,6 +133,18 @@ pub struct Api {
       value: *const u8,
       value_len: usize,
    ) -> i32,
+   /// Keeps visible windows presenting on every display refresh while
+   /// `on != 0` (turning off GPUI's damage tracking, hooking
+   /// `Window::present`, and running a frame pump while any library asks), or
+   /// releases this library's hold when `on == 0`. Released automatically on
+   /// unload. Returns 0 on success.
+   pub keep_frames:   unsafe extern "C" fn(context: usize, on: i32) -> i32,
+   /// Called on the thread drawing a window (for example from a draw callback
+   /// or clear hook) to mark that window's `needs_present` once
+   /// `Window::present` returns, so it presents again without re-laying out
+   /// its UI. When `pace_with_display != 0`, Wayland chains the next frame on
+   /// the compositor's frame callback.
+   pub present_again: unsafe extern "C" fn(context: usize, pace_with_display: i32),
 }
 
 /// How a library answers: `reply(slot, bytes, len)` copies the bytes.
@@ -192,6 +204,9 @@ static RESTART_OFFERED: AtomicBool = AtomicBool::new(false);
 static HOME: OnceLock<PathBuf> = OnceLock::new();
 /// Draw callbacks by library id. Read on every frame, written rarely.
 static DRAWS: RwLock<Vec<(usize, DrawCallback)>> = RwLock::new(Vec::new());
+/// Live libraries holding continuous present-only frames through
+/// [`Api::keep_frames`].
+static ANIMATING: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
 
 /// Each accepted plugin, with the hashes of the libraries it loaded while on.
 /// A plugin is in here only once the user accepted its native code.
@@ -442,7 +457,6 @@ fn register(owner: &str, sha256: &str, handle: usize) -> usize {
 
 /// Marks library `id` gone and takes its hooks off.
 fn retire(id: usize) {
-   stop_drawing(id);
    let hooks = {
       let mut libraries = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
       libraries.get_mut(id).map_or_else(Vec::new, |library| {
@@ -450,6 +464,8 @@ fn retire(id: usize) {
          std::mem::take(&mut library.hooks)
       })
    };
+   stop_drawing(id);
+   stop_animating(id);
    for (target, hook) in hooks {
       detach(target, hook);
    }
@@ -457,17 +473,19 @@ fn retire(id: usize) {
 
 const fn api(id: usize) -> Api {
    Api {
-      version:      ABI_VERSION,
-      context:      id,
-      log:          log_from,
-      hook:         hook_from,
-      unhook:       unhook_from,
-      query:        query_from,
-      observe_draw: observe_draw_from,
-      redraw:       redraw_from,
-      index:        index_from,
-      cached:       cached_from,
-      cache:        cache_from,
+      version:       ABI_VERSION,
+      context:       id,
+      log:           log_from,
+      hook:          hook_from,
+      unhook:        unhook_from,
+      query:         query_from,
+      observe_draw:  observe_draw_from,
+      redraw:        redraw_from,
+      index:         index_from,
+      cached:        cached_from,
+      cache:         cache_from,
+      keep_frames:   keep_frames_from,
+      present_again: present_again_from,
    }
 }
 
@@ -489,13 +507,61 @@ fn stop_drawing(id: usize) {
       .retain(|&(library, _)| library != id);
 }
 
-unsafe extern "C" fn observe_draw_from(context: usize, callback: Option<DrawCallback>) -> i32 {
-   let live = LIBRARIES
+fn is_live(id: usize) -> bool {
+   LIBRARIES
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .get(context)
-      .is_some_and(|library| library.live);
-   if !live {
+      .get(id)
+      .is_some_and(|library| library.live)
+}
+
+fn stop_animating(id: usize) {
+   let mut animating = ANIMATING.lock().unwrap_or_else(PoisonError::into_inner);
+   if animating.remove(&id)
+      && animating.is_empty()
+      && let Some(platform) = crate::platform()
+   {
+      platform.animate_frames(false);
+   }
+}
+
+unsafe extern "C" fn keep_frames_from(context: usize, on: i32) -> i32 {
+   let mut animating = ANIMATING.lock().unwrap_or_else(PoisonError::into_inner);
+   if !is_live(context) {
+      return -1;
+   }
+   let status = if on != 0 {
+      if animating.contains(&context) {
+         0
+      } else if animating.is_empty()
+         && !crate::platform().is_some_and(|platform| platform.animate_frames(true))
+      {
+         -1
+      } else {
+         animating.insert(context);
+         0
+      }
+   } else {
+      if animating.remove(&context)
+         && animating.is_empty()
+         && let Some(platform) = crate::platform()
+      {
+         platform.animate_frames(false);
+      }
+      0
+   };
+   drop(animating);
+   status
+}
+
+unsafe extern "C" fn present_again_from(_context: usize, pace_with_display: i32) {
+   if let Some(platform) = crate::platform() {
+      platform.present_again(pace_with_display != 0);
+   }
+}
+
+unsafe extern "C" fn observe_draw_from(context: usize, callback: Option<DrawCallback>) -> i32 {
+   if !is_live(context) {
       return -1;
    }
    stop_drawing(context);
@@ -750,6 +816,7 @@ pub fn unload(owner: &str) {
    drop(libraries);
    for (id, handle, hooks) in mine {
       stop_drawing(id);
+      stop_animating(id);
       // SAFETY: `handle` is a library `open` loaded and never closed, and the
       // export has the documented signature.
       if let Some(unload) = unsafe { symbol::<Unload>(handle, "sunbird_native_unload") } {

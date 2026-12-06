@@ -28,6 +28,7 @@ mod favorite_media;
 mod fetch;
 mod folder_icons;
 mod forward;
+mod frames;
 mod gateway_send;
 mod gif_picker;
 mod gpui;
@@ -427,6 +428,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("gpui_font", || gpui_font::install(&image, &ix));
    feature("mana_theme", || mana_theme::install(&image, &ix));
    feature("gpui_theme", || gpui_theme::install(&image, &ix));
+   feature("window_frames", || frames::install(&ix));
    feature("os_redraw", || Os::install(&image, &ix));
    #[cfg(target_os = "linux")]
    feature("shortcuts", shortcuts::linux::install);
@@ -1036,11 +1038,27 @@ impl Platform for Desktop {
    }
 
    fn native_query(&self, what: &str) -> Option<String> {
-      (what == "draw-hooked").then(|| gpui_theme::draw_hooked().to_string())
+      #[cfg(target_os = "linux")]
+      if let Some(target) = what.strip_prefix("window-input:") {
+         return shortcuts::linux::query_window_input(target);
+      }
+      match what {
+         "draw-hooked" => Some(gpui_theme::draw_hooked().to_string()),
+         "frames" => Some(frames::available().to_string()),
+         _ => None,
+      }
    }
 
    fn request_frames(&self) {
-      Os::force_redraw(0);
+      Os::request_frames();
+   }
+
+   fn animate_frames(&self, on: bool) -> bool {
+      frames::set_animating(on)
+   }
+
+   fn present_again(&self, pace_with_display: bool) {
+      frames::present_again(pace_with_display);
    }
 
    fn copy(&self, text: &str) -> Result<(), UiRefusal> {
