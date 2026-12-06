@@ -132,7 +132,7 @@ pub enum Tweak {
    StayAfterForward,
    /// Stops F1 from opening Discord's help page.
    NoF1,
-   /// Mentions of users Discord has not loaded open their profile popout.
+   /// Pressing a mention of a user Discord has not loaded fetches their profile.
    OpenUnloadedUsers,
    NoHaptics,
    SpotifyKeepPlayingInVoice,
