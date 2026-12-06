@@ -239,3 +239,7 @@ mod tests {
       assert_eq!(prefs.entries.len(), MAX_OVERRIDES);
    }
 }
+
+#[cfg(test)]
+#[path = "volume_transaction.rs"]
+mod transaction;

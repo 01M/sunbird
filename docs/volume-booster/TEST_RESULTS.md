@@ -401,3 +401,7 @@ Operator ran rustc --edition=2024 --test crates/runtime-desktop/src/volume_polic
 ## Offline preference checkpoint — cfedf12
 
 Operator built and ran standalone rustc policy suite, 17/17 tests passed, zero failed/ignored/measured/filtered, 0.01s. All nine preference tests passed, including capacity and account isolation. Model remains test-only, no native state or disk persistence. Upstream merged at 4298165, full tree/overlap verification passed; Windows compile/regression of merged source pending. Existing live getter v3 and reapply still unverified.
+
+## Merged Windows compilation — aa54ea9
+
+Operator fast-forwarded cfedf12..aa54ea9 and ran cargo +stable-x86_64-pc-windows-gnu test -p phoenix-runtime-desktop --profile dev-fast --lib volume_. Compiled in 52.79s; 44 passed, 0 failed/ignored/measured, 43 filtered, 0.01s. Breakdown: 4 identity, 1 account preference, 3 minimal, 4 probe, 8 math, 9 preferences, 15 scoped. No live runtime regression or new DLL launch established. Added 11 offline transaction tests, pending execution.
