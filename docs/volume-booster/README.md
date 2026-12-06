@@ -52,6 +52,7 @@ Use an explicit reference executable when fingerprint matters. The build compile
 | Earlier native transport | [Transport](TRANSPORT.md), [reverse engineering](REVERSE_ENGINEERING.md), [discovery index](DISCOVERY_INDEX.md) |
 | Original selected evidence | [Binary evidence](BINARY_EVIDENCE.md), [v4 numeric trace](TRACE_V4.md) |
 | Development and reproduction | [Development](DEVELOPMENT.md), [reproduction archive](REPRODUCTION.md) |
+| Independent review (2026-12-06) | [Engineering assessment and proposed next steps](INDEPENDENT_REVIEW_2026-12-06.md) (dated, non-authoritative) |
 | Research history | [Research history](RESEARCH_HISTORY.md), [native-first plan checkpoints](PLAN_CHECKPOINTS.md) |
 | Superseded designs | [Architecture](ARCHITECTURE.md), [historical roadmap](ROADMAP.md), [hybrid plan archive](IMPLEMENTATION_PLAN_HYBRID_ARCHIVE.md) |
 
