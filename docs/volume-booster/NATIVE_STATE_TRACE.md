@@ -132,3 +132,19 @@ Next discriminator: consider a stock-only local response shape/field-presence ob
 ## N2.5 response-shape diagnostic v0.1.1
 
 Community protocol reference https://docs.discord.foundation/resources/user-settings-proto documents successful PATCH response JSON settings as base64 serialized protobuf. Added a narrow passive inspection to existing probe only for exact HTTP 200 PATCH settings-proto/1; no new permissions, no requests, no rewrite. Host body.json() and get("settings").text() supply transient encoded string; limit 1 MiB encoded before decode (host JSON parsing and string transfer are not limited by this guard), standard base64 padded/unpadded, wire traversal limited to 32768 fields. Only field 16 and its user/stream map entries plus explicit volume field presence are counted. No ID or f32 decoding, no storage, no raw strings in logs. Unrelated length-delimited fields are skipped, unsupported/malformed structures yield fixed labels. Counts are wire entry occurrences, not unique keys. Duplicate audio/entry/volume fields are rejected as outside this conservative diagnostic subset, not declared invalid protobuf generally. Four Rust unit tests added for presence, entry counts, malformed and limits; not executed here (no Rust toolchain). Full compilation, SDK integration and live test pending. This is not a native persistence or outbound containment implementation. Only existing stock UI change/restore trial authorized.
+
+
+## N2.5 live response-shape result — b49e1b1
+
+Operator installed and enabled v0.1.1; console shows WASM compile 53.9053 ms, READY v0.1.1, three REST observers registered and both relevant Gateway subscriptions still not-in-this-build. Operator reports testing stream volume as well as participant volume. Four successful PATCH settings-proto/1 responses, all shape=ok and audio_present=true:
+
+| Local time | Seq | User entries / with volume | Stream entries / with volume |
+|---|---:|---:|---:|
+| 08:05:56 | 1 | 137 / 137 | 61 / 60 |
+| 08:06:11 | 2 | 137 / 137 | 61 / 60 |
+| 08:06:23 | 3 | 137 / 137 | 62 / 61 |
+| 08:06:31 | 4 | 137 / 137 | 62 / 61 |
+
+Actual successful response JSON contains a decodable settings string with the expected field 16 and both map representations, including explicit volume fields. Counts are serialized entries, not proven unique keys; the increased stream count is consistent with a newly materialized stream setting, but no per-key identity or exact action/timestamp correlation was collected in this trial. Large multi-entry responses are not proof of complete settings snapshots. No audio-settings callback visible. No actual volume values, request body, or merge behavior observed; do not infer native persistence or exclusive route coverage. Live compilation and response-shape probe validated; four standalone Rust tests not reported as run. No further repetitions of shape census needed.
+
+Next: distinguish a native semantic boundary from a transport-only workaround. Revisit pinned native getter/receiver and deferred setter evidence and the concrete settings-proto request-preparation references against the now verified live response schema. Select a bounded discriminator that can correlate stock native state with serialization without raw account dumps. If requiring access to actual field values/keys or additional permissions, define and approve scope before implementation; do not use above-stock live writes. Native ownership, restart lifetime, outbound containment and incoming merge remain open; no new database or production hook justified.
