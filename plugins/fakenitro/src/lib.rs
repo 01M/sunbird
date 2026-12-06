@@ -1367,6 +1367,25 @@ fn grant_perks(user: &Value) -> bool {
    changed
 }
 
+fn revoke_perks(user: &Value) {
+   let Some(perks) = user.get("perks") else {
+      return;
+   };
+   let Some(words) = perks.get("active_perks_bitmask") else {
+      return;
+   };
+   let items = words.items();
+   let Some(first) = items.first().and_then(Value::unsigned) else {
+      return;
+   };
+   let mask = APPEARANCE_PERKS.iter().fold(0, |mask, perk| mask | 1 << perk);
+   let rest = items.iter().skip(1).map(Value::to_text);
+   let list = std::iter::once((first & !mask).to_string())
+      .chain(rest)
+      .collect::<Vec<_>>();
+   perks.set("active_perks_bitmask", &format!("[{}]", list.join(",")));
+}
+
 /// Remembers `user` as the account's own, then grants it the perks when on.
 fn patch_user(user: &Value, appearance: bool) {
    let id = user.get("id").and_then(|id| id.unsigned());
@@ -1388,12 +1407,22 @@ fn patch_user(user: &Value, appearance: bool) {
    }
    if appearance {
       if mobile {
-         // Mobile gates the App Icon page on a premium user too, not only on
-         // perk 27, so advertise a plan while the setting is on.
-         user.set("premium_type", "2");
-         user.set("premium_tier", "2");
+         set_tier(user, NITRO);
       }
       grant_perks(user);
+   }
+}
+
+/// Mobile gates the App Icon page on `premium_type` too, so the appearance
+/// bypass advertises a plan there.
+const NITRO: u64 = 2;
+
+fn set_tier(user: &Value, tier: u64) {
+   user.set("premium_type", &tier.to_string());
+   if tier == 0 {
+      user.remove("premium_tier");
+   } else {
+      user.set("premium_tier", &tier.to_string());
    }
 }
 
@@ -1441,22 +1470,14 @@ async fn sync_perks(appearance: bool) {
    let mobile = is_mobile();
    if appearance {
       if mobile {
-         // The toggle can be flipped after READY, when the cached snapshot
-         // still has the real tier; a synthetic update skips the rewrite that
-         // adds it.
-         user.set("premium_type", "2");
-         user.set("premium_tier", "2");
+         set_tier(&user, NITRO);
       }
       grant_perks(&user);
-   } else if mobile
-      && let Some(real) = real
-      && user.get("premium_type").and_then(|value| value.unsigned()) != Some(real)
-   {
-      user.set("premium_type", &real.to_string());
+   } else if mobile && let Some(real) = real {
+      set_tier(&user, real);
+      // The cached snapshot can carry the perks an earlier session granted.
       if real == 0 {
-         user.remove("premium_tier");
-      } else {
-         user.set("premium_tier", &real.to_string());
+         revoke_perks(&user);
       }
    }
    if let Err(err) = enqueue(Event::UserUpdate.name(), &user.to_text()) {
@@ -1716,7 +1737,7 @@ struct Fakenitro;
    grants: [rewrite, discord_write, messages],
    description: "Unlocks Nitro stream quality, themes and app icons, sends custom emojis and \
                  stickers as links, and renders fake emojis, stickers, and GIFs as real ones",
-   version: "0.7.5",
+   version: "0.7.6",
    author: "mantikafasi",
 )]
 impl Plugin for Fakenitro {
