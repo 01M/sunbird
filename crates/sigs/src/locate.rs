@@ -83,6 +83,8 @@ pub mod svg;
 #[cfg(desktop_locators)]
 pub mod stream;
 #[cfg(desktop_locators)]
+pub mod user_link;
+#[cfg(desktop_locators)]
 pub mod user_panel;
 #[cfg(desktop_locators)]
 pub mod video;
@@ -615,6 +617,12 @@ pub const LOCATORS: &[Locator] = &[
       name:     "stay after forward",
       families: DESKTOP,
       run:      |ix| forward::stay_after_forward(ix).map(|patch| format!("{patch:x?}")),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "unloaded user check",
+      families: DESKTOP,
+      run:      |ix| user_link::open_unloaded_users(ix).map(|patch| format!("{patch:x?}")),
    },
    #[cfg(desktop_locators)]
    Locator {
