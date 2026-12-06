@@ -59,7 +59,7 @@ use phoenix_sigs::{
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check | strings <text> | refs <addr> [end] | dis <addr> \
-                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate | volume-command-census | volume-command-detail | volume-command-path | volume-command-core | volume-native-crosswalk]";
+                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate | volume-command-census | volume-command-detail | volume-command-path | volume-command-core | volume-native-crosswalk | volume-native-receiver]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -136,6 +136,13 @@ fn main() -> misstep::Result<()> {
             return Err(misstep::Report::msg("volume-scope-capture requires Windows x64 PE"));
          }
          tools.volume_scope_capture()
+      },
+      Some("volume-native-receiver") => {
+         if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
+            || image.pointer_width != 8 {
+            return Err(misstep::Report::msg("volume-native-receiver requires Windows x64 PE"));
+         }
+         tools.volume_native_receiver()
       },
       Some("volume-native-crosswalk") => {
          if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
@@ -904,6 +911,93 @@ impl Tools<'_> {
          self.refs(start, None);
       }
       println!("End crosswalk. No patch, hook, live invocation or compatibility verdict.");
+   }
+
+   /// Reference-build follow-up, not a locator or runtime patch.
+   /// Decode the caller from its entry, then print only the aligned
+   /// neighborhood of the observed call and the exact bounded consumers.
+   fn volume_native_receiver(&self) -> misstep::Result<()> {
+      let fail = |why: &str| misstep::Report::msg(why.to_owned());
+      let at = |rva: usize| self.base + rva;
+      let call = |site: usize| -> Option<usize> {
+         let bytes = self.image.read(site, 5)?;
+         if bytes[0] != 0xe8 { return None; }
+         x86::call_target(self.image, bytes, site).map(|(_, target)| target)
+      };
+      let scalar_is = |disp: usize, target: usize, value: f32| -> bool {
+         let Some(bytes) = self.image.read(disp, 4) else { return false };
+         let Ok(bytes) = <[u8; 4]>::try_from(bytes) else { return false };
+         let delta = i32::from_le_bytes(bytes);
+         disp.checked_add(4).and_then(|next| next.checked_add_signed(delta as isize)) == Some(target)
+            && self.image.read(target, 4) == Some(&value.to_le_bytes())
+      };
+      let receiver = at(0xd9bcf7a);
+      let caller = at(0xe3cc9d7);
+      let site = at(0xe3ce95e);
+      let map = at(0xd9d83d3);
+      let predicate = at(0xd9bd235);
+      let task = at(0xd9f1bb5);
+      if self.image.function_bounds(receiver) != Some((receiver, at(0xd9bd108)))
+         || self.image.function_bounds(site).map(|(start, _)| start) != Some(caller)
+         || call(site) != Some(receiver)
+         || call(at(0xd9bd014)) != Some(map)
+         || call(at(0xd9bd028)) != Some(predicate)
+         || call(at(0xd9bd05f)) != Some(task)
+         || !scalar_is(at(0xd9bcfd6), at(0x12ae7bb8), 100.0)
+         || !scalar_is(at(0xd9bcfe7), at(0x12b18fc8), 200.0)
+         || self.image.read(at(0xd9bd011), 3) != Some(&[0x0f,0x28,0xde])
+         || self.image.read(at(0xd9bd04c), 6) != Some(&[0xf3,0x0f,0x11,0x74,0x24,0x20])
+      {
+         return Err(fail("2498 receiver reference bounds, operands or call edges differ"));
+      }
+      println!("volume-native-receiver revision 1; reference PE; static only");
+      let decode = |root: usize, limit: usize| -> Option<Vec<x86::Line>> {
+         let (start, end) = self.image.function_bounds(root)?;
+         let size = end.checked_sub(start)?;
+         if start != root || size == 0 || size > limit || !self.image.is_code(root) {
+            return None;
+         }
+         let lines = x86::disasm(self.image.read(root, size)?, root, size);
+         if lines.first()?.addr != root || lines.last().is_none_or(|line| line.addr + line.len != end)
+            || lines.windows(2).any(|w| w[0].addr + w[0].len != w[1].addr)
+         {
+            return None;
+         }
+         Some(lines)
+      };
+      let lines = decode(caller, 65536).ok_or_else(|| fail("caller exact bounded decode unavailable"))?;
+      let index = lines.iter().position(|line| line.addr == site && line.len == 5)
+         .ok_or_else(|| fail("caller reference is not a decoded instruction"))?;
+      println!("Caller {} decoded {} instructions; neighborhood only", self.at(caller), lines.len());
+      for line in &lines[index.saturating_sub(32)..(index+33).min(lines.len())] {
+         println!("   {}  {}", self.at(line.addr), line.text);
+      }
+      let mut missing = 0;
+      for (root, label) in [
+         (receiver, "receiver"), (map, "first post-clamp consumer"),
+         (predicate, "conditional task predicate"), (task, "second post-clamp consumer"),
+      ] {
+         let Some(lines) = decode(root, 8192) else {
+            println!("MISS {label}: {} bounds={:x?}; no unbounded preview", self.at(root),
+               self.image.function_bounds(root));
+            missing += 1;
+            continue;
+         };
+         println!("{label}: {} complete linear decode, {} instructions, bounds={:x?}",
+            self.at(root), lines.len(), self.image.function_bounds(root));
+         for line in &lines {
+            println!("   {}  {}", self.at(line.addr), line.text);
+         }
+         println!("Direct rel32 calls:");
+         for line in &lines {
+            if let Some(target) = call(line.addr).filter(|_| line.len == 5) {
+               println!("   {} -> {} bounds={:x?}", self.at(line.addr), self.at(target),
+                  self.image.function_bounds(target));
+            }
+         }
+      }
+      println!("End receiver capture; missing bounded roots={missing}. No runtime or patch verdict.");
+      Ok(())
    }
 
    fn volume_check(&self) {

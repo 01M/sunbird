@@ -413,3 +413,7 @@ Operator built and ran standalone rustc policy suite, 28/28 passed, 0 failed/ign
 ## Offline coordinator checkpoint — 0364dd4
 
 Operator built and ran standalone Rust suite: 40/40 passed, 0 failures/ignored/measured/filtered, 0.31s. Twelve coordinator tests passed; not evidence of actual queue drain, native retirement or runtime behavior. Added nine storage tests, pending Cargo compilation/run. No native hooks changed.
+
+## Native-first crosswalk 2498 — 12513cb
+
+Operator built sigscan in 21.69s, exact executable hash guard completed; full standalone 218 lines contained in 264-line console transcript (Python checked). UI and conversion locator passed. Conversion target 5f6ac5 confirms finite clamp raw 0..200 /100, nonfinite fallback 1. Receiver 2 raw matches, 1 candidate after 100/200 constant and bounds filter, entry d9bcf7a, cap d9bcfe3, sole direct ref e3ce95e. First post-clamp consumer d9bd014 -> d9d83d3, second d9bd05f -> d9f1bb5 conditional on d9bd235. UI, receiver and conversion load same 200 literal 12b18fc8. Strong 2383 shape/ABI correspondence; no live validation or full consumer classification. See NATIVE_SITE_CROSSWALK.md. Next focused bounded receiver/consumer capture; no runtime modifications.
