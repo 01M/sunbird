@@ -584,3 +584,21 @@ Actual local Python attachment check: 343 report lines, 17033 bytes, exact conso
 ### Workflow reset evidence recheck
 
 Actual Python file comparison executed on available mounted report/console pairs. Using read_text(encoding='utf-8-sig').splitlines(), each standalone report is an exact contiguous match starting at console line 23. File bytes and physical line counts: native-sync-boundary 49204/959; native-route-callers 74766/1457; incoming-candidates 14865/296; incoming-handlers 17033/343. Counted instruction lines matching RVA format only inside fn headers and end markers: sync-boundary 342/483/119 (944); route-callers 895/175/89/267 (1426, excluding repeated predecessor previews); incoming-candidates 181/104 (285); incoming-handlers 157/175 (332). This is an independently executed transcription/count check now, not proof of runtime execution or retrospective proof that earlier claimed local checks actually ran. No Rust, PowerShell, client or live checks executed for workflow reset.
+
+### VB-W01 acceptance and evidence review
+
+Source review of be5b2e3 confirmed four changed files, direct parent ad00d3e,
+offline action allowlist, stock flag guard, explicit target reuse, Cargo exit
+propagation and no install/launch path. Accepted. Windows tests and build
+(11/11, 17.33 s) are operator/Codex-reported in the immutable
+[handoff](https://github.com/01M/sunbird/blob/be5b2e3f7304434726e4a2d28d1ea1441537aeb4/docs/volume-booster/TASK.md);
+not independently rerun here. Nonblocking limitations: target marker does
+not attest individual binaries, default executable selection may prefer
+DiscordDevelopment.exe; use explicit path for native fingerprint work.
+No runtime edits in acceptance. CI and broader script consolidation deferred.
+
+The four report/console pairs listed in the workflow reset evidence recheck
+were actually rechecked with Python in the current review session: identical
+contiguous matches at console line 23, same reported byte/line and instruction
+counts (944, 1426, 285, 332 respectively). This confirms those counts now,
+not whether a tool ran on an earlier turn.

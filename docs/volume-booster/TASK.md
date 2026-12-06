@@ -1,114 +1,86 @@
-# VB-W01 — Local workflow bootstrap
+# VB-N26-01 — Offline Rust final-body containment
 
-State: REVIEW. Owner: ChatGPT for handoff review.
-Base: ad00d3ec30dfd4aa7fd401ef11ad494bf321121f (workflow reset).
-Product work remains paused pending review.
+State: READY for local Codex. Base: be5b2e3 (VB-W01 accepted); pull the
+task-publication commit before implementation. One writer, research branch only.
+Read AGENTS.md (root and research), STATUS.md and N2/N3 in IMPLEMENTATION_PLAN.md.
+Previous task and review evidence: [VB-W01 handoff](https://github.com/01M/sunbird/blob/be5b2e3f7304434726e4a2d28d1ea1441537aeb4/docs/volume-booster/TASK.md).
 
-## Outcome
+## Outcome and decision
 
-Make routine offline work executable locally with one reusable command and
-one concise handoff, instead of asking the operator to copy individual commands
-and reports. Keep existing research tools and validated artifacts intact.
+Demonstrate that a bounded, owned final-body decision can preserve stock
+behavior and contain extended volume on a supported synthetic settings
+envelope, even when preceding request actions fail. The output must actually
+reach an in-memory local sink or be rejected. This is a feasibility test of
+a candidate boundary, not a production rewriter. If the supported subset
+cannot preserve unrelated data or reliably reject ambiguity, stop and report
+why; do not broaden the live interception surface.
 
 ## Scope
 
-Read root AGENTS.md, this directory's AGENTS.md, STATUS.md, and the relevant
-implementation-plan constraints. Check branch, HEAD, worktree and remotes first.
-Do not reset, stash, clean or overwrite any local modifications. Fast-forward
-only when clean, or stop and report conflicts. Inspect scripts/dev.ps1,
-existing volume scripts, Cargo configuration and Windows build conventions
-before implementing anything.
+Read the existing outbound census (volume_outbound_shape.rs), the checked-in
+synthetic vectors.json and check-vectors.mjs under diagnostics/volume-sync/
+fixtures, and the actual send_detour, finish, with_sent, deferred::wrap/poll
+and drop paths in runtime-desktop/src/discord.rs. Note where existing actions
+fall back to Pass and where final body replacement may fail. Use source
+references in the handoff; do not assume the model reproduces native ABI.
 
-Implement scripts/volume-lab.ps1 as a narrow offline entry point. Prefer existing
-commands over duplicated logic. Initial actions: status, test, build and a
-dry-run/plan mode. Use the existing GNU toolchain on this Windows machine.
-Status reports current commit, branch, dirty flag, tool availability, expected
-vs actual reference fingerprint (missing/mismatch is a status, not permission
-to launch), and existing compatible build locations. No raw environment dump,
-account data or process memory. Test runs the existing volume_route_origin::
-suite with --locked --profile dev-fast; build runs only the loader/injector
-build, with no install or launch. Default to stock compile flags (clear or
-reject experimental flags without silently modifying the operator's shell).
-No generic arbitrary command runner, runtime injection, automatic updates,
-network capture, account actions, or deletion.
+Implement a small Windows test-only Rust module (cfg(test) and target guard),
+or an equivalently isolated offline harness using existing dependencies.
+Prefer a narrow test module in runtime-desktop with no new Cargo dependencies
+or workspaces. Reuse bounded reader logic only if it preserves existing
+diagnostic behavior; no production request hook changes. No real request
+input, network or socket, injection, client launch, account data, storage
+or native map writes. The local sink is an in-memory recording test double,
+not an HTTP server. No expanded gain or incoming merge implementation.
 
-Reuse a compatible existing Cargo target for ordinary offline builds only
-when explicitly selected and provenance can be checked; otherwise use a new
-dedicated target-volume-lab directory. Do not overwrite any previously verified
-experimental DLL or injector. Explicitly report target and flags. Test/build
-failure must be nonzero and stop dependent commands. Report what actually ran;
-do not infer a test pass from a build. No new dependencies or CI changes in
-this task. Keep scope small; do not migrate all 50 historical scripts.
+## Required behavior
 
-## Acceptance
+- Explicit mode and route classification. Stock/disarmed and explicitly
+  unrelated synthetic requests retain normal modeled action semantics.
+  Armed exact PATCH settings-proto/1 candidates validate the final body
+  after all modeled replacements; unknown or unsupported candidate bodies
+  cannot reach the sink unchecked. Do not equate exact-route coverage with
+  coverage of all possible native export routes.
+- Preserve the original body byte-for-byte on the supported unchanged path.
+  For finite nonnegative fixed32 volume above the provisional wire cap 200,
+  modify only the corresponding four bytes in a separate decoded protobuf
+  copy, then encode the settings field. Preserve all unrelated protobuf bytes,
+  including unknown fields and separate user/stream context. Preserve other
+  JSON values; explicitly document and test any JSON representation changes
+  (do not claim byte-exact JSON round-trip if using reserialization).
+- Bound encoded/decoded size, field count and checked lengths; reject malformed
+  or ambiguous data, duplicate settings/field/map keys (per context), invalid
+  volumes, unsupported wire/body forms. Validate the entire supported subset
+  before returning a modified copy. Treat absence of fields as absence, not
+  fabricated defaults. Never partially apply on rejection.
+- Model immediate/deferred Pass/Drop/Replace and prior replacement precedence
+  based on source. Include observation failure, deferred wrapping failure,
+  dropped/cancelled request and modeled final replacement failure. Verify
+  armed candidate failure cannot send original unvalidated or uncapped bytes.
+  Distinguish an injected test failure from real host allocation failure,
+  panic abort, FFI fault or other unmodeled behavior. No production guarantee.
+- Compare actual Rust outputs to all seven positive and six rejected existing
+  outgoing golden groups. Add targeted envelope, bounded parser and sink
+  cases covering stock, extended voice/stream, malformed/unknown, duplicate
+  key, padded/unpadded Base64, idempotence, unchanged original and unrelated
+  data, ordinary/drop/replacement/deferred/failure behavior. Do not weaken
+  goldens to match implementation. Document any intentionally unsupported
+  valid protobuf/JSON shapes and why. Incoming 16-case oracle stays unchanged.
 
-- PowerShell parse and dry-run checks succeed; dry-run performs no build,
-  client launch or file mutation. Status succeeds or reports a precise blocker.
-- Verify nonzero failure behavior with a safe synthetic/mock command or an
-  isolated temporary fixture, not a real client. Demonstrate missing/mismatched
-  reference handling without editing the installed binary.
-- Run the existing 11-test suite on current v0.7.0 source, if local toolchain
-  prerequisites are available; report exact commands, counts and exit codes.
-  Optional build only if tests pass and it adds value. Do not rebuild old
-  diagnostic modes, install, launch, or perform a live trial.
-- Source changes limited to the wrapper, narrowly scoped tests if needed,
-  and a short usage section in this README or an existing workflow document.
-  No VolumeBooster functional changes. Review diff and git status before
-  committing; no generated artifacts or private logs.
-- Update this task state to REVIEW with the evidence summary below. Keep
-  STATUS.md changes limited to new verified baseline facts. Commit focused
-  changes. Push only if the operator authorizes this exact research branch.
-  Stop at handoff; do not start N2.6 or modify upstream/main.
+## Acceptance and handoff
 
-## Handoff
+Run the new Rust suite and the existing 11 route_origin tests on the same
+source with locked offline GNU dev-fast and the dedicated target-volume-lab.
+Run the existing Node fixture checker if Node is available. Reuse the stock
+target explicitly; don't rebuild historical diagnostics or the loader unless
+necessary. Add a narrow test selector to volume-lab only if it helps repeat
+this task without expanding commands; otherwise use explicit Cargo filter
+and record it. Review root instructions for formatting (nightly rustfmt only
+on touched files or match surrounding style); no repository-wide formatting.
 
-VB-W01. Clean `experiment/volume-booster` fast-forwarded from `73ba1e7`
-to `ad00d3e` from `fork` (`01M/sunbird`). Review head is the commit containing
-this handoff. Changes cover `scripts/volume-lab.ps1`, its README usage, this
-handoff and the verified baseline in STATUS.
-
-### Workflow checks
-
-- TESTED on Windows x86-64, source `ad00d3e` with wrapper and README edits.
-  PowerShell `Parser.ParseFile` returned zero errors. `test -Plan` and
-  `build -Plan` each exited 0 in an isolated fixture whose paths, file sizes
-  and modification timestamps were unchanged.
-- TESTED with `pwsh -NoProfile -File scripts/volume-lab.ps1 status` and
-  `status -ReferenceExe <path>`. Exit 0 for both missing and mismatched
-  synthetic references. The mismatch reported the computed hash and left the
-  fixture hash unchanged. The sandbox default LocalAppData path reported
-  missing. With the installed `DiscordPhoenix/app/Discord.exe` supplied
-  explicitly, the on-disk SHA-256 matched the Phoenix 2498 reference
-  `30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898`.
-- TESTED in isolated fixtures. A malformed Cargo manifest propagated Cargo
-  exit 101 through `test`. An inherited synthetic `SUNBIRD_VOLUME_*` flag
-  exited 1 before target creation and left the caller's flag intact.
-  `build -ReuseTarget` on an unmarked target exited 1 and preserved the
-  synthetic DLL's hash.
-
-### Stock GNU tests and build
-
-- TESTED with Rust 1.100.1, Windows GNU x86-64, using the dedicated ignored
-  `target-volume-lab` directory. Cargo compiled the unchanged v0.7.0 Rust
-  source at `ad00d3e`. `pwsh -NoProfile -File scripts/volume-lab.ps1 test`
-  exited 0 with 11 passed, zero failed or ignored, 119 filtered out.
-- TESTED after the suite passed. `pwsh -NoProfile -File scripts/volume-lab.ps1
-  build -ReuseTarget` exited 0 in 17.33 s and produced `phoenix.dll` and
-  `phoenix-inject.exe` in the dedicated GNU dev-fast output.
-
-```powershell
-cargo +stable-x86_64-pc-windows-gnu test --locked --offline --profile dev-fast --target x86_64-pc-windows-gnu --target-dir target-volume-lab -p phoenix-runtime-desktop --lib volume_route_origin::
-cargo +stable-x86_64-pc-windows-gnu build --locked --offline --profile dev-fast --target x86_64-pc-windows-gnu --target-dir target-volume-lab -p phoenix-loader -p phoenix-inject
-```
-
-The wrapper passes the absolute target path. Builds use cached dependencies
-and stock VolumeBooster flags.
-
-### Scope and handoff
-
-SOURCE review covered the action allowlist, Cargo argument construction, exit
-propagation, explicit target reuse and stock flag guard. Existing research
-targets were left in place. No Discord launch, install, update, process
-inspection, account action or live validation occurred. N1/N2/N3 gates are
-unchanged. After review acceptance, the recommended task is N2.6 offline
-final-body containment with a local test sink.
+Report actual commands, exit codes, test counts, revision/dirty-tree marker,
+toolchain, coverage and unresolved cases; distinguish source review and model
+tests from native execution. No CI changes required yet. Review diff, keep
+fixtures synthetic, no artifacts/private logs. Update TASK.md to REVIEW and
+STATUS.md only for newly supported facts. Commit and push to the authorized
+research branch, then stop. N2 and N3 remain open; no new native experiment.

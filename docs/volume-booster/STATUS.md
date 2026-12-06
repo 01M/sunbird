@@ -1,7 +1,7 @@
 # VolumeBooster status
 
 Updated 2026-12-06. Research baseline: 2d890f5; upstream main 54433f4
-(v0.7.0) integrated at fd12d8d. Active task: [VB-W01](TASK.md).
+(v0.7.0) integrated at fd12d8d. Active task: [VB-N26-01](TASK.md).
 Windows x86-64 only. Native First; no production architecture selected.
 
 ## Baseline
@@ -13,7 +13,7 @@ Windows x86-64 only. Native First; no production architecture selected.
 - Latest offline baseline: ad00d3e (Sunbird 0.7.0), stock locked GNU dev-fast,
   11 targeted tests passed and loader/injector built in `target-volume-lab`.
   The on-disk Phoenix 2498 hash matched when the executable was supplied
-  explicitly. See [VB-W01](TASK.md) for commands and scope.
+  explicitly. See [VB-W01 handoff](https://github.com/01M/sunbird/blob/be5b2e3f7304434726e4a2d28d1ea1441537aeb4/docs/volume-booster/TASK.md) for commands and scope.
 - Last verified diagnostic build: 013221b (Sunbird 0.6.9), locked GNU dev-fast,
   11 targeted tests passed and loader/injector built. Observer live trial
   complete. The nested WASM lockfile is historical. Regenerate with Cargo
@@ -40,7 +40,7 @@ N0 frozen. N1 sufficient for N2 research but not closed. N2.5 unresolved.
 N2.6 next product task: offline Rust final-body decision and local test sink
 ([scope](NATIVE_STATE_TRACE.md#next-decision-n26-concrete-offline-containment-before-further-native-exploration)).
 N3 blocked on native evidence, complete containment and rollback. N4/N5 not
-started. Workflow task VB-W01 is a temporary enabler, not progress through N2.
+started. VB-W01 accepted after source review of be5b2e3; operator/Codex-reported Windows checks, not independently rerun. Resume N2.6 via VB-N26-01. The lab target marker identifies intended stock build directory, not individual DLL provenance; explicitly specify reference executable for future native work. Further wrapper migration and CI automation deferred until concrete repeatable needs.
 
 Closed experiments: cache census, route/response/outbound shape and route
 stack, Rust metadata, incoming names and bounded static name-based series.
