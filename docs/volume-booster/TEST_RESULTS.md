@@ -544,3 +544,7 @@ Source review only. Five new synthetic tests plus three existing route-origin te
 ### First outbound Windows build (2ad5195)
 
 Locked test compilation succeeded (1m 51s), without warnings in the supplied output. 7/8 targeted tests passed; categories_and_map_separation panicked in the synthetic len_field helper because its 135-byte audio field exceeded the one-byte length limit. Parser classification assertion not reached. Fixed test-only varint length generation, asserted the combined case crosses 127 bytes, added explicit length boundary test (0, 127, 128, 16383, 16384). Nine targeted tests now expected. Production parser and scope unchanged. Retry pending; loader/injector build did not execute.
+
+### Outbound Windows retry (0b355e4)
+
+Locked GNU dev-fast build 12.94 s, all 9 targeted tests passed, 0 failed, 119 filtered out. Locked loader/injector build 15.28 s. No warnings in supplied console. Live capture and outbound shape/units remain unverified. Next one bounded stock-only trial using existing isolated build, no rebuild; exact fingerprint and staged-update preflight, create PHOENIX_HOME before launch.

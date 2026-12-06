@@ -32,13 +32,13 @@ secure erasure guarantee. No durable per-target data.
 
 ## Build review
 
-Six synthetic tests plus the three existing route-origin tests (nine total). First locked build compiled successfully; 7/8 tests passed before a test-only length helper fix and boundary regression test. Retry required.
+Six synthetic tests plus the three existing route-origin tests (nine total). First locked build compiled successfully; 7/8 tests passed before a test-only length helper fix and boundary regression test. Retry at 0b355e4 passed all nine targeted tests (119 filtered out), locked test build 12.94 s and loader/injector build 15.28 s. No warnings reported.
 Use existing GNU toolchain and a separate target-route-outbound directory.
 Run cargo test --locked --profile dev-fast -p phoenix-runtime-desktop --lib
 volume_route_origin:: then build loader/injector --locked if tests pass.
 The workspace already contains base64 0.23.1; direct dependency added and
 only its existing package name added to desktop's lock dependency list.
-Compiler validation pending. Do not run live before build/test review.
+Locked compiler and test validation complete. Live capture is not yet verified. No rebuild needed for this documentation checkpoint.
 
 ## Live trial (only after build review)
 
