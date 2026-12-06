@@ -215,6 +215,10 @@ struct RawBody {
    _rest: [u64; 2],
 }
 
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+#[path = "volume_transport_ownership.rs"]
+mod volume_transport_ownership;
+
 #[repr(C)]
 struct RawMethod {
    bytes: [u8; 24],

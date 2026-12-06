@@ -38,7 +38,11 @@ Windows x86-64 only. Native First; no production architecture selected.
 
 N0 frozen. N1 sufficient for N2 research but not closed. N2.5 unresolved.
 N2.6 offline Rust final-body decision accepted at 1ada4d1 after source
-review ([handoff](https://github.com/01M/sunbird/blob/1ada4d17c9a53febecef96f4b8a10401c06506be/docs/volume-booster/TASK.md)). Codex-reported 18/18 Rust tests and 29/29 Node cases; not independently rerun. Next: test actual Rust-owned body representation and commit/reject feasibility offline in VB-N26-02. Native ownership/cleanup and full export coverage remain unproven.
+review ([handoff](https://github.com/01M/sunbird/blob/1ada4d17c9a53febecef96f4b8a10401c06506be/docs/volume-booster/TASK.md)). The earlier Node run reported 29/29 cases.
+VB-N26-02 is at [REVIEW](TASK.md#implementation-handoff). Six offline
+tests exercised commit/reject and clone/drop with synthetic Rust-owned
+RawBytes. The 18 route-origin tests also passed on the same source. Native
+ownership, cleanup and full export coverage remain unproven.
 N3 blocked on native evidence, complete containment and rollback. N4/N5 not
 started. VB-W01 accepted after source review of be5b2e3; operator/Codex-reported Windows checks, not independently rerun. The lab target marker identifies intended stock build directory, not individual DLL provenance; explicitly specify reference executable for future native work. Further wrapper migration and CI automation deferred until concrete repeatable needs.
 

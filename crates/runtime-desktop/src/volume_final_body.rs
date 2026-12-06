@@ -154,6 +154,10 @@ fn contain(body: &[u8]) -> Result<Option<Vec<u8>>, Error> {
    Ok(Some(output))
 }
 
+pub fn contain_owned_body(body: &[u8]) -> Result<Option<Vec<u8>>, ()> {
+   contain(body).map_err(|_| ())
+}
+
 #[derive(Clone, Copy)]
 enum Mode {
    Disarmed,
@@ -391,7 +395,7 @@ fn wire_and_size_limits() {
    assert_eq!(contain(&envelope(&incomplete, true)), Err(Error::Malformed));
 }
 
-fn extended() -> (Vec<u8>, Vec<u8>) {
+pub fn extended() -> (Vec<u8>, Vec<u8>) {
    let vectors = goldens();
    let vector = &vectors.outgoing[2];
    (envelope(&hex(&vector.input_hex), true), envelope(&hex(&vector.expected_hex), true))

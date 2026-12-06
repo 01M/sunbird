@@ -11,6 +11,8 @@ use std::{
 
 #[path = "volume_outbound_shape.rs"]
 mod outbound_shape;
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+pub use outbound_shape::volume_final_body;
 #[path = "volume_incoming_names.rs"]
 pub(crate) mod incoming_names;
 

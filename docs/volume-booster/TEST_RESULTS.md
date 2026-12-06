@@ -624,3 +624,10 @@ forwards for cleanup. Neither synthetic reject nor a source comment proves
 a safe host failure/cleanup path. Next VB-N26-02 tests the actual Rust-owned
 body representation offline, without live transport changes. N2 and N3 gates
 unchanged.
+
+### VB-N26-02 implementation (46b617d plus working-tree changes)
+
+TESTED on Windows x86-64 with locked offline GNU dev-fast in the existing
+`target-volume-lab`. Six synthetic RawBytes ownership tests and 18 existing
+route-origin tests passed. See the [handoff](TASK.md#implementation-handoff)
+for commands, ownership assertions and the unverified native requirements.
