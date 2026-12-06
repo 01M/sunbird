@@ -33,6 +33,7 @@ use crate::{
       Tweak,
    },
    stream,
+   super_reactions,
    user_link,
 };
 
@@ -47,6 +48,7 @@ pub enum Hold {
    ExpandRoles,
    StayAfterForward,
    OpenUnloadedUsers,
+   SuperReactions,
    QuickReactions(u8),
    SoundVolume(u8),
    HiddenGift,
@@ -102,6 +104,7 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
       #[cfg(not(x86_desktop))]
       Hold::FavoriteMedia => false,
       Hold::StreamQuality => stream::ready(),
+      Hold::SuperReactions => super_reactions::ready(),
       Hold::HiddenCalls => call_buttons::ready(),
       Hold::HiddenRow(_) => composer::buttons::ids_hooked(),
       Hold::HiddenCount(_) | Hold::CallIdleOff(_) | Hold::NoF1 => true,
@@ -166,6 +169,7 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
          | Hold::CtrlEnterSend
          | Hold::GifPaste
          | Hold::StreamQuality
+         | Hold::SuperReactions
          | Hold::HiddenCalls
          | Hold::HiddenRow(_)
          | Hold::NoF1
@@ -209,6 +213,7 @@ fn apply(held: &[Held]) {
    #[cfg(any(x86_desktop, arm64_desktop))]
    crate::gif_paste::enable(held.iter().any(|entry| entry.hold == Hold::GifPaste));
    stream::unlock(held.iter().any(|entry| entry.hold == Hold::StreamQuality));
+   super_reactions::enable(held.iter().any(|entry| entry.hold == Hold::SuperReactions));
    call_buttons::hide(held.iter().any(|entry| entry.hold == Hold::HiddenCalls));
    composer::hide_rows(held.iter().filter_map(|entry| {
       if let Hold::HiddenRow(row) = entry.hold { Some(row) } else { None }

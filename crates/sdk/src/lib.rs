@@ -111,6 +111,8 @@ names! {
       /// opens the profile popout, which fetches it. Mobile fetches it and
       /// hands it to response hooks, so the mention can redraw.
       OpenUnloadedUsers = "open-unloaded-users",
+      /// Every reaction you add is a super reaction. Desktop only.
+      SuperReactions = "super-reactions",
       NoHaptics = "no-haptics",
       SpotifyKeepPlayingInVoice = "spotify-keep-playing-in-voice",
       SpotifyKeepActivityWhenIdle = "spotify-keep-activity-when-idle",
@@ -168,6 +170,8 @@ names! {
       Badges = "badges",
       /// `/users/@me/relationships`
       Relationships = "relationships",
+      /// `/channels/{channel}/messages/{message}/reactions/{emoji}/@me`
+      Reaction = "reaction",
    }
 }
 

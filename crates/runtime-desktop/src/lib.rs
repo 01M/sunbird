@@ -85,6 +85,7 @@ mod spotify;
 mod staff;
 mod sticker;
 mod stream;
+mod super_reactions;
 mod toolbar;
 mod user_link;
 mod user_panel;
@@ -461,6 +462,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("forward", || forward::install(&ix));
    feature("user_link", || user_link::install(&ix));
    feature("reactions", || reactions::install(&ix));
+   feature("super_reactions", || super_reactions::install(&image, &ix));
    feature("toolbar", || toolbar::install(&image, &ix));
    feature("badges", || badges::install(&image, &ix));
    feature("emoji", || emoji::install(&image, &ix));
@@ -967,6 +969,7 @@ impl Platform for Desktop {
          Tweak::ExpandProfileRoles => Hold::ExpandRoles,
          Tweak::StayAfterForward => Hold::StayAfterForward,
          Tweak::OpenUnloadedUsers => Hold::OpenUnloadedUsers,
+         Tweak::SuperReactions => Hold::SuperReactions,
          Tweak::SpotifyKeepPlayingInVoice => Hold::Spotify(spotify::Tweak::NoAutoPause),
          Tweak::SpotifyKeepActivityWhenIdle => Hold::Spotify(spotify::Tweak::IdleActivity),
          Tweak::UnlockStreamQuality => Hold::StreamQuality,
