@@ -74,6 +74,7 @@ mod staff;
 mod sticker;
 mod stream;
 mod toolbar;
+mod user_link;
 mod user_panel;
 mod views;
 #[cfg(target_os = "linux")] mod wheel;
@@ -405,6 +406,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("spotify", || spotify::install(&ix));
    feature("sidebar", || sidebar::install(&image, &ix));
    feature("forward", || forward::install(&ix));
+   feature("user_link", || user_link::install(&ix));
    feature("reactions", || reactions::install(&ix));
    feature("toolbar", || toolbar::install(&image, &ix));
    feature("badges", || badges::install(&image, &ix));
@@ -892,6 +894,7 @@ impl Platform for Desktop {
          Tweak::CollapseChannels => Hold::CollapsedChannels,
          Tweak::ExpandProfileRoles => Hold::ExpandRoles,
          Tweak::StayAfterForward => Hold::StayAfterForward,
+         Tweak::OpenUnloadedUsers => Hold::OpenUnloadedUsers,
          Tweak::SpotifyKeepPlayingInVoice => Hold::Spotify(spotify::Tweak::NoAutoPause),
          Tweak::SpotifyKeepActivityWhenIdle => Hold::Spotify(spotify::Tweak::IdleActivity),
          Tweak::UnlockStreamQuality => Hold::StreamQuality,

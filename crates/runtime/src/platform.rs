@@ -132,6 +132,8 @@ pub enum Tweak {
    StayAfterForward,
    /// Stops F1 from opening Discord's help page.
    NoF1,
+   /// Mentions of users Discord has not loaded open their profile popout.
+   OpenUnloadedUsers,
    NoHaptics,
    SpotifyKeepPlayingInVoice,
    SpotifyKeepActivityWhenIdle,
@@ -168,6 +170,7 @@ impl FromStr for Tweak {
          "expand-profile-roles" => Self::ExpandProfileRoles,
          "stay-after-forward" => Self::StayAfterForward,
          "no-f1" => Self::NoF1,
+         "open-unloaded-users" => Self::OpenUnloadedUsers,
          "no-haptics" => Self::NoHaptics,
          "spotify-keep-playing-in-voice" => Self::SpotifyKeepPlayingInVoice,
          "spotify-keep-activity-when-idle" => Self::SpotifyKeepActivityWhenIdle,

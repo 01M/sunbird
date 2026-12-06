@@ -106,6 +106,10 @@ names! {
       StayAfterForward = "stay-after-forward",
       /// Stops F1 from opening Discord's help page.
       NoF1 = "no-f1",
+      /// A clicked mention of someone Discord has not loaded opens their
+      /// profile popout, which fetches them, in place of "You don't have
+      /// access to this link". Desktop only.
+      OpenUnloadedUsers = "open-unloaded-users",
       NoHaptics = "no-haptics",
       SpotifyKeepPlayingInVoice = "spotify-keep-playing-in-voice",
       SpotifyKeepActivityWhenIdle = "spotify-keep-activity-when-idle",
