@@ -576,3 +576,7 @@ Exact-reference search exited 0; attached 24-line, 1665-byte report read locally
 ### Direct incoming event filter capture (04f6e4a)
 
 Local attachment comparison: 296 report lines, 14865 bytes, exactly match console 23–318. Two complete bodies, 1229 bytes/285 instructions. Both filter accepted names and call distinct success-path targets b4cf660 and 991f60. No direct volume operation or proven reducer/merge. Next one bounded two-target capture authored, not run; no runtime change.
+
+### Incoming success-path handler capture (73ba1e7)
+
+Actual local Python attachment check: 343 report lines, 17033 bytes, exact console lines 23–365 of 367. Two complete bodies 711/724 bytes, 157/175 instructions. Both inspect 0xa8-stride records for tag 0x0c and schedule tasks; no proven native audio merge. Name-based static series closed. Next concrete offline final-body Rust/local-sink containment implementation, not a live rewriter. No new code/build/test in this checkpoint.

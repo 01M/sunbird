@@ -1,6 +1,6 @@
 # VolumeBooster — native-first implementation plan
 
-Date: 2026-12-06. **Authoritative active plan.** Replaces the post-v13 hybrid proposal. No production architecture selected yet. Current execution status: N2.5; see [current execution order](#current-execution-order). Research branch checkpoint [3195dc4](https://github.com/01M/sunbird/commit/3195dc415b581f2f1dda358fb95fcc673c90222b); preserve history and evidence. The [superseded plan](IMPLEMENTATION_PLAN_HYBRID_ARCHIVE.md) is historical only. Do not execute its remaining gates in parallel.
+Date: 2026-12-06. **Authoritative active plan.** Replaces the post-v13 hybrid proposal. No production architecture selected yet. Current execution status: N2.6 offline containment; N2.5 ownership/merge unresolved; see [current execution order](#current-execution-order). Research branch checkpoint [3195dc4](https://github.com/01M/sunbird/commit/3195dc415b581f2f1dda358fb95fcc673c90222b); preserve history and evidence. The [superseded plan](IMPLEMENTATION_PLAN_HYBRID_ARCHIVE.md) is historical only. Do not execute its remaining gates in parallel.
 
 ## Objective and constraints
 
@@ -82,7 +82,7 @@ Current evidence checkpoint: [013221b](https://github.com/01M/sunbird/commit/013
 | --- | --- | --- |
 | N0 | Documentation freeze complete | Recheck actual local baseline before new experiments. |
 | N1 | Sufficient to start N2; not fully closed | Exact 2498 task/dispatcher/replay linkage, stream controls, production locators and independent live confirmation. |
-| N2 | Active (N2.5) | Native ownership/lifetime, outgoing containment and incoming reconciliation. |
+| N2 | Active (N2.6 offline; N2.5 unresolved) | Native ownership/lifetime, outgoing containment and incoming reconciliation. |
 | N3 | Blocked | N1/N2 prerequisites and rollback/outbound safety before any extended native write. |
 | N4 | Not started | Full UX, lifecycle, isolation, restart and stream parity validation. |
 | N5 | Not started | Minimal opt-in integration, compatibility and upstream review. |
@@ -104,7 +104,9 @@ Outgoing route, response and outbound field shapes, native getter/writer family,
 
 The [name-only DispatchObserver census](RUNTIME_INCOMING_NAMES.md) passed 11/11 targeted tests and live READY/heartbeat/four USER_SETTINGS_PROTO_UPDATE callbacks (013221b). Observer coverage established for that name, not reducer identity or unique dispatch count. Budget exhausted; AUDIO_SETTINGS_UPDATE remains unknown. Upstream v0.7.0 merged at fd12d8d; version-only change verified and research base64 dependency preserved. New tree not compiled; no Phoenix update.
 
-Incoming anchor search complete at cdcf45a: six occurrences, nine code references across six roots. Both direct-reference owners captured at 04f6e4a: event-name filters with concrete conditional calls to b4cf660 and 991f60. Next: one bounded inspection of those two direct success-path callees using scripts/volume-native-incoming-handlers-2498.ps1. No generic recursion; close this static series if neither yields a semantic audio-state lead. No rebuild or repeat live trial. Do not treat name reference as a native merge site. N3 blocked; storage, ownership, incoming reconciliation, complete outbound containment and rollback remain open.
+Incoming name-based static series closed at 73ba1e7. Both success-path bodies consume 0xa8-stride/tag-0x0c records and schedule tasks, but do not establish native audio merge or ownership. Shared record size with c867260 is a clue only. Do not follow task descriptors or unknown helpers on this evidence alone.
+
+Next single action: N2.6 concrete offline Rust final-body decision and local test sink, as specified at the end of NATIVE_STATE_TRACE.md. Reuse bounded wire logic where justified, compare existing goldens, test actual output and rejection behavior across modeled immediate/deferred action paths and failures; no network, real payloads or live transport integration. No new user trial, scanner or build required until implementation review. Native ownership, persistence, incoming reconciliation, complete outbound containment and rollback remain open. N3 blocked.
 
 
 The response-shape experiment is finished. Keep the temporary probe disabled unless a new scoped test needs it. Never assume that observing a response identifies the outbound body or proves application of incoming settings. The lack of a cache key match is not proof of absent native persistence. Operator-reported restart retention is not a controlled extended-state test.
