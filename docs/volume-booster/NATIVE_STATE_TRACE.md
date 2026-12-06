@@ -75,3 +75,14 @@ Reread Vencord volumeBooster/index.ts at blob 0592fca5b26c7bc48f8e3ac1291b9732cd
 Public community protocol documentation (not official Discord API guarantees) lists an individual audio settings update route and AUDIO_SETTINGS_UPDATE event in addition to the preloaded user settings protobuf and USER_SETTINGS_PROTO_UPDATE. Sources: https://docs.discord.foundation/resources/user-settings , https://docs.discord.foundation/resources/user-settings-proto , https://docs.discord.foundation/gateway/gateway-events (search excerpts inspected; full page retrieval unavailable). PhoeCord pinned a32930c volume_booster.rs only matches settings-proto/1 PATCH, GET/PATCH responses, READY and USER_SETTINGS_PROTO_UPDATE. Its route coverage therefore cannot be assumed sufficient for Phoenix; Vencord's semantic state/sync patches are the stronger reference. Do not issue requests to either route.
 
 Next bounded offline discriminator: search existing sigscan for the static strings audio-settings and AUDIO_SETTINGS_UPDATE under the known 2498 hash. No new runtime or scanner build; at most these two searches, no recursively scanning generic helpers. Positive anchors only establish presence; correlate to previously identified setter task or native merge before treating as actual route. Negative search is not proof of absence. If inconclusive, prepare narrowly scoped passive stock observation for when a partner is available, not additional persistence modules. No above-stock native writes until outbound boundary verified. A/B native-first preference unchanged.
+
+
+## N2.2 route census result — ab6855a
+
+Operator ran scripts/volume-native-sync-routes-2498.ps1; uploaded report SHA256 of target matches pinned 2498 (30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898).
+- audio-settings: scanner exit 1, literal not found; negative evidence limited to searched representation.
+- AUDIO_SETTINGS_UPDATE: scanner exit 0; exact occurrence at RVA 0x170e9508, xref 0xaeda5fa in containing function 0xaeda0d0 (+0x52a).
+- Second occurrence at RVA 0x17d70c2b, literal begins five bytes earlier (0x17d70c26); xref 0xd7023bd in containing function 0xd702244 (+0x179).
+- No proof that either function processes an actual incoming event, nor that the separate REST route is absent. No runtime or persistence verdict.
+
+One bounded follow-up is justified by the two positive anchors: decode only their containing entries and retain a short neighborhood around each verified instruction. Distinguish event-name registration/formatting/decoding from actual dispatch or native merge. Do not recurse into generic helpers. If the result cannot directly establish a link to the native state, stop static exploration for this discriminator and proceed with passive observation design. No production patches, new scanner build, cache access or outbound writes.
