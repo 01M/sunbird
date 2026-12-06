@@ -504,3 +504,7 @@ Exact-reference static capture: two complete bodies, 595 bytes total, 135 decode
 ## N2.5 native map writer (4657e97)
 
 Exact-reference static capture; standalone 313 lines exactly match console 22–334 of 336. Both SHA guards passed. Two complete bodies, 1290 bytes / 302 decoded instructions. b8ac840 matches native map lookup and float offset, compares default/prior value and forwards unchanged scalar in 16-byte record to candidate insertion helper. c8dc690 processes two old/new map pairs and returns vector-like changes. No additional upper clamp in captured writer body, no live above-stock writes, no proven storage or sync. Move to bounded sync-boundary capture; see NATIVE_STATE_TRACE.md.
+
+## N2.5 static sync boundary (a6c7bfc)
+
+Exact-reference capture passed both hash guards; 959 report lines match console 23–981. Three complete bodies (4827 bytes, 944 instructions). c867260 updates native state; two route roots share formatting helper 0f21442. No verified outgoing scalar/HTTP method link or persistence verdict. Static discriminator closed as inconclusive; next scoped runtime route-origin proposal recorded in NATIVE_STATE_TRACE.md, not implemented or tested.
