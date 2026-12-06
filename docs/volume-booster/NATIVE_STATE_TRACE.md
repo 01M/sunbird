@@ -109,3 +109,10 @@ N2.4 next: keep the current probe unchanged. If a partner is available, enable o
 ## N2.4 live REST response observation
 
 Operator screenshot following the stock volume trial instructions shows probe seq=1 REST PATCH settings-proto/1 status=200 count=1 at 07:51:23 and seq=2 REST PATCH settings-proto/1 status=200 count=2 at 07:51:49. No alternative audio-settings callback is visible in the screenshot. This establishes live REST observer delivery and successful settings-proto/1 PATCH activity. The operator has not explicitly specified which actions correspond to these timestamps (slider change, restoration, or unrelated settings activity); causal attribution remains pending. No body was inspected; no proof of audio field contents, incoming merge, persistence, or exhaustive route coverage. Sunbird updater line reports 2026.12.06.0103-54433f4. Do not equate this with the Phoenix binary fingerprint.
+
+
+## N2.4 operator confirmation and next boundary
+
+Operator explicitly confirms seq=1 (07:51:23) followed the stock participant-volume change, and seq=2 (07:51:49) followed restoration. This is a positive change/restore correlation for successful PATCH settings-proto/1 responses in the installed Sunbird client, and satisfies the live REST route discriminator. Prioritize this route; no exclusive route, serialized field, units, persistence or incoming-merge verdict. Both relevant gateway subscriptions remain unavailable. Stop repeating the same route trial.
+
+Next N2.5: distinguish native map ownership/lifetime, outgoing serialization and incoming reconciliation. Review already captured native dataflow and actual existing transport/registry source against the pinned protocol schema before selecting another diagnostic. Prepare synthetic containment fixtures as required by Gate N2; do not capture real payloads or add production interception solely because PhoeCord does so. A response observer cannot establish the exact outgoing scalar. If this requires a new diagnostic with different permissions or data handling, specify its minimal scope and limits first. Keep native writes stock-only. No separate persistent preferences, no N3 authorization.
