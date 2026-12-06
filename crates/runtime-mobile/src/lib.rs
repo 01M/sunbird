@@ -8,7 +8,8 @@ mod bridge;
 mod debug;
 mod discord;
 #[cfg(target_os = "android")] mod discord_update;
-#[cfg(all(target_os = "android", target_arch = "aarch64"))] mod favorite_media;
+#[cfg(all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64"))]
+mod favorite_media;
 #[cfg(target_os = "android")] mod fetch;
 #[cfg(target_os = "android")] mod fonts;
 #[cfg(target_os = "ios")] mod foundation;
@@ -251,9 +252,9 @@ impl Platform for Mobile {
    fn take(&self, plugin: &str, tweak: Tweak) -> Result<Holding, UiRefusal> {
       match tweak {
          Tweak::NoHaptics => Ok(Holding::Tweak(bridge::disable_haptics(plugin.to_owned()))),
-         #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+         #[cfg(all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64"))]
          Tweak::FavoriteMedia => favorite_media::take().map(Holding::Tweak),
-         #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+         #[cfg(not(all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64")))]
          Tweak::FavoriteMedia => Err(UiRefusal::NotOnThisPlatform),
          Tweak::HideFriendRequestCount
          | Tweak::HideMessageRequestCount
@@ -278,7 +279,7 @@ impl Platform for Mobile {
 
    fn let_go(&self, holding: Holding) {
       match holding {
-         #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+         #[cfg(all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64"))]
          Holding::Tweak(id) if favorite_media::release(id) => {},
          Holding::Tweak(id) => bridge::enable_haptics(id),
          Holding::Hidden(id) => patches::hidden::unhide(id),
