@@ -19,10 +19,23 @@ and injector. No live run until the compile/test result is reviewed. Tests
 cover exact route matching, event budget/window and executable-RVA filtering.
 They do not test Windows unwinding, the actual locator or live state.
 
-## Controlled trial (after build review)
+## Build result (02aa987)
+
+Windows GNU dev-fast: 3/3 targeted unit tests passed, 119 filtered out;
+test build 18.21 s, loader/injector build 16.30 s, no warnings reported.
+Live unwinding and locator operation remain unverified. No rebuild needed
+for this documentation-only checkpoint.
+
+## Controlled trial
 
 Exit Phoenix fully and keep the previous WASM probe and other experimental
-plugins disabled. Use only a separate diagnostic DLL with the exact reference
+plugins disabled. Use a fresh separate PHOENIX_HOME to avoid loading the
+regular installed user plugins. The explicit-DLL injector still runs
+crates/inject/src/discord.rs::apply against the ordinary Sunbird update
+staging directory; PHOENIX_HOME does not redirect that directory. Stop if
+any staged directories are present (including incomplete stages); inspect
+rather than move/delete them. Verify exact reference SHA-256 before launch.
+Do not change the updater or installed binaries for this test. Use only a separate diagnostic DLL with the exact reference
 Phoenix 2498. The runtime verifies on-disk SHA-256, main-module identity, PE
 pointer width and executable section ranges once at initialization; this is
 not full mapped-memory integrity attestation. It logs READY only if armed.

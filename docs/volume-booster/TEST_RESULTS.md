@@ -516,3 +516,7 @@ Source review only. Three unit tests authored; Windows compile, linking and exec
 ### First Windows build attempt (8f8d83e)
 
 Operator pulled successfully. The opt-in runtime unit-test build stopped before linking with E0277: sha2 0.11 digest output does not implement LowerHex. Compiler also reported deprecated AtomicUsize::fetch_update and recommended try_update. Changed the fingerprint comparison to a fixed 32-byte array (same reference hash), copied the finalized digest bytes directly, and adopted try_update with the same ordering and reservation semantics. No diagnostic scope changes. Tests and loader/injector build did not run; retry pending. No live trial.
+
+### Windows build verification (02aa987)
+
+Targeted route-origin tests passed: 3 passed, 0 failed, 119 filtered out. Optimized dev-fast test build 18.21 s. Loader/injector build succeeded in 16.30 s. No warnings in supplied console output. Runtime unwinding, fingerprint arm and route origin remain untested. Explicit-DLL injector still applies staged Phoenix updates from ordinary Sunbird home; preflight requires no staged directories and exact reference SHA-256. Next one bounded stock-only trial, no rebuild.
