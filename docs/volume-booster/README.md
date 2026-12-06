@@ -19,7 +19,7 @@ Experimental native per-user and eventual per-stream volume extension for Discor
 | --- | --- |
 | Audible voice gain | 2383 v13 subjective A/B/A above stock passed; no objective PCM measurement. |
 | Scope and mute | 2498 scoped A/B and local mute/unmute passed at final setter boundary. |
-| Native state | Named getter returned two correct raw values; independent change, named setter invocation, ownership and restart lifetime remain open. |
+| Native state | Named getter returned two correct raw values; static capture confirms the deferred setter task reads via the same getter. Writer, independent change, named setter invocation, ownership and restart lifetime remain open. |
 | Native mapping | N1 crosswalk sufficient to start N2; task/replay linkage, stream controls and production locators remain open. |
 | REST sync | Stock participant change and restoration correlated with PATCH settings-proto/1 HTTP 200. |
 | Response schema | Probe v0.1.1: four successful responses with audio field 16 and both user/stream maps; operator also tested stream volume. No values/keys decoded. |

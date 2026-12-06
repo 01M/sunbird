@@ -492,3 +492,7 @@ b6a2741815d868ec72c150d18fed6df33d0660db125043c624993a75ebc383fe.
 This is structural validation, not a registry checksum audit or a fresh
 cargo metadata --locked / WASM build. Repository maintenance complete for
 the agreed scope; next action remains N2.5. No runtime source changes.
+
+## N2.5 native scalar source (2071b6c)
+
+Static PE capture passed both hash guards; complete 377-byte ac05650 body (100 instructions) and two reported direct getter code refs, zero pointers. Named getter afb3260 and deferred source ac05650 both call c867e10; the latter preserves the returned f32 unchanged to XMM0, with a separate low-byte flag. No runtime or serialization/persistence evidence. Historical task layout suggests audio command path. Recovered earlier setter callback table evidence; next bounded dispatch/callback capture pending. See [NATIVE_STATE_TRACE.md](NATIVE_STATE_TRACE.md).
