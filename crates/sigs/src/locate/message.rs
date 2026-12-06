@@ -250,12 +250,19 @@ pub fn message_body(ix: &Index<'_>, render_row: usize) -> Found<MessageBody> {
    };
    let loaders = ix.literal(b"\x0fmessage-edited-");
    // Build 2383 reaches the builder only through its dispatch table, like the
-   // render itself.
+   // render itself, and 2.0.3 through a wrapper. The builder's helper loads
+   // the template too, so the builder is the loader no other loader calls.
    let func = if loaders.iter().any(called) {
       loaders.filter(called).one("message body builder")?
    } else {
+      let starts = loaders.iter().map(|func| func.start).collect::<Vec<_>>();
       loaders
-         .filter(|func| func.callers().is_empty())
+         .filter(|func| {
+            func
+               .callers()
+               .iter()
+               .all(|caller| !starts.contains(&caller.start))
+         })
          .one("message body builder")?
    };
    let flat = func.flat_steps();
