@@ -110,5 +110,31 @@ function checkVectors(vectors) {
    }
    return lines;
 }
+// Synthetic decision oracle only. Evidence flags are assumptions in fixtures,
+// never derived from actual Phoenix traffic. Unresolved means do not arm.
+function incomingDecision(c) {
+   if (!c.nativeKnown || !c.sameAccount || !c.sameContext || !c.sameTarget || !c.sameSession)
+      return "unresolved";
+   if (!Number.isFinite(c.local) || c.local < 0 ||
+       (c.incoming !== null && (!Number.isFinite(c.incoming) || c.incoming < 0 || c.incoming > 200)))
+      return "unresolved";
+   if (c.source === "local") return "native-local";
+   if (c.incoming === null) return "native-no-volume";
+   if (c.local <= 200) return "native-stock";
+   if (c.source === "proven-current-echo" && c.incoming === 200) return "preserve-native-volume";
+   return "unresolved";
+}
+function checkIncoming(vectors) {
+   const lines = [];
+   for (const {name, facts, expected} of vectors.incoming_decision_fixtures) {
+      const before = JSON.stringify(facts);
+      if (incomingDecision(facts) !== expected) throw Error(name + " decision");
+      if (JSON.stringify(facts) !== before) throw Error(name + " facts changed");
+      lines.push("PASS incoming contract: " + name);
+   }
+   return lines;
+}
 const vectors=JSON.parse(readFileSync(new URL("./vectors.json",import.meta.url),"utf8"));
 for(const line of checkVectors(vectors)) console.log(line);
+
+for(const line of checkIncoming(vectors)) console.log(line);

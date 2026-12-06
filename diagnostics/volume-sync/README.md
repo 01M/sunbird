@@ -90,3 +90,7 @@ The standalone shape suite emits one expected dead_code warning for Error::label
 which is used by the full WASM plugin. No change to the working code required.
 For regression runs use unique temporary executables and stop on compile or
 test failure. No new WASM build or voice participant is needed.
+
+## Synthetic containment contract
+
+The separate fixture checker now covers 13 outgoing fixture groups and 16 incoming decision cases. These are isolated synthetic examples, not runtime hooks or storage. The incoming facts (including proven current echo and native ownership) are stipulated by tests, not derived from Phoenix. See the latest [native state trace](../../docs/volume-booster/NATIVE_STATE_TRACE.md). No new WASM build or trial required.

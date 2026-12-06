@@ -235,5 +235,231 @@
       "name": "restart-and-account-switch",
       "expectation": "Native ownership/lifetime still unproved; no cache or restoration policy assumed."
     }
+  ],
+  "incoming_decision_fixtures": [
+    {
+      "name": "current-capped-echo",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": 200,
+        "source": "proven-current-echo"
+      },
+      "expected": "preserve-native-volume"
+    },
+    {
+      "name": "same-number-unproven-echo",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": 200,
+        "source": "unknown"
+      },
+      "expected": "unresolved"
+    },
+    {
+      "name": "remote-reduction",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": 50,
+        "source": "remote"
+      },
+      "expected": "unresolved"
+    },
+    {
+      "name": "remote-at-cap",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": 200,
+        "source": "remote"
+      },
+      "expected": "unresolved"
+    },
+    {
+      "name": "ordinary-stock",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 100,
+        "incoming": 50,
+        "source": "remote"
+      },
+      "expected": "native-stock"
+    },
+    {
+      "name": "stock-after-local-reduction",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 100,
+        "incoming": 200,
+        "source": "proven-current-echo"
+      },
+      "expected": "native-stock"
+    },
+    {
+      "name": "explicit-local-action",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": 100,
+        "source": "local"
+      },
+      "expected": "native-local"
+    },
+    {
+      "name": "missing-volume-field",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": null,
+        "source": "remote"
+      },
+      "expected": "native-no-volume"
+    },
+    {
+      "name": "different-account",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": false,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": 200,
+        "source": "proven-current-echo"
+      },
+      "expected": "unresolved"
+    },
+    {
+      "name": "different-context",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": false,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": 200,
+        "source": "proven-current-echo"
+      },
+      "expected": "unresolved"
+    },
+    {
+      "name": "different-target",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": false,
+        "sameSession": true,
+        "local": 250,
+        "incoming": 200,
+        "source": "proven-current-echo"
+      },
+      "expected": "unresolved"
+    },
+    {
+      "name": "different-session",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": false,
+        "local": 250,
+        "incoming": 200,
+        "source": "proven-current-echo"
+      },
+      "expected": "unresolved"
+    },
+    {
+      "name": "native-owner-unknown",
+      "facts": {
+        "nativeKnown": false,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": 200,
+        "source": "proven-current-echo"
+      },
+      "expected": "unresolved"
+    },
+    {
+      "name": "outside-stock-incoming",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": 250,
+        "source": "proven-current-echo"
+      },
+      "expected": "unresolved"
+    },
+    {
+      "name": "negative-incoming",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": -1,
+        "source": "proven-current-echo"
+      },
+      "expected": "unresolved"
+    },
+    {
+      "name": "unmatched-echo-value",
+      "facts": {
+        "nativeKnown": true,
+        "sameAccount": true,
+        "sameContext": true,
+        "sameTarget": true,
+        "sameSession": true,
+        "local": 250,
+        "incoming": 199.5,
+        "source": "proven-current-echo"
+      },
+      "expected": "unresolved"
+    }
   ]
 }
