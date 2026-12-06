@@ -1,4 +1,6 @@
-# Architecture
+# Architecture — historical investigation
+
+**Current decision (2026-12-06):** [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) supersedes every product proposal below. Native-first A/B evaluation; hybrid is frozen fallback only. The observations below remain evidence, not an active implementation prescription.
 
 ## Goals
 

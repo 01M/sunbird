@@ -1,6 +1,6 @@
 # Roadmap and resume point
 
-**Current authoritative plan:** [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). v13 audible A/B passed on 2383; merged Sunbird 0.6.9, regression pending. The entries below retain historical evidence and are not the current sequence.
+**Current authoritative plan:** [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), native-first revision 2026-12-06. The entries below retain historical evidence and are not the current sequence. The next active gate is N1; do not treat historical unchecked items as tasks.
 
 ## 1. UI and diagnostics
 
