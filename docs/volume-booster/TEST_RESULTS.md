@@ -568,3 +568,7 @@ Locked GNU dev-fast compilation 1m 55s; 11/11 tests passed, 0 failed, 119 filter
 ### Incoming names live coverage and upstream checkpoint
 
 013221b build: READY, callback_seen, four USER_SETTINGS_PROTO_UPDATE callback records all at 10:03:30; budget exhausted. Positive coverage outside ordinary plugin lookup, not four unique dispatches or a pre-merge verdict. AUDIO_SETTINGS_UPDATE unknown. Trial complete. Merge fd12d8d incorporates upstream 54433f4/v0.7.0; verified 22 version edits and preserved research base64 lock entry. No new build, no Phoenix update. Next one static literal anchor search with existing sigscan, pending execution.
+
+### Incoming name anchor static report (cdcf45a)
+
+Exact-reference search exited 0; attached 24-line, 1665-byte report read locally. Six literal occurrences, nine code references, six function roots; two direct-reference owners selected for bounded classification. No reducer or merge verdict. Next script authored, execution pending. No runtime changes.
