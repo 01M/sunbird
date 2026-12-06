@@ -230,6 +230,7 @@ enum Hook {
    Sticker,
    Perks,
    SettingsProto,
+   SettingsPush,
 }
 
 /// Desktop writes servers to its cache for minutes after READY_SUPPLEMENTAL (26
@@ -1684,6 +1685,31 @@ fn remember_sent_theme(body: &Body) {
    }
 }
 
+/// Discord echoes each settings change over the gateway without the theme a
+/// free account may not have, and that echo can land after the HTTP response.
+fn restore_pushed_theme(update: &Value) {
+   if !Options::load().appearance {
+      return;
+   }
+   let Some(settings) = update
+      .get("settings")
+      .filter(|settings| settings.get("type").and_then(|kind| kind.unsigned()) == Some(1))
+   else {
+      return;
+   };
+   let Some(proto) = settings.get("proto").and_then(|proto| proto.text()) else {
+      return;
+   };
+   let key = theme_key(STATE.with_borrow(|state| state.user));
+   match restore_theme(&proto, &key) {
+      Ok(Some(restored)) => {
+         settings.set("proto", &format!("\"{restored}\""));
+      },
+      Ok(None) => {},
+      Err(err) => write(Level::Warn, &format!("restoring the pushed theme: {err}")),
+   }
+}
+
 fn restore_received_theme(body: &Body) {
    if !Options::load().appearance {
       return;
@@ -1740,7 +1766,7 @@ struct Fakenitro;
    grants: [rewrite, discord_write, messages],
    description: "Unlocks Nitro stream quality, themes and app icons, sends custom emojis and \
                  stickers as links, and renders fake emojis, stickers, and GIFs as real ones",
-   version: "0.7.7",
+   version: "0.7.8",
    author: "mantikafasi",
 )]
 impl Plugin for Fakenitro {
@@ -1763,6 +1789,7 @@ impl Plugin for Fakenitro {
          [
             (Hook::Ready, Event::Ready.name()),
             (Hook::UserUpdate, Event::UserUpdate.name()),
+            (Hook::SettingsPush, Event::UserSettingsProtoUpdate.name()),
          ]
          .into_iter()
          .filter_map(|(tag, event)| intercept(tag.into(), event, all()).ok()),
@@ -1913,7 +1940,8 @@ impl Plugin for Fakenitro {
          | Hook::Tier
          | Hook::Sticker
          | Hook::Perks
-         | Hook::SettingsProto => {},
+         | Hook::SettingsProto
+         | Hook::SettingsPush => {},
       }
    }
 
@@ -1921,6 +1949,7 @@ impl Plugin for Fakenitro {
       match tag {
          Hook::Ready => patch_ready(&payload.json()),
          Hook::UserUpdate => patch_user(&payload.json(), Options::load().appearance),
+         Hook::SettingsPush => restore_pushed_theme(&payload.json()),
          _ => {
             refresh();
             if let Some(message) = payload.message() {

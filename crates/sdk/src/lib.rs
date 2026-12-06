@@ -59,6 +59,7 @@ names! {
       Ready = "READY",
       ReadySupplemental = "READY_SUPPLEMENTAL",
       UserUpdate = "USER_UPDATE",
+      UserSettingsProtoUpdate = "USER_SETTINGS_PROTO_UPDATE",
       MessageCreate = "MESSAGE_CREATE",
       MessageUpdate = "MESSAGE_UPDATE",
       MessageDelete = "MESSAGE_DELETE",
