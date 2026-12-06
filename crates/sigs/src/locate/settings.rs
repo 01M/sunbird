@@ -21,7 +21,10 @@ use crate::{
          Val,
       },
    },
-   locate::x86_frame,
+   locate::{
+      stack_arity,
+      x86_frame,
+   },
    one,
    only,
 };
@@ -232,6 +235,7 @@ pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
 pub struct SidebarRows {
    /// The render, with [`settings_section`]'s arguments.
    pub sidebar:       usize,
+   pub sidebar_args:  Option<usize>,
    /// `fn(page: u8) -> u8`, the page whose row is selected for the active one
    /// (a subpage's parent). The render only compares its result with its rows'
    /// pages.
@@ -468,6 +472,7 @@ pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<Sideba
    let (selected, selected_via, selected_call) = one("sidebar selected-page map", &selected)?;
    Ok(SidebarRows {
       sidebar: sidebar.start,
+      sidebar_args: stack_arity(ix, &sidebar),
       selected,
       selected_via,
       selected_call,
