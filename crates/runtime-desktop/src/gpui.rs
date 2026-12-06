@@ -3702,15 +3702,9 @@ fn discord_manifest_row(b: &Builder) -> RawDiv {
          )
       },
       ManifestState::Loaded { catalog, selected } => {
-         let mut desc = "Developer Mode: select any Windows build from live manifests (including \
-                         downgrades and channel switches) or enter a custom channel and version."
-            .to_owned();
-         if !catalog.errors.is_empty() {
-            desc.push_str(" Unavailable: ");
-            desc.push_str(&catalog.errors.join("; "));
-            desc.push('.');
-         }
-         stack = b.push_div(stack, b.text_block("Discord Manifest Builds", &desc));
+         let desc = "Developer Mode: select any Windows build from live manifests (including \
+                     downgrades and channel switches) or enter a custom channel and version.";
+         stack = b.push_div(stack, b.text_block("Discord Manifest Builds", desc));
          let actions = discord_manifest_actions(b, !catalog.entries.is_empty(), busy);
          if catalog.entries.is_empty() {
             return b.push_div(stack, actions);
