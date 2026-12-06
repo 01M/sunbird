@@ -41,9 +41,10 @@ $o=ConvertTo-Json -InputObject $own -Compress
 $a=ConvertTo-Json -InputObject $idA -Compress
 $b=ConvertTo-Json -InputObject $idB -Compress
 $rows=[System.Collections.Generic.List[object]]::new()
-$output=Join-Path (Get-Location) ("volume-command-read-2498-v3-"+[guid]::NewGuid().ToString('N').Substring(0,8)+".json")
+$output=Join-Path (Get-Location) ("volume-command-read-2498-v4-"+[guid]::NewGuid().ToString('N').Substring(0,8)+".json")
+$restoration = [ordered]@{operatorConfirmed=$false;readbackMatchesOriginal=$false;status='not-started'}
 function Save-Report {
-    [ordered]@{build=2498;revision=3;runtimeRevision=2;mode='getter-only';scale='stock-gain-times-100';phases=$rows.ToArray();limitations='UI values operator-confirmed. Getter reply numeric ok only; comparison uses independently measured stock gain times 100 at UI 50 and 200, not slider percent. Explicit account verified by get_state; absent main preference permitted, mismatch rejected. No setters, raw IDs or account data retained.'} |
+    [ordered]@{build=2498;revision=4;runtimeRevision=2;mode='getter-only';scale='stock-gain-times-100';phases=$rows.ToArray();restoration=$restoration;limitations='UI values operator-confirmed. Getter reply numeric ok only; comparison uses independently measured stock gain times 100 at UI 50 and 200, not slider percent. Explicit account verified by get_state; absent main preference permitted, mismatch rejected. No setters or raw IDs retained. Original values are held only in script memory; restoration is manual and comparison is against original getter readback, not a proof of persistence.'} |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
     Move-Item -LiteralPath "$output.tmp" -Destination $output -Force
 }
@@ -76,10 +77,58 @@ function Read-Phase([string]$name,[int]$expectedA,[int]$expectedB){
         throw
     }
 }
-[void](Read-Host 'Проверь: A=50%, B=200%, оба не заглушены. Если уже так, ничего не меняй. Enter для чтения')
-Read-Phase 'initial' 50 200
-[void](Read-Host 'Только A: установи 200%, затем Enter')
-Read-Phase 'A200' 200 200
-[void](Read-Host 'Только B: установи 50%, затем Enter')
-Read-Phase 'B50' 200 50
-Write-Host "Report: $output"
+function Test-StockRaw($value) {
+    if ($null -eq $value -or $value -is [string] -or $value -is [bool]) { return $false }
+    try {
+        $raw = [double]$value
+        return ([double]::IsFinite($raw) -and $raw -ge 0 -and $raw -le 200)
+    } catch { return $false }
+}
+
+# No changes before the original baseline is read and the operator is ready
+# to restore both original UI settings. Do not retain arbitrary raw values
+# or account identifiers in the report.
+[void](Read-Host 'До изменений запомни исходные проценты A и B (оба не заглушены). Не меняй их до следующего приглашения. Enter для исходного чтения')
+$original = Invoke-NativeJson "({a:phoenix.native.volumeCommandRead($o,$a),b:phoenix.native.volumeCommandRead($o,$b)})"
+if (!(Test-StockRaw $original.a) -or !(Test-StockRaw $original.b)) {
+    throw 'Original stock getter baseline unavailable; do not change volumes.'
+}
+$restoration.status = 'pending'
+Save-Report
+try {
+    [void](Read-Host 'Проверь: A=50%, B=200%, оба не заглушены. Если уже так, ничего не меняй. Enter для чтения')
+    Read-Phase 'initial' 50 200
+    [void](Read-Host 'Только A: установи 200%, затем Enter')
+    Read-Phase 'A200' 200 200
+    [void](Read-Host 'Только B: установи 50%, затем Enter')
+    Read-Phase 'B50' 200 50
+} finally {
+    # Never call a setter. Restore through ordinary UI even after a failed
+    # phase. Process termination/Ctrl+C may prevent this prompt; the operator
+    # must still restore both original percentages manually.
+    Write-Warning 'Верни исходные значения A и B через обычный интерфейс. Не переключай аккаунт. Если участники недоступны, восстанови при первой возможности.'
+    try {
+        $answer = Read-Host 'Оба исходных значения восстановлены? Введи YES только если да'
+        if ($answer -ceq 'YES') {
+            $restoration.operatorConfirmed = $true
+            $restored = Invoke-NativeJson "({a:phoenix.native.volumeCommandRead($o,$a),b:phoenix.native.volumeCommandRead($o,$b)})"
+            $restoration.readbackMatchesOriginal = (
+                (Test-StockRaw $restored.a) -and (Test-StockRaw $restored.b) -and
+                [Math]::Abs($restored.a-$original.a) -lt 0.001 -and
+                [Math]::Abs($restored.b-$original.b) -lt 0.001
+            )
+            $restoration.status = if ($restoration.readbackMatchesOriginal) { 'verified' } else { 'mismatch' }
+        } else {
+            $restoration.status = 'unconfirmed'
+        }
+    } catch {
+        $restoration.status = 'readback-failed'
+        Write-Warning 'Не удалось проверить восстановление через getter. Проверь исходные значения вручную.'
+    } finally {
+        Save-Report
+        Write-Host "Report: $output"
+    }
+}
+if ($restoration.status -ne 'verified') {
+    throw 'Restoration not verified; do not accept this trial as complete.'
+}

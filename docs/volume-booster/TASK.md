@@ -1,6 +1,6 @@
 # VB-N26-03: Verify settings interception capabilities
 
-State: REVIEW. Planning base: 5205c84. One writer, research branch.
+State: ACCEPTED. Planning base: 5205c84. One writer, research branch.
 Read root and research AGENTS.md, STATUS.md, IMPLEMENTATION_PLAN.md (N2/N3),
 and [independent review](INDEPENDENT_REVIEW_2026-12-06.md).
 Previous accepted [VB-N25-01 handoff](https://github.com/01M/sunbird/blob/5205c846f9e5c1ca12b5adc0690bec91321999ac/docs/volume-booster/TASK.md).
@@ -216,3 +216,13 @@ point for those events. Another registry lookup or observer-only trial
 would not resolve it. No further experiment is justified within this task.
 Phoenix was not launched or injected. N2 remains open, N3 blocked, and no
 subsequent task was started.
+
+## Planning acceptance and next decision
+
+Accepted after independent source/handoff review of [472c0a6](https://github.com/01M/sunbird/commit/472c0a65cc6c1a84b181af020d6491eb4b9d2b79), not an independent rerun on Windows. The current stock build is usable as an offline baseline. Both settings-event names are absent from the successfully parsed current-source registry; ordinary WASM interception is not sufficient for them on the reference build. The HTTP and READY paths are partial reuse candidates only. Close this capability census. No new name scans, observer census or redundant stock HTTP trials.
+
+Next priority is the already pending stock getter A/B test, not a new Codex research task. The read-only script revision 4 retains runtime API revision 2 and the independent 50/200 reference values; it adds an original getter baseline before UI changes, manual restoration on normal completion or phase failure, and a final readback comparison against the original. Original values and IDs are not saved in the report. Restoration remains operator-controlled; abrupt termination or unavailable participants can prevent it. The script change is SOURCE reviewed only, not executed or parsed on Windows yet.
+
+Operator prerequisites: two consenting participants in the same call, known original UI percentages, neither muted, exact reference executable hash, a provenance-checked compatible getter-only shadow DLL (API revision 2, shadow revision 1 ready, active/lifecycle absent), isolated research home, no staged update and no other diagnostic modes. Reuse an existing compatible DLL only if its provenance and mode are established. The new stock lab DLL is not a getter-probe build. Do not rebuild or launch until participants and prerequisites are confirmed. If unavailable, defer this trial rather than repeat offline research. Normal UI changes only, no setter or extended native values. Accept the three phases and restoration only when all readbacks pass and original values are restored. An interrupted or failed trial requires manual restoration, and may be incomplete. This does not resolve account/session ownership across changes, disk persistence or synchronization.
+
+No new Codex assignment, live launch or N3 approval by this acceptance. Further work should target a minimal local-gain demonstration on 2498 with native state kept within stock bounds, as a separate explicitly scoped experiment if justified; do not equate that with native extended-state N3. The missing pre-application settings path and export protection remain open for Native First product implementation.
