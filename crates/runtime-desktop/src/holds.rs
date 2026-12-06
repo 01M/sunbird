@@ -27,6 +27,7 @@ use crate::{
    reactions,
    roles,
    sidebar,
+   sound_volume,
    spotify::{
       self,
       Tweak,
@@ -45,8 +46,10 @@ pub enum Hold {
    ExpandRoles,
    StayAfterForward,
    QuickReactions(u8),
+   SoundVolume(u8),
    HiddenGift,
    HiddenCalls,
+   NoF1,
    Spotify(Tweak),
    WheelLineHeight,
    NoMessageFade,
@@ -76,6 +79,7 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
       #[cfg(not(x86_desktop))]
       Hold::NoMessageFade => false,
       Hold::QuickReactions(_) => reactions::ready(),
+      Hold::SoundVolume(_) => sound_volume::ready(),
       Hold::HiddenGift => composer::hide_gift(true),
       Hold::Spotify(tweak) => spotify::acquire(tweak),
       Hold::AvatarViewer => avatar_viewer::ready(),
@@ -85,7 +89,7 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
       Hold::FavoriteMedia => false,
       Hold::StreamQuality => stream::ready(),
       Hold::HiddenCalls => call_buttons::ready(),
-      Hold::HiddenCount(_) | Hold::CallIdleOff(_) => true,
+      Hold::HiddenCount(_) | Hold::CallIdleOff(_) | Hold::NoF1 => true,
    };
    if !taken {
       return None;
@@ -145,6 +149,8 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
          | Hold::NoMessageFade
          | Hold::StreamQuality
          | Hold::HiddenCalls
+         | Hold::NoF1
+         | Hold::SoundVolume(_)
          | Hold::HiddenCount(_)
          | Hold::CallIdleOff(_) => {},
       }
@@ -171,6 +177,9 @@ fn apply(held: &[Held]) {
    call_idle::turn_off(held.iter().filter_map(|entry| {
       if let Hold::CallIdleOff(timer) = entry.hold { Some(timer) } else { None }
    }));
+   sound_volume::set(held.iter().filter_map(|entry| {
+      if let Hold::SoundVolume(percent) = entry.hold { Some(percent) } else { None }
+   }));
    avatar_viewer::unlock(held.iter().any(|entry| entry.hold == Hold::AvatarViewer));
    #[cfg(x86_desktop)]
    crate::favorite_media::enable(held.iter().any(|entry| entry.hold == Hold::FavoriteMedia));
@@ -178,4 +187,5 @@ fn apply(held: &[Held]) {
    crate::message_fade::enable(held.iter().any(|entry| entry.hold == Hold::NoMessageFade));
    stream::unlock(held.iter().any(|entry| entry.hold == Hold::StreamQuality));
    call_buttons::hide(held.iter().any(|entry| entry.hold == Hold::HiddenCalls));
+   phoenix_ui_desktop::take_f1(held.iter().any(|entry| entry.hold == Hold::NoF1));
 }

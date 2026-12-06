@@ -8,9 +8,11 @@ mod bridge;
 mod debug;
 mod discord;
 #[cfg(target_os = "android")] mod discord_update;
-#[cfg(all(target_os = "android", target_arch = "aarch64"))] mod favorite_media;
+#[cfg(all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64"))]
+mod favorite_media;
 #[cfg(target_os = "android")] mod fetch;
 #[cfg(target_os = "android")] mod fonts;
+#[cfg(target_os = "android")] mod gate;
 #[cfg(target_os = "ios")] mod foundation;
 mod host;
 #[cfg(target_os = "android")] mod install;
@@ -91,7 +93,11 @@ struct Mobile;
 
 /// Starts phoenix inside Phoenix's mobile client.
 pub fn start(home: PathBuf, bundled: Vec<Plugin>) -> Result<Started, Error> {
-   phoenix_runtime::start(&Mobile, home, bundled)
+   let image = phoenix_runtime::target()?;
+   #[cfg(target_os = "android")]
+   gate::open(&image, &home);
+   let registry = phoenix_runtime::hook(&image)?;
+   phoenix_runtime::start_hooked(&Mobile, image, registry, home, bundled)
 }
 
 /// Phoenix Unlock's green, for update banners.
@@ -251,9 +257,9 @@ impl Platform for Mobile {
    fn take(&self, plugin: &str, tweak: Tweak) -> Result<Holding, UiRefusal> {
       match tweak {
          Tweak::NoHaptics => Ok(Holding::Tweak(bridge::disable_haptics(plugin.to_owned()))),
-         #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+         #[cfg(all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64"))]
          Tweak::FavoriteMedia => favorite_media::take().map(Holding::Tweak),
-         #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+         #[cfg(not(all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64")))]
          Tweak::FavoriteMedia => Err(UiRefusal::NotOnThisPlatform),
          Tweak::HideFriendRequestCount
          | Tweak::HideMessageRequestCount
@@ -263,7 +269,9 @@ impl Platform for Mobile {
          | Tweak::CollapseChannels
          | Tweak::ExpandProfileRoles
          | Tweak::StayAfterForward
+         | Tweak::NoF1
          | Tweak::QuickReactions(_)
+         | Tweak::SoundVolume(_)
          | Tweak::SpotifyKeepPlayingInVoice
          | Tweak::SpotifyKeepActivityWhenIdle
          | Tweak::UnlockStreamQuality
@@ -278,7 +286,7 @@ impl Platform for Mobile {
 
    fn let_go(&self, holding: Holding) {
       match holding {
-         #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+         #[cfg(all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64"))]
          Holding::Tweak(id) if favorite_media::release(id) => {},
          Holding::Tweak(id) => bridge::enable_haptics(id),
          Holding::Hidden(id) => patches::hidden::unhide(id),
@@ -350,10 +358,12 @@ impl Platform for Mobile {
                   )
                },
                |version| {
-                  if cfg!(target_os = "ios") {
+                  if self.updates_loader() {
+                     format!("Build {version}, tap to update in-app")
+                  } else if cfg!(target_os = "ios") {
                      format!("Build {version}, patch a new IPA on the site")
                   } else {
-                     format!("Build {version}, tap to update in-app")
+                     format!("Build {version}, {}", self.loader_update_hint())
                   }
                },
             );
@@ -381,7 +391,12 @@ impl Platform for Mobile {
 
    #[cfg(target_os = "android")]
    fn updates_loader(&self) -> bool {
-      true
+      loader::sunbird_signed()
+   }
+
+   #[cfg(target_os = "android")]
+   fn loader_update_hint(&self) -> &'static str {
+      loader::REPATCH
    }
 
    #[cfg(target_os = "ios")]
@@ -427,6 +442,10 @@ impl Platform for Mobile {
             (
                "Discord",
                discord_update::running().unwrap_or_else(|| "unknown".to_owned()),
+            ),
+            (
+               "Signed",
+               if loader::sunbird_signed() { "Sunbird" } else { "another key" }.to_owned(),
             ),
          ]
       }

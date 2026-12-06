@@ -27,10 +27,13 @@ members  = [
   "no-accidental-calls",
   "no-animations",
   "no-blocked-messages",
+  "no-f1",
   "no-haptics",
   "no-pending-count",
+  "no-telemetry",
   "no-profile-themes",
   "no-reply-mention",
+  "notification-volume",
   "permissions-viewer",
   "quick-delete",
   "platform-indicators",
@@ -55,6 +58,7 @@ members  = [
   "valid-user",
   "view-icons",
   "view-raw",
+  "voice-indicator",
 ]
 resolver = "3"
 

@@ -59,6 +59,7 @@ names! {
       Ready = "READY",
       ReadySupplemental = "READY_SUPPLEMENTAL",
       UserUpdate = "USER_UPDATE",
+      UserSettingsProtoUpdate = "USER_SETTINGS_PROTO_UPDATE",
       MessageCreate = "MESSAGE_CREATE",
       MessageUpdate = "MESSAGE_UPDATE",
       MessageDelete = "MESSAGE_DELETE",
@@ -75,6 +76,10 @@ names! {
       RelationshipRemove = "RELATIONSHIP_REMOVE",
       TypingStart = "TYPING_START",
       VoiceStateUpdate = "VOICE_STATE_UPDATE",
+      VoiceStateUpdateBatch = "VOICE_STATE_UPDATE_BATCH",
+      PassiveUpdateV2 = "PASSIVE_UPDATE_V2",
+      CallCreate = "CALL_CREATE",
+      CallDelete = "CALL_DELETE",
    }
 }
 
@@ -99,6 +104,8 @@ names! {
       ExpandProfileRoles = "expand-profile-roles",
       /// Forwarding to one destination keeps the current channel open.
       StayAfterForward = "stay-after-forward",
+      /// Stops F1 from opening Discord's help page.
+      NoF1 = "no-f1",
       NoHaptics = "no-haptics",
       SpotifyKeepPlayingInVoice = "spotify-keep-playing-in-voice",
       SpotifyKeepActivityWhenIdle = "spotify-keep-activity-when-idle",
@@ -118,6 +125,14 @@ names! {
 #[must_use]
 pub fn quick_reactions(count: u8) -> String {
    format!("quick-reactions-{count}")
+}
+
+/// The `tweaks.take` name that plays Discord's own sounds (notifications,
+/// calls, mutes, not voice or video) at `percent` (0 to 100) of their volume
+/// on Desktop. The lowest any plugin holds wins.
+#[must_use]
+pub fn sound_volume(percent: u8) -> String {
+   format!("sound-volume-{percent}")
 }
 
 names! {

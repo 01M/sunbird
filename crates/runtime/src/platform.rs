@@ -130,6 +130,8 @@ pub enum Tweak {
    /// Keeps the profile popout's role list drawn whole.
    ExpandProfileRoles,
    StayAfterForward,
+   /// Stops F1 from opening Discord's help page.
+   NoF1,
    NoHaptics,
    SpotifyKeepPlayingInVoice,
    SpotifyKeepActivityWhenIdle,
@@ -141,11 +143,14 @@ pub enum Tweak {
    NoAnimationMessageFade,
    /// The message hover bar shows this many quick reactions.
    QuickReactions(u8),
+   /// Discord's own sounds play at this percentage of their volume.
+   SoundVolume(u8),
 }
 
 /// The name of [`Tweak::QuickReactions`] before its count, like
 /// `quick-reactions-5`.
 const QUICK_REACTIONS: &str = "quick-reactions-";
+const SOUND_VOLUME: &str = "sound-volume-";
 
 /// The names wasm plugins take tweaks by, in `tweaks.take`.
 impl FromStr for Tweak {
@@ -162,6 +167,7 @@ impl FromStr for Tweak {
          "collapse-channels" => Self::CollapseChannels,
          "expand-profile-roles" => Self::ExpandProfileRoles,
          "stay-after-forward" => Self::StayAfterForward,
+         "no-f1" => Self::NoF1,
          "no-haptics" => Self::NoHaptics,
          "spotify-keep-playing-in-voice" => Self::SpotifyKeepPlayingInVoice,
          "spotify-keep-activity-when-idle" => Self::SpotifyKeepActivityWhenIdle,
@@ -169,6 +175,9 @@ impl FromStr for Tweak {
          "wheel-line-height" => Self::WheelLineHeight,
          "no-animation-message-fade" => Self::NoAnimationMessageFade,
          _ => {
+            if let Some(percent) = name.strip_prefix(SOUND_VOLUME) {
+               return percent.parse().map(Self::SoundVolume).map_err(drop);
+            }
             let count = name.strip_prefix(QUICK_REACTIONS).ok_or(())?;
             return count.parse().map(Self::QuickReactions).map_err(drop);
          },

@@ -18,6 +18,10 @@ use std::{
    sync::{
       Arc,
       OnceLock,
+      atomic::{
+         AtomicBool,
+         Ordering,
+      },
    },
 };
 
@@ -156,8 +160,8 @@ trait DesktopHost {
       Err(Error::Unsupported)
    }
 
-   /// Asks for a `.js` file with the native picker.
-   fn pick_js_path() -> Option<PathBuf> {
+   /// Asks for a `.js` or `.wasm` plugin with the native picker.
+   fn pick_plugin_path() -> Option<PathBuf> {
       None
    }
 
@@ -187,6 +191,12 @@ trait DesktopHost {
 
    /// Makes `discord://` links start Discord through [`Self::launcher`].
    fn claim_links() -> Result<(), Error> {
+      Err(Error::Unsupported)
+   }
+
+   /// Makes Discord's own start-at-login entry start it through
+   /// [`Self::launcher`].
+   fn claim_startup() -> Result<(), Error> {
       Err(Error::Unsupported)
    }
 }
@@ -244,6 +254,18 @@ fn take_shortcut(shortcut: Shortcut) -> bool {
       .is_some_and(|handler| handler(shortcut))
 }
 
+static TAKE_F1: AtomicBool = AtomicBool::new(false);
+
+/// Has the platform key hooks drop F1 before Discord sees it while `on`.
+pub fn take_f1(on: bool) {
+   TAKE_F1.store(on, Ordering::Relaxed);
+}
+
+#[must_use]
+pub fn f1_taken() -> bool {
+   TAKE_F1.load(Ordering::Relaxed)
+}
+
 /// Opens the Sunbird `DevTools` / Runtime Console in the default browser
 /// ([`DEVTOOLS_SHORTCUT`] while Discord Phoenix is focused).
 pub fn open_devtools() {
@@ -263,11 +285,11 @@ pub fn copy(text: &str) -> Result<(), Error> {
    Os::copy(text)
 }
 
-/// Opens the native OS file picker for choosing a `.js` plugin bundle to
+/// Opens the native OS file picker for choosing a `.js` or `.wasm` plugin to
 /// install (`(file_name, bytes)`).
 #[must_use]
-pub fn pick_js_file() -> Option<(String, Vec<u8>)> {
-   let path = Os::pick_js_path()?;
+pub fn pick_plugin_file() -> Option<(String, Vec<u8>)> {
+   let path = Os::pick_plugin_path()?;
    let name = path.file_name()?.to_string_lossy().into_owned();
    let bytes = std::fs::read(&path).ok()?;
    Some((name, bytes))
@@ -326,6 +348,11 @@ pub fn set_autostart(mode: Autostart) -> Result<(), Error> {
 /// Makes `discord://` links open Discord with Sunbird.
 pub fn claim_links() -> Result<(), Error> {
    Os::claim_links()
+}
+
+/// Makes Discord's own "open on startup" switch start Discord with Sunbird.
+pub fn claim_startup() -> Result<(), Error> {
+   Os::claim_startup()
 }
 
 /// Shows a short desktop toast / notification message.

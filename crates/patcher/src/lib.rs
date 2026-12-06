@@ -177,6 +177,12 @@ pub fn manifest_info(apk: &[u8]) -> Result<manifest::Info, Error> {
    manifest::read(&record.entry(apk).data()?)
 }
 
+/// Whether `apk` is signed with Sunbird's key, so an update this crate signs
+/// installs over it.
+pub fn signed_by_sunbird(apk: &[u8]) -> Result<bool, Error> {
+   sign::by_phoenix(apk)
+}
+
 /// The loader's name in the APK.
 pub const LOADER: &str = host::INJECTED;
 

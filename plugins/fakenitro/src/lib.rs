@@ -230,6 +230,7 @@ enum Hook {
    Sticker,
    Perks,
    SettingsProto,
+   SettingsPush,
 }
 
 /// Desktop writes servers to its cache for minutes after READY_SUPPLEMENTAL (26
@@ -1367,6 +1368,25 @@ fn grant_perks(user: &Value) -> bool {
    changed
 }
 
+fn revoke_perks(user: &Value) {
+   let Some(perks) = user.get("perks") else {
+      return;
+   };
+   let Some(words) = perks.get("active_perks_bitmask") else {
+      return;
+   };
+   let items = words.items();
+   let Some(first) = items.first().and_then(Value::unsigned) else {
+      return;
+   };
+   let mask = APPEARANCE_PERKS.iter().fold(0, |mask, perk| mask | 1 << perk);
+   let rest = items.iter().skip(1).map(Value::to_text);
+   let list = std::iter::once((first & !mask).to_string())
+      .chain(rest)
+      .collect::<Vec<_>>();
+   perks.set("active_perks_bitmask", &format!("[{}]", list.join(",")));
+}
+
 /// Remembers `user` as the account's own, then grants it the perks when on.
 fn patch_user(user: &Value, appearance: bool) {
    let id = user.get("id").and_then(|id| id.unsigned());
@@ -1388,12 +1408,22 @@ fn patch_user(user: &Value, appearance: bool) {
    }
    if appearance {
       if mobile {
-         // Mobile gates the App Icon page on a premium user too, not only on
-         // perk 27, so advertise a plan while the setting is on.
-         user.set("premium_type", "2");
-         user.set("premium_tier", "2");
+         set_tier(user, NITRO);
       }
       grant_perks(user);
+   }
+}
+
+/// Mobile gates the App Icon page on `premium_type` too, so the appearance
+/// bypass advertises a plan there.
+const NITRO: u64 = 2;
+
+fn set_tier(user: &Value, tier: u64) {
+   user.set("premium_type", &tier.to_string());
+   if tier == 0 {
+      user.remove("premium_tier");
+   } else {
+      user.set("premium_tier", &tier.to_string());
    }
 }
 
@@ -1441,22 +1471,17 @@ async fn sync_perks(appearance: bool) {
    let mobile = is_mobile();
    if appearance {
       if mobile {
-         // The toggle can be flipped after READY, when the cached snapshot
-         // still has the real tier; a synthetic update skips the rewrite that
-         // adds it.
-         user.set("premium_type", "2");
-         user.set("premium_tier", "2");
+         set_tier(&user, NITRO);
       }
       grant_perks(&user);
-   } else if mobile
-      && let Some(real) = real
-      && user.get("premium_type").and_then(|value| value.unsigned()) != Some(real)
-   {
-      user.set("premium_type", &real.to_string());
-      if real == 0 {
-         user.remove("premium_tier");
-      } else {
-         user.set("premium_tier", &real.to_string());
+   } else {
+      if mobile && let Some(real) = real {
+         set_tier(&user, real);
+      }
+      // The cached snapshot can carry the perks an earlier session granted.
+      let tier = if mobile { real } else { STATE.with_borrow(|state| state.premium) };
+      if tier == Some(0) {
+         revoke_perks(&user);
       }
    }
    if let Err(err) = enqueue(Event::UserUpdate.name(), &user.to_text()) {
@@ -1660,6 +1685,31 @@ fn remember_sent_theme(body: &Body) {
    }
 }
 
+/// Discord echoes each settings change over the gateway without the theme a
+/// free account may not have, and that echo can land after the HTTP response.
+fn restore_pushed_theme(update: &Value) {
+   if !Options::load().appearance {
+      return;
+   }
+   let Some(settings) = update
+      .get("settings")
+      .filter(|settings| settings.get("type").and_then(|kind| kind.unsigned()) == Some(1))
+   else {
+      return;
+   };
+   let Some(proto) = settings.get("proto").and_then(|proto| proto.text()) else {
+      return;
+   };
+   let key = theme_key(STATE.with_borrow(|state| state.user));
+   match restore_theme(&proto, &key) {
+      Ok(Some(restored)) => {
+         settings.set("proto", &format!("\"{restored}\""));
+      },
+      Ok(None) => {},
+      Err(err) => write(Level::Warn, &format!("restoring the pushed theme: {err}")),
+   }
+}
+
 fn restore_received_theme(body: &Body) {
    if !Options::load().appearance {
       return;
@@ -1716,7 +1766,7 @@ struct Fakenitro;
    grants: [rewrite, discord_write, messages],
    description: "Unlocks Nitro stream quality, themes and app icons, sends custom emojis and \
                  stickers as links, and renders fake emojis, stickers, and GIFs as real ones",
-   version: "0.7.5",
+   version: "0.7.8",
    author: "mantikafasi",
 )]
 impl Plugin for Fakenitro {
@@ -1739,6 +1789,7 @@ impl Plugin for Fakenitro {
          [
             (Hook::Ready, Event::Ready.name()),
             (Hook::UserUpdate, Event::UserUpdate.name()),
+            (Hook::SettingsPush, Event::UserSettingsProtoUpdate.name()),
          ]
          .into_iter()
          .filter_map(|(tag, event)| intercept(tag.into(), event, all()).ok()),
@@ -1889,7 +1940,8 @@ impl Plugin for Fakenitro {
          | Hook::Tier
          | Hook::Sticker
          | Hook::Perks
-         | Hook::SettingsProto => {},
+         | Hook::SettingsProto
+         | Hook::SettingsPush => {},
       }
    }
 
@@ -1897,6 +1949,7 @@ impl Plugin for Fakenitro {
       match tag {
          Hook::Ready => patch_ready(&payload.json()),
          Hook::UserUpdate => patch_user(&payload.json(), Options::load().appearance),
+         Hook::SettingsPush => restore_pushed_theme(&payload.json()),
          _ => {
             refresh();
             if let Some(message) = payload.message() {
