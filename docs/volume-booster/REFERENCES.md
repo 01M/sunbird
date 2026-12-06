@@ -151,3 +151,7 @@ alone. Keep links and original analytical notes, not copied implementations.
 ### RIFT feasibility follow-up (8ef4b56)
 
 Source-reviewed pinned [rift_meta.py](https://github.com/microsoft/RIFT/blob/a72edfe13b0f22331ae4f066eaed815d60a4e4a5/librift/rift_meta.py), [meta_extractor.py](https://github.com/microsoft/RIFT/blob/a72edfe13b0f22331ae4f066eaed815d60a4e4a5/librift/meta_extractor.py) and [rift_cli.py](https://github.com/microsoft/RIFT/blob/a72edfe13b0f22331ae4f066eaed815d60a4e4a5/rift_cli.py). Metadata derives from strings and a compiler hash table; missing environment marker defaults to MSVC, which we must not treat as evidence. First test narrow local path-marker census without RIFT dependencies; see latest N2.5 journal. No tools installed or executed.
+
+### Exact-reference metadata result (2823cea)
+
+Observed rustc source-path hash [73dc9167](https://rust.googlesource.com/rust/+/73dc9167f1cd099e525c9ade2e068d1907b78564/), corroborated by [Rust issue 160374](https://github.com/rust-lang/rust/issues/160374) as 1.99.0-nightly (2026-08-01), and [hashbrown 0.17.1 source](https://docs.rs/crate/hashbrown/0.17.1/source/) path marker. These are not full ABI or dependency attestations. No codec markers found; defer RIFT signatures. See NATIVE_STATE_TRACE.md for next scoped proposal.

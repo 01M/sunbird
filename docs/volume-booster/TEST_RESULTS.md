@@ -532,3 +532,7 @@ Exact-reference static report; 30/30 mapped, 30 distinct ranges, all return-1 pr
 ### Observed route caller capture (8ef4b56)
 
 1457 report lines exactly match console 23–1479; four complete bodies, 7119 bytes / 1426 instructions. Three indirect dispatch calls and one corroborated direct frame 21-to-20 call. No semantic serializer verdict. Next bounded metadata census; synthetic self-test and reference run pending.
+
+### Rust metadata census (2823cea)
+
+Python Launcher 3.14.7; synthetic self-test passed; exact-reference PE census completed. One rustc path hash (73dc9167f1cd099e525c9ade2e068d1907b78564), one hashbrown 0.17.1 source-path version, no other allowlisted markers. Public Rust source/issue corroborate revision 1.99.0-nightly (2026-08-01). No codec, ABI or build-flag proof. RIFT deferred. Outbound aggregate diagnostic proposed for approval only; not implemented or executed.

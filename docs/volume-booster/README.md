@@ -28,7 +28,7 @@ Experimental native per-user and eventual per-stream volume extension for Discor
 | Offline fixtures | 11/11 synthetic wire fixture groups checked; standalone Rust route/shape tests passed 2/2 and 4/4. Not a production codec. Diagnostic Cargo.lock captured from the tested workspace. |
 | Product readiness | Outbound containment, native persistence, lifecycle and actual stream amplification unproven. N3 blocked. |
 
-**Next: N2.5**, run the bounded Rust metadata census `scripts/volume-rust-metadata-2498.py` after its synthetic self-test; [Runtime Route Origin](RUNTIME_ROUTE_ORIGIN.md) caller analysis is complete but inconclusive for serialization. See [current execution order](IMPLEMENTATION_PLAN.md#current-execution-order). No repeat of completed cache, route or response-shape experiments unless a new discriminator justifies it. No above-stock live writes or separate storage implementation while N2 is open.
+**Next: N2.5**, review the scoped outbound aggregate diagnostic proposal in [Native state trace](NATIVE_STATE_TRACE.md); Rust metadata census and [Runtime Route Origin](RUNTIME_ROUTE_ORIGIN.md) caller analysis are complete but inconclusive for serialization. See [current execution order](IMPLEMENTATION_PLAN.md#current-execution-order). No repeat of completed cache, route or response-shape experiments unless a new discriminator justifies it. No above-stock live writes or separate storage implementation while N2 is open.
 
 ## Research library
 
