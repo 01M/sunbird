@@ -32,7 +32,7 @@ secure erasure guarantee. No durable per-target data.
 
 ## Build review
 
-Five new synthetic tests plus the three existing route-origin tests.
+Six synthetic tests plus the three existing route-origin tests (nine total). First locked build compiled successfully; 7/8 tests passed before a test-only length helper fix and boundary regression test. Retry required.
 Use existing GNU toolchain and a separate target-route-outbound directory.
 Run cargo test --locked --profile dev-fast -p phoenix-runtime-desktop --lib
 volume_route_origin:: then build loader/injector --locked if tests pass.

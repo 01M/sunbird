@@ -540,3 +540,7 @@ Python Launcher 3.14.7; synthetic self-test passed; exact-reference PE census co
 ### Outbound aggregate diagnostic implementation
 
 Source review only. Five new synthetic tests plus three existing route-origin tests pending Windows compile/run. No live evidence. Lockfile references existing base64 0.23.1 package; --locked build verification pending. See RUNTIME_OUTBOUND_SHAPE.md.
+
+### First outbound Windows build (2ad5195)
+
+Locked test compilation succeeded (1m 51s), without warnings in the supplied output. 7/8 targeted tests passed; categories_and_map_separation panicked in the synthetic len_field helper because its 135-byte audio field exceeded the one-byte length limit. Parser classification assertion not reached. Fixed test-only varint length generation, asserted the combined case crosses 127 bytes, added explicit length boundary test (0, 127, 128, 16383, 16384). Nine targeted tests now expected. Production parser and scope unchanged. Retry pending; loader/injector build did not execute.

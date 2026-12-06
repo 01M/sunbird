@@ -206,9 +206,13 @@ mod tests {
    use super::*;
 
    fn len_field(tag: &[u8], body: &[u8]) -> Vec<u8> {
-      assert!(body.len() < 128);
       let mut out = tag.to_vec();
-      out.push(body.len() as u8);
+      let mut len = body.len();
+      while len >= 128 {
+         out.push((len as u8 & 0x7f) | 0x80);
+         len >>= 7;
+      }
+      out.push(len as u8);
       out.extend_from_slice(body);
       out
    }
@@ -231,7 +235,7 @@ mod tests {
          audio.extend(entry(0x0a, v));
       }
       for v in [Some(150.0), Some(f32::NAN), Some(f32::INFINITY), Some(-1.0)] {
-         // Test the stream map separately to keep the synthetic length under 128.
+         // Test each invalid stream value independently.
          let s = inspect(&len_field(&[0x82,1], &entry(0x12, v))).unwrap();
          assert_eq!(s.user, Counts::default());
          assert_eq!(s.stream.entries, 1);
@@ -239,9 +243,21 @@ mod tests {
          assert_eq!(s.stream.outside_or_invalid, usize::from(v != Some(150.0)));
       }
       audio.extend(entry(0x12, Some(150.0)));
+      assert!(audio.len() >= 128);
       let c = inspect(&len_field(&[0x82,1], &audio)).unwrap();
       assert_eq!(c.user, Counts { entries: 6, absent: 1, raw100: 1, raw150: 1, other_stock: 2, outside_or_invalid: 1 });
       assert_eq!(c.stream, Counts { entries: 1, raw150: 1, ..Counts::default() });
+   }
+
+   #[test]
+   fn fixture_length_varint_boundaries() {
+      for (len, prefix) in [(0, &[0x00][..]), (127, &[0x7f]), (128, &[0x80,0x01]),
+         (16383, &[0xff,0x7f]), (16384, &[0x80,0x80,0x01])] {
+         let body = vec![0x55; len];
+         let field = len_field(&[0x0a], &body);
+         assert_eq!(&field[1..1+prefix.len()], prefix);
+         assert_eq!(&field[1+prefix.len()..], body.as_slice());
+      }
    }
 
    #[test]
