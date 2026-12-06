@@ -1104,6 +1104,10 @@ impl Platform for Desktop {
          Ok(()) | Err(phoenix_ui_desktop::Error::Unsupported) => {},
          Err(err) => log::info!("discord links stay with Discord: {err}"),
       }
+      match phoenix_ui_desktop::claim_startup() {
+         Ok(()) | Err(phoenix_ui_desktop::Error::Unsupported) => {},
+         Err(err) => log::info!("discord startup stays with Discord: {err}"),
+      }
       let config = config::load();
       if config.auto_update {
          std::thread::spawn(|| {

@@ -193,6 +193,12 @@ trait DesktopHost {
    fn claim_links() -> Result<(), Error> {
       Err(Error::Unsupported)
    }
+
+   /// Makes Discord's own start-at-login entry start it through
+   /// [`Self::launcher`].
+   fn claim_startup() -> Result<(), Error> {
+      Err(Error::Unsupported)
+   }
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -342,6 +348,11 @@ pub fn set_autostart(mode: Autostart) -> Result<(), Error> {
 /// Makes `discord://` links open Discord with Sunbird.
 pub fn claim_links() -> Result<(), Error> {
    Os::claim_links()
+}
+
+/// Makes Discord's own "open on startup" switch start Discord with Sunbird.
+pub fn claim_startup() -> Result<(), Error> {
+   Os::claim_startup()
 }
 
 /// Shows a short desktop toast / notification message.
