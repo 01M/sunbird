@@ -27,6 +27,7 @@ Experimental native per-user (and eventually per-stream) volume extension for Di
 - [Reproduction](REPRODUCTION.md)
 - [Build fingerprint](BUILD_FINGERPRINT.md)
 - [Transport](TRANSPORT.md)
+- [Native site crosswalk (N1)](NATIVE_SITE_CROSSWALK.md)
 - [Upstream and prior art](UPSTREAM_AND_PRIOR_ART.md)
 
 Historical instructions are evidence only; follow the current plan for execution. No new runtime modifications in the planning checkpoint.

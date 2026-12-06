@@ -59,7 +59,7 @@ use phoenix_sigs::{
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check | strings <text> | refs <addr> [end] | dis <addr> \
-                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate | volume-command-census | volume-command-detail | volume-command-path | volume-command-core]";
+                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | volume-check | volume-scope-capture | volume-scope-locate | volume-command-census | volume-command-detail | volume-command-path | volume-command-core | volume-native-crosswalk]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -136,6 +136,14 @@ fn main() -> misstep::Result<()> {
             return Err(misstep::Report::msg("volume-scope-capture requires Windows x64 PE"));
          }
          tools.volume_scope_capture()
+      },
+      Some("volume-native-crosswalk") => {
+         if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
+            || image.pointer_width != 8 {
+            return Err(misstep::Report::msg("volume-native-crosswalk requires Windows x64 PE"));
+         }
+         tools.volume_native_crosswalk();
+         Ok(())
       },
       Some("volume-check") => {
          if !matches!(image.format, Format::Pe) || parsed.machine() != Machine::X86_64
@@ -805,6 +813,99 @@ impl Tools<'_> {
 
    /// Offline census only. Never installs hooks, edits code, or invokes a
    /// function in the target. A locator hit is not runtime/ABI validation.
+   /// N1 offline capture only. Reuses our independent 2383 receiver
+   /// evidence, relaxing branch displacements and omitting the state-field
+   /// suffix. A hit is NOT a locator or evidence of live reachability.
+   fn volume_native_crosswalk(&self) {
+      use locate::volume_boost as vb;
+      println!("volume-native-crosswalk revision 1; static PE only");
+      let call = |site: usize| -> Option<usize> {
+         let bytes = self.image.read(site, 5)?;
+         if bytes[0] != 0xe8 { return None; }
+         x86::call_target(self.image, bytes, site).map(|(_, target)| target)
+      };
+      let relative = |disp: usize| -> Option<usize> {
+         let delta = i32::from_le_bytes(self.image.read(disp, 4)?.try_into().ok()?);
+         disp.checked_add(4)?.checked_add_signed(delta as isize)
+      };
+      let scalar = |disp: usize| -> Option<(usize, f32)> {
+         let at = relative(disp)?;
+         Some((at, f32::from_le_bytes(self.image.read(at, 4)?.try_into().ok()?)))
+      };
+      match vb::locate(self.image) {
+         Ok(ui) => {
+            println!("UI inverse call: {}", self.at(ui.inverse_call));
+            println!("UI inverse math: {}", self.at(ui.inverse_math));
+            if let Some(wrapper) = call(ui.inverse_call) {
+               println!("UI inverse wrapper:");
+               self.dis(wrapper, 9);
+            }
+            println!("UI slider call: {}", self.at(ui.slider_call));
+            // The existing UI locator validated the builder sequence:
+            // movss xmm2,[rip+disp32], xorps xmm1,xmm1, call constructor.
+            if let Some(disp) = ui.slider_call.checked_sub(7) {
+               if let Some((at, value)) = scalar(disp) {
+                  println!("UI slider cap literal: {} = {value}", self.at(at));
+               }
+            }
+            if let Some((start, _)) = self.image.function_bounds(ui.slider_call) {
+               println!("UI slider builder prefix:");
+               self.dis(start, 100);
+            }
+         },
+         Err(err) => println!("MISS UI locator: {err}"),
+      }
+      match vb::locate_gain_conversion(self.image) {
+         Ok(site) => {
+            println!("Gain conversion call: {}", self.at(site));
+            if let Some(target) = call(site) {
+               println!("Gain conversion leaf (existing locator verifies full 53 bytes):");
+               self.dis(target, 12);
+               for (offset, name) in [(20, "fallback"), (36, "upper raw cap"), (48, "divisor")] {
+                  if let Some((at, value)) = scalar(target + offset) {
+                     println!("conversion {name}: {} = {value}", self.at(at));
+                  }
+               }
+            }
+            if let Some((start, _)) = self.image.function_bounds(site) {
+               println!("Gain conversion caller:");
+               self.dis(start, 24);
+            }
+         },
+         Err(err) => println!("MISS gain conversion locator: {err}"),
+      }
+
+      // Derived from our RECEIVER_CLAMP in volume_boost.rs. The relaxed
+      // search retains the finite test, fallback and min/max operations.
+      // No third-party signature or patch is imported.
+      let pattern = Pattern::new(
+         "3D FF FF 7F 7F 7E ?? F3 0F 10 35 ?? ?? ?? ?? EB ?? 0F 57 C9 F3 0F 5F C8 F3 0F 10 35 ?? ?? ?? ?? F3 0F 5D F1"
+      );
+      let hits = self.image.scan(pattern);
+      println!("Receiver-shape raw matches: {}", hits.len());
+      let mut candidates = Vec::new();
+      for hit in hits {
+         let Some((start, end)) = self.image.function_bounds(hit) else { continue };
+         if hit.checked_add(36).is_none_or(|stop| stop > end) { continue; }
+         let (Some((fallback, fv)), Some((cap, cv))) = (scalar(hit+11), scalar(hit+28)) else { continue };
+         if fv.to_bits() != 100.0_f32.to_bits() || cv.to_bits() != 200.0_f32.to_bits() { continue; }
+         candidates.push((hit, start, end, fallback, cap));
+      }
+      println!("Receiver-shape candidates with original 100/200 constants: {}", candidates.len());
+      if candidates.len() > 8 {
+         println!("CAPPED receiver candidates: first 8 shown, no uniqueness claim");
+      }
+      for (hit, start, end, fallback, cap) in candidates.into_iter().take(8) {
+         println!("candidate {} in {} .. {} ({} bytes)", self.at(hit), self.at(start), self.at(end), end-start);
+         println!("  fallback {} = 100; cap {} = 200", self.at(fallback), self.at(cap));
+         println!("  clamp and following consumer:");
+         self.dis(hit, 52);
+         println!("  direct and pointer references to function entry:");
+         self.refs(start, None);
+      }
+      println!("End crosswalk. No patch, hook, live invocation or compatibility verdict.");
+   }
+
    fn volume_check(&self) {
       use locate::volume_boost as vb;
       println!("volume-check revision 1; image base {:#x}", self.base);
