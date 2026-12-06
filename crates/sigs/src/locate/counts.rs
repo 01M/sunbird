@@ -59,7 +59,18 @@ pub fn pending_counts(ix: &Index<'_>) -> Found<PendingCounts> {
    };
    let friend_requests = count_source(ix, &list, friends_call)?;
    let message_requests = count_source(ix, &requests_list, requests_call)?;
-   if !counts_incoming(&ix.func(friend_requests)?) {
+   // Windows since 2.0.3 adds up the incoming words of tallies it calls.
+   let counter = ix.func(friend_requests)?;
+   let tallies = counter
+      .calls()
+      .into_iter()
+      .filter_map(|callee| ix.func(callee).ok());
+   if !counts_incoming(&counter)
+      && !tallies.into_iter().any(|tally| {
+         (sorts_relationships(&tally) || switches_relationships(&tally))
+            && filled_words(ix, &tally) & TAB_WORDS == TAB_WORDS
+      })
+   {
       return Err(format!(
          "friend requests count at {friend_requests:#x} compares no type with 3"
       ));
@@ -219,30 +230,38 @@ pub fn relationship_counts(ix: &Index<'_>) -> Found<Vec<usize>> {
       .iter()
       .flat_map(Func::calls)
       .collect::<Vec<_>>();
-   let mut sorting = near
+   let reached = near
       .iter()
       .filter_map(|&callee| ix.func(callee).ok())
       .flat_map(|func| func.calls())
       .chain(near.iter().copied())
-      .filter_map(|callee| {
-         let func = ix.func(callee).ok()?;
-         sorts_relationships(&func).then(|| (callee, filled_words(ix, &func)))
-      })
+      .filter_map(|callee| ix.func(callee).ok())
       .collect::<Vec<_>>();
-   sorting.sort_unstable();
-   sorting.dedup();
-   // arm64 builds keep a 5-word tally beside the 8-word one, so the 5 words
-   // the page reads only qualify where no 8-word tally is left.
-   let widest = if sorting.iter().any(|&(_, words)| words == u8::MAX) {
-      u8::MAX
-   } else {
-      TAB_WORDS
+   let tallies_by = |sorts: fn(&Func<'_>) -> bool| {
+      let mut sorting = reached
+         .iter()
+         .filter(|func| sorts(func))
+         .map(|func| (func.start, filled_words(ix, func)))
+         .collect::<Vec<_>>();
+      sorting.sort_unstable();
+      sorting.dedup();
+      // arm64 builds keep a 5-word tally beside the 8-word one, so the 5
+      // words the page reads only qualify where no 8-word tally is left.
+      let widest = if sorting.iter().any(|&(_, words)| words == u8::MAX) {
+         u8::MAX
+      } else {
+         TAB_WORDS
+      };
+      sorting
+         .into_iter()
+         .filter(|&(_, words)| words & widest == widest)
+         .map(|(callee, _)| callee)
+         .collect::<Vec<_>>()
    };
-   let tallies = sorting
-      .into_iter()
-      .filter(|&(_, words)| words & widest == widest)
-      .map(|(callee, _)| callee)
-      .collect::<Vec<_>>();
+   let mut tallies = tallies_by(sorts_relationships);
+   if tallies.is_empty() {
+      tallies = tallies_by(switches_relationships);
+   }
    if tallies.len() > TALLIES {
       return Err(format!(
          "relationship counts matched {} times",
@@ -273,6 +292,22 @@ fn sorts_relationships(func: &Func<'_>) -> bool {
       })
    };
    compared(3) & compared(4) != 0
+}
+
+/// Whether `func` switches on relationship types 1 to 4 through a jump table,
+/// indexed by the type less 1 after a bound check against 3, which Windows
+/// compiles its tally to since 2.0.3.
+fn switches_relationships(func: &Func<'_>) -> bool {
+   func.steps().windows(3).any(|three| {
+      matches!(
+         (three[0].op, three[1].op, three[2].op),
+         (
+            Op::Cmp { reg, value: 3 },
+            Op::Branch(_),
+            Op::LoadIndexed { index, scale: 4, .. },
+         ) if index == reg
+      )
+   })
 }
 
 /// The words of the counts `func` returns through a slot that it writes, as a
