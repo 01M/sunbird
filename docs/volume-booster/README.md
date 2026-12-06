@@ -28,7 +28,7 @@ Experimental native per-user and eventual per-stream volume extension for Discor
 | Offline fixtures | 11/11 synthetic wire fixture groups checked; standalone Rust route/shape tests passed 2/2 and 4/4. Not a production codec. Diagnostic Cargo.lock captured from the tested workspace. |
 | Product readiness | Outbound containment, native persistence, lifecycle and actual stream amplification unproven. N3 blocked. |
 
-**Next: N2.5**, map the two identical live [Runtime Route Origin](RUNTIME_ROUTE_ORIGIN.md) stack captures (30 Phoenix frames each) to PE ranges using `scripts/volume-native-route-stack-2498.ps1`. See [current execution order](IMPLEMENTATION_PLAN.md#current-execution-order). No repeat of completed cache, route or response-shape experiments unless a new discriminator justifies it. No above-stock live writes or separate storage implementation while N2 is open.
+**Next: N2.5**, inspect four selected observed [Runtime Route Origin](RUNTIME_ROUTE_ORIGIN.md) callers using `scripts/volume-native-route-callers-2498.ps1` (30/30 ranges already mapped). See [current execution order](IMPLEMENTATION_PLAN.md#current-execution-order). No repeat of completed cache, route or response-shape experiments unless a new discriminator justifies it. No above-stock live writes or separate storage implementation while N2 is open.
 
 ## Research library
 

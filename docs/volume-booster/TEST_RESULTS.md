@@ -524,3 +524,7 @@ Targeted route-origin tests passed: 3 passed, 0 failed, 119 filtered out. Optimi
 ### Runtime Route Origin live trial
 
 READY; two matching events, each captured 32 frames, with 30 identical ordered Phoenix RVAs. Operator reports near-immediate change-to-log appearance; latency unmeasured. Missing PHOENIX_HOME parent prevented locator cache save; no failure of observed stack capture. No request-body, scalar, persistence or merge verdict. Next bounded static return-address range mapping; no new runtime test or rebuild.
+
+### Runtime route stack range mapping (70c78ee)
+
+Exact-reference static report; 30/30 mapped, 30 distinct ranges, all return-1 probes and length arithmetic verified locally, 67387 aggregate range bytes. No MISS. No symbol/serializer verdict. Next four observed caller bodies, 7119 bytes, pending static capture.
