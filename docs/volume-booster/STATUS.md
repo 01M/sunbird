@@ -1,0 +1,56 @@
+# VolumeBooster status
+
+Updated 2026-12-06. Research baseline: 2d890f5; upstream main 54433f4
+(v0.7.0) integrated at fd12d8d. Active task: [VB-W01](TASK.md).
+Windows x86-64 only. Native First; no production architecture selected.
+
+## Baseline
+
+- Reference Phoenix 2498 SHA-256:
+  `30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898`.
+  Recheck on-disk executable before native work; installed host version is not
+  an executable fingerprint.
+- Last verified diagnostic build: 013221b (Sunbird 0.6.9), locked GNU dev-fast,
+  11 targeted tests passed; loader/injector built. Observer live trial complete.
+  The merged 0.7.0 source has not yet been compiled. Nested WASM lockfile is
+  historical; regenerate with Cargo only if that completed probe is needed.
+- Preserve existing target directories and binaries. No active experimental
+  amplification is authorized; local process state must be verified, not assumed.
+
+## Product evidence
+
+| Capability | Evidence level and remaining work |
+| --- | --- |
+| Voice gain beyond stock | LIVE: subjective 2383 A/B/A; no objective PCM measurement or complete 2498 gain/lifecycle validation. |
+| Participant isolation and mute | LIVE: scoped 2498 setter/mute trials; end-to-end replay, reconnect and account ownership unresolved. |
+| Native UI/state | STATIC + LIVE: native getter, two raw readbacks, writer family and deferred getter linkage; extended native UI, actual persistence and merge unproven. |
+| Outgoing settings | LIVE: stock PATCH settings-proto/1 HTTP 200; four response shapes, two pre-verdict outbound shapes; field 16 and both maps. Not complete export coverage. |
+| Incoming settings | LIVE: USER_SETTINGS_PROTO_UPDATE appears in native observer callbacks despite missing public registry entry. Callback fan-out not unique events. STATIC: filters and task scheduling, no merge site. AUDIO_SETTINGS_UPDATE coverage unknown. |
+| Containment | TESTED (synthetic): 13 outgoing fixture groups and 16 incoming decision cases; incoming facts assumed by fixtures. No Rust final-body guard or runtime safety proof. |
+| Restart/persistence | UNVERIFIED for extended native state. Stock restart retention operator-reported, not a controlled local-vs-server test. |
+| Stream boost / production locators / release | UNVERIFIED. No upstream submission authorized. |
+
+## Gates and next work
+
+N0 frozen. N1 sufficient for N2 research but not closed. N2.5 unresolved.
+N2.6 next product task: offline Rust final-body decision and local test sink
+([scope](NATIVE_STATE_TRACE.md#next-decision-n26-concrete-offline-containment-before-further-native-exploration)).
+N3 blocked on native evidence, complete containment and rollback. N4/N5 not
+started. Workflow task VB-W01 is a temporary enabler, not progress through N2.
+
+Closed experiments: cache census, route/response/outbound shape and route
+stack, Rust metadata, incoming names and bounded static name-based series.
+No new dump or live trial without an explicit decision-changing question.
+No separate preference store, coordinator or recovery implementation.
+
+## Evidence pointers
+
+[Site crosswalk](NATIVE_SITE_CROSSWALK.md) · [Native state trace](NATIVE_STATE_TRACE.md)
+· [Test history](TEST_RESULTS.md) · [Fingerprints](BUILD_FINGERPRINT.md)
+· [References](REFERENCES.md). Open only the relevant section.
+
+The workflow reset rechecked four available report/console pairs with Python
+(see TEST_RESULTS.md). This verifies report transcription and instruction counts,
+not native execution or semantic interpretation. Other historical checks
+retain their original provenance; do not promote them to independently verified
+without the actual evidence.

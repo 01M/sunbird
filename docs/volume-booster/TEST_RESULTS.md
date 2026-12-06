@@ -580,3 +580,7 @@ Local attachment comparison: 296 report lines, 14865 bytes, exactly match consol
 ### Incoming success-path handler capture (73ba1e7)
 
 Actual local Python attachment check: 343 report lines, 17033 bytes, exact console lines 23–365 of 367. Two complete bodies 711/724 bytes, 157/175 instructions. Both inspect 0xa8-stride records for tag 0x0c and schedule tasks; no proven native audio merge. Name-based static series closed. Next concrete offline final-body Rust/local-sink containment implementation, not a live rewriter. No new code/build/test in this checkpoint.
+
+### Workflow reset evidence recheck
+
+Actual Python file comparison executed on available mounted report/console pairs. Using read_text(encoding='utf-8-sig').splitlines(), each standalone report is an exact contiguous match starting at console line 23. File bytes and physical line counts: native-sync-boundary 49204/959; native-route-callers 74766/1457; incoming-candidates 14865/296; incoming-handlers 17033/343. Counted instruction lines matching RVA format only inside fn headers and end markers: sync-boundary 342/483/119 (944); route-callers 895/175/89/267 (1426, excluding repeated predecessor previews); incoming-candidates 181/104 (285); incoming-handlers 157/175 (332). This is an independently executed transcription/count check now, not proof of runtime execution or retrospective proof that earlier claimed local checks actually ran. No Rust, PowerShell, client or live checks executed for workflow reset.

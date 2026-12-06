@@ -1,6 +1,6 @@
 # VolumeBooster — native-first implementation plan
 
-Date: 2026-12-06. **Authoritative active plan.** Replaces the post-v13 hybrid proposal. No production architecture selected yet. Current execution status: N2.6 offline containment; N2.5 ownership/merge unresolved; see [current execution order](#current-execution-order). Research branch checkpoint [3195dc4](https://github.com/01M/sunbird/commit/3195dc415b581f2f1dda358fb95fcc673c90222b); preserve history and evidence. The [superseded plan](IMPLEMENTATION_PLAN_HYBRID_ARCHIVE.md) is historical only. Do not execute its remaining gates in parallel.
+Date: 2026-12-06. **Authoritative active plan.** Replaces the post-v13 hybrid proposal. No production architecture selected yet. Current state and next task are maintained in [STATUS.md](STATUS.md) and [TASK.md](TASK.md). Research branch checkpoint [3195dc4](https://github.com/01M/sunbird/commit/3195dc415b581f2f1dda358fb95fcc673c90222b); preserve history and evidence. The [superseded plan](IMPLEMENTATION_PLAN_HYBRID_ARCHIVE.md) is historical only. Do not execute its remaining gates in parallel.
 
 ## Objective and constraints
 
@@ -68,7 +68,7 @@ Complete A/B selection using two consenting participants: A stock/B stock; A boo
 
 ## Gate N5 — minimal Sunbird integration and review
 
-Use current upstream runtime/locate structural conventions, typed SDK/WIT and held tweak if appropriate, e.g. no-animations plugin pattern. Inspect real user context-menu slider separately from new add-menu-action (adds menu rows, not slider extension); redraw API may be useful but is not a volume API. Plugin should expose only opt-in and supported maximum/multiplier settings, retain native UI, no raw addresses/debug-only APIs. Define runtime resource lifetime/disable behavior from N4; no always-on range patch. Separate structural locator and runtime behavior only if reviewer prefers a stack of focused changes. No full research history in upstream PR. No copied GPL code. Run sigscan on validated builds; unit/stand-in tests, cargo fmt/clippy relevant targets, build and actual Windows runtime test. Unsupported build fail closed. No macOS/Linux claim without device test.
+Use current upstream runtime/locate structural conventions, typed SDK/WIT and held tweak if appropriate, e.g. no-animations plugin pattern. Inspect real user context-menu slider separately from new add-menu-action (adds menu rows, not slider extension); redraw API may be useful but is not a volume API. Plugin should expose only opt-in and supported maximum/multiplier settings, retain native UI, no raw addresses/debug-only APIs. Define runtime resource lifetime/disable behavior from N4; no always-on range patch. Separate structural locator and runtime behavior only if reviewer prefers a stack of focused changes. No full research history in upstream PR. No copied GPL code. Run sigscan on validated builds; unit/stand-in tests, nightly rustfmt on touched files and clippy on relevant targets, build and actual Windows runtime test. Unsupported build fail closed. No macOS/Linux claim without device test.
 
 Before submission recheck public issues/PRs, current Gerrit and author parallel work; user already asked on Sunbird #130 on Dec 5 (no response as of prior audit). Sunbird 0.7.0 CONTRIBUTING.md: Gerrit authoritative, GitHub PR imported as one squashed change, merge commits rejected in Gerrit, +2 review/+1 verified and trusted CI gate. Use clean focused branch based on latest upstream, submit only after user approval, include sanitized test evidence and limits. No PR/comment sent by this plan.
 
@@ -76,39 +76,15 @@ Before submission recheck public issues/PRs, current Gerrit and author parallel 
 
 ## Current execution order
 
-Current evidence checkpoint: [013221b](https://github.com/01M/sunbird/commit/013221b156cdd2802dd69729397e834df414b605), 2026-12-06. Detailed results in [NATIVE_STATE_TRACE.md](NATIVE_STATE_TRACE.md), [NATIVE_SITE_CROSSWALK.md](NATIVE_SITE_CROSSWALK.md) and [TEST_RESULTS.md](TEST_RESULTS.md). Earlier plan checkpoints moved verbatim to [PLAN_CHECKPOINTS.md](PLAN_CHECKPOINTS.md).
+[STATUS.md](STATUS.md) is the authoritative current evidence and blocker summary.
+[TASK.md](TASK.md) is the sole active execution task. Neither overrides the gates
+and safety constraints above. Do not execute historical next steps.
 
-| Gate | State | Remaining requirement |
-| --- | --- | --- |
-| N0 | Documentation freeze complete | Recheck actual local baseline before new experiments. |
-| N1 | Sufficient to start N2; not fully closed | Exact 2498 task/dispatcher/replay linkage, stream controls, production locators and independent live confirmation. |
-| N2 | Active (N2.6 offline; N2.5 unresolved) | Native ownership/lifetime, outgoing containment and incoming reconciliation. |
-| N3 | Blocked | N1/N2 prerequisites and rollback/outbound safety before any extended native write. |
-| N4 | Not started | Full UX, lifecycle, isolation, restart and stream parity validation. |
-| N5 | Not started | Minimal opt-in integration, compatibility and upstream review. |
-
-### N2 progress
-
-| Substep | Status |
-| --- | --- |
-| N2.1: Vencord/PhoeCord and protocol review | Reference review complete; native behavior is not inferred from prior art. |
-| N2.2: bounded static routes | Complete as a discriminator: audio-settings literal absent in scan; AUDIO_SETTINGS_UPDATE xrefs form one chain, not two proven handlers. |
-| N2.3: passive Sunbird probe | Live registration and REST callbacks verified. Both Gateway subscriptions unavailable. |
-| N2.4: route correlation | Stock change/restore each followed by PATCH settings-proto/1 HTTP 200; no exclusive route claim. |
-| N2.5: native state and synchronization | In progress. Pinned schema, four live response shapes and two outbound shapes verified. Native storage, exact scalar path, serializer and merge remain open. |
-| N2.6: containment contract | Started offline: 13/13 outgoing fixture groups and 16/16 incoming decision cases. Actual runtime containment, complete route coverage and incoming merge remain open. |
-
-### Next single action (N2.5/N2.6)
-
-Outgoing route, response and outbound field shapes, native getter/writer family, live route origin and bounded caller/metadata discriminators are complete as recorded in [NATIVE_STATE_TRACE.md](NATIVE_STATE_TRACE.md). Exact native serializer not located; defer generic static recursion and RIFT. The copy-only outgoing fixture candidate passed 13/13 groups at 2b74266; 16 incoming synthetic decision cases now passed. These are not runtime containment or merge implementations. Source review found that final send action processing can fail open and ordinary gateway subscriptions require a registry entry. READY has separate parsing paths; native DispatchObserver wrappers outside the registry provide a candidate observation point, not a pre-merge boundary.
-
-The [name-only DispatchObserver census](RUNTIME_INCOMING_NAMES.md) passed 11/11 targeted tests and live READY/heartbeat/four USER_SETTINGS_PROTO_UPDATE callbacks (013221b). Observer coverage established for that name, not reducer identity or unique dispatch count. Budget exhausted; AUDIO_SETTINGS_UPDATE remains unknown. Upstream v0.7.0 merged at fd12d8d; version-only change verified and research base64 dependency preserved. New tree not compiled; no Phoenix update.
-
-Incoming name-based static series closed at 73ba1e7. Both success-path bodies consume 0xa8-stride/tag-0x0c records and schedule tasks, but do not establish native audio merge or ownership. Shared record size with c867260 is a clue only. Do not follow task descriptors or unknown helpers on this evidence alone.
-
-Next single action: N2.6 concrete offline Rust final-body decision and local test sink, as specified at the end of NATIVE_STATE_TRACE.md. Reuse bounded wire logic where justified, compare existing goldens, test actual output and rejection behavior across modeled immediate/deferred action paths and failures; no network, real payloads or live transport integration. No new user trial, scanner or build required until implementation review. Native ownership, persistence, incoming reconciliation, complete outbound containment and rollback remain open. N3 blocked.
-
-
-The response-shape experiment is finished. Keep the temporary probe disabled unless a new scoped test needs it. Never assume that observing a response identifies the outbound body or proves application of incoming settings. The lack of a cache key match is not proof of absent native persistence. Operator-reported restart retention is not a controlled extended-state test.
-
-Do not develop separate preference storage, coordinator or recovery modules unless a specific native failure demonstrates need. Keep N3 blocked until the relevant N1 paths and N2 containment requirements are met. Preserve all prior evidence and record exact build/source, executed checks, limitations, rollback and next single action after each step.
+Workflow setup temporarily precedes N2.6. Resume the offline Rust final-body
+containment/local sink task after the workflow handoff is accepted. N2.5 remains
+open for native ownership, persistence and incoming reconciliation; N3 stays
+blocked. The name-based static series and earlier route/response trials are
+closed. Reopen only when a specific discriminator changes an architectural
+decision. The full previous execution checkpoint is preserved at
+[2d890f5](https://github.com/01M/sunbird/blob/2d890f5c099872cd612d6986e050ce8199ed8b5b/docs/volume-booster/IMPLEMENTATION_PLAN.md);
+historical evidence remains in the research library.

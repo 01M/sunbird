@@ -4,7 +4,7 @@ Follow the repository-root [AGENTS.md](../../AGENTS.md) and [CONTRIBUTING.md](..
 
 ## Resume work
 
-- Start with [README.md](README.md), then [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), especially Current execution order. The plan is authoritative; historical notebooks are evidence, not task lists.
+- Start with this file, [STATUS.md](STATUS.md), [TASK.md](TASK.md), and the relevant gates in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). README is an index, not another status source. Historical notebooks are evidence, not task lists. Read only the sections needed for the task.
 - Native First: prefer native UI, state, storage and audio path. The hybrid preference/transaction/coordinator/storage models are frozen fallback research. Do not develop or promote them without a demonstrated native failure and a documented decision.
 - Consult [REFERENCES.md](REFERENCES.md) for pinned external sources and limitations. Third-party implementations are comparisons, not evidence of official Phoenix internals; do not add dependencies or execute new tools merely because they are listed.
 - Check current branch head, relevant source and executable fingerprint before new native experiments. Do not silently update the client or reuse old RVAs as production locators.
@@ -20,3 +20,32 @@ Follow the repository-root [AGENTS.md](../../AGENTS.md) and [CONTRIBUTING.md](..
 - Do not alter upstream main, force-push research history, publish releases or submit an upstream PR without explicit authorization. A clean focused review branch belongs to N5.
 
 For runtime changes outside this documentation directory, explicitly consult this file and the root instructions first. Keep routine documentation maintenance separate from experiments.
+
+## Agent handoff
+
+- One writer per research branch. ChatGPT owns planning/review and publishes a
+  single active TASK; local Codex owns implementation and local verification
+  while that task is active. The operator transfers ownership by starting the
+  task or reporting completion. No direct agent-to-agent channel is assumed.
+  Do not change the same branch from another agent while Codex is working.
+- Start clean or stop with an explicit conflict report; verify branch/HEAD and
+  expected remote. Fast-forward only. No force, destructive cleanup, automatic
+  launch/update, or upstream changes. Local commits/push only as authorized.
+- Every task states outcome, scope, acceptance and stop condition. Batch related
+  operations. For research, explain which result changes a decision; stop when
+  evidence is inconclusive rather than following arbitrary helpers.
+- Evidence tags: SOURCE (read source), STATIC (binary observation), TESTED
+  (executed tests with scope), LIVE (observed client behavior), INFERRED,
+  UNVERIFIED. Operator-reported results are labeled as such. Record command,
+  revision, environment/fingerprint where applicable, actual exit and counts.
+  Never claim execution because a command was authored, or a test because a
+  build passed. If evidence is absent, mark it unverified.
+- Update TASK at handoff, STATUS only when durable facts/gates change, and
+  detailed research logs only for substantive results. Do not create a new
+  notebook per small action. Keep historical paths stable.
+- Review diff independently in a fresh context before accepting a substantive
+  change. Reviewer checks task acceptance, safety, evidence provenance and
+  regressions; does not silently edit the implementation. A second context
+  is not proof of a separate agent unless one actually executed.
+- User input is needed for product decisions and authorized live testing,
+  not routine offline commands. Never weaken N1/N2/N3 gates to reduce friction.

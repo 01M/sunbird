@@ -4,6 +4,8 @@ Phoenix Unlock patches Phoenix, Discord's native Rust client, and runs TypeScrip
 
 Read this file before changing code. Every fact here cost someone hours to learn.
 
+For the experimental VolumeBooster branch only, also read [docs/volume-booster/AGENTS.md](docs/volume-booster/AGENTS.md), then its STATUS.md and TASK.md before working on VolumeBooster code or diagnostics. These research instructions supplement, never override, the upstream rules.
+
 ## Hard rules
 
 - Credentials: Phoenix's HTTP requests cross `GuestHost.invoke` carrying the user's `authorization` header. Never log, print, or save invoke frames, dispatch frames, or request headers. Filter before writing anything to disk and delete any capture that holds a token (`discord.rs` keeps session headers in memory only).
