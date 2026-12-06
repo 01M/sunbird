@@ -74,6 +74,8 @@ mod stream;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod volume_boost;
 #[cfg(all(windows, target_arch = "x86_64"))]
+mod volume_route_origin;
+#[cfg(all(windows, target_arch = "x86_64"))]
 mod volume_scope;
 // Pure candidate policy: deliberately excluded from production builds.
 #[cfg(test)]

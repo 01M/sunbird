@@ -539,6 +539,10 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    if INSTALLED.set(installed).is_err() {
       return;
    }
+   #[cfg(all(windows, target_arch = "x86_64"))]
+   if option_env!("SUNBIRD_VOLUME_ROUTE_ORIGIN") == Some("1") {
+      crate::volume_route_origin::install(image);
+   }
    let detour = match poll {
       None => return,
       Some(Poll::Buffered(_)) => buffered_poll_detour as *const () as usize,
@@ -691,6 +695,10 @@ unsafe fn send_detour(self_ptr: *const c_void, req: *mut c_void) -> RawPinnedFut
          // SAFETY: `req` is a live owned `TransportRequest` passed by
          // `libdiscord_http`, laid out as the locator found.
          let req = unsafe { fields(req, installed.request) };
+         #[cfg(all(windows, target_arch = "x86_64"))]
+         if option_env!("SUNBIRD_VOLUME_ROUTE_ORIGIN") == Some("1") {
+            crate::volume_route_origin::record(&req.method, api_path(&req.url));
+         }
          observe(&req.method, &req.url, &req.headers, req.body)
       }))
       .inspect_err(|_| log::error!("discord desktop: send_detour panicked"))
