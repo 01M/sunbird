@@ -149,17 +149,15 @@ pub fn has_commands() -> bool {
    !lock(&COMMANDS).is_empty()
 }
 
-/// Runs the wasm slash command `name` with `args` in `channel`.
-/// Returns `None` when no wasm plugin registered `name`.
+/// Runs the wasm slash command `name` with `args` in `channel`, toasting its
+/// reply. Returns `None` when no wasm plugin registered `name`.
 #[must_use]
 pub fn run(name: &str, args: &str, channel: Option<u64>) -> Option<CommandOutcome> {
    let clean = normalize_name(name)?;
-   let (session, tag) = {
-      lock(&COMMANDS)
-         .iter()
-         .find(|entry| entry.command.name == clean)
-         .and_then(|entry| Some((entry.session.upgrade()?, entry.tag)))
-   }?;
+   let (session, tag) = lock(&COMMANDS)
+      .iter()
+      .find(|entry| entry.command.name == clean)
+      .and_then(|entry| Some((entry.session.upgrade()?, entry.tag)))?;
    let args = args.to_owned();
    let guild = channel
       .and_then(|channel| crate::store::channel_guild(&crate::state()?.files_dir(), channel));
@@ -171,19 +169,22 @@ pub fn run(name: &str, args: &str, channel: Option<u64>) -> Option<CommandOutcom
             Some(handler) => handler.call_run(accessor, tag, args, place).await,
             None => Ok(commands_handler::Outcome::None),
          };
-         let outcome = match &result {
-            Ok(commands_handler::Outcome::None) | Err(_) => CommandOutcome::None,
-            Ok(commands_handler::Outcome::Reply(text)) => CommandOutcome::Reply(text.clone()),
-            Ok(commands_handler::Outcome::Send(text)) => CommandOutcome::Send(text.clone()),
-         };
-         let _ = tx.send(outcome);
+         let _ = tx.send(result.as_ref().ok().cloned());
          result.map(|_| ())
       })
    }));
-   Some(
-      rx.recv_timeout(COMMAND_TIMEOUT)
-         .unwrap_or(CommandOutcome::None),
-   )
+   Some(match rx.recv_timeout(COMMAND_TIMEOUT).ok().flatten() {
+      Some(commands_handler::Outcome::Send(text)) if !text.is_empty() => CommandOutcome::Send(text),
+      Some(commands_handler::Outcome::Reply(reply)) => {
+         if !reply.is_empty() {
+            crate::toast(&reply);
+         }
+         CommandOutcome::Nothing
+      },
+      Some(commands_handler::Outcome::None | commands_handler::Outcome::Send(_)) | None => {
+         CommandOutcome::Nothing
+      },
+   })
 }
 
 #[cfg(test)]

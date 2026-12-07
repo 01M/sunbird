@@ -594,11 +594,10 @@ pub struct WasmCommand {
    pub plugin:      String,
 }
 
-/// What a wasm slash command returned from `commands-handler.run`.
+/// What a wasm slash command left to do once its reply was shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandOutcome {
-   None,
-   Reply(String),
+   Nothing,
    Send(String),
 }
 

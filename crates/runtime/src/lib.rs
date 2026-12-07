@@ -665,19 +665,6 @@ pub fn wasm_tab_opened(tab: u64, user: u64) {
    wasm::tabs::opened(tab, user);
 }
 
-/// Whether any wasm plugin currently holds a registered slash command.
-#[must_use]
-pub fn wasm_has_commands() -> bool {
-   wasm::commands::has_commands()
-}
-
-/// Runs the wasm slash command `name` with `args` in `channel`.
-/// `None` when no wasm plugin registered `name`.
-#[must_use]
-pub fn wasm_run_command(name: &str, args: &str, channel: Option<u64>) -> Option<CommandOutcome> {
-   wasm::commands::run(name, args, channel)
-}
-
 /// Sends a press to the wasm button or shortcut the platform holds as `id`.
 pub fn wasm_button_pressed(id: u64) {
    wasm::imports::pressed(id);

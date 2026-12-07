@@ -392,22 +392,14 @@ pub fn submit(input: i32, text: &str, frame: &[u8]) -> Vec<Op> {
          return None;
       }
       let channel = context.channel_id.as_deref().and_then(|id| id.parse().ok());
-      phoenix_runtime::wasm_run_command(name, args.trim(), channel)
+      phoenix_runtime::wasm::commands::run(name, args.trim(), channel)
    });
    let sent = match wasm_command {
-      Some(phoenix_runtime::CommandOutcome::Send(outgoing)) if !outgoing.is_empty() => {
+      Some(phoenix_runtime::CommandOutcome::Send(outgoing)) => {
          phoenix_runtime::wasm_on_send(outgoing, context.channel_id.as_deref())
             .map_or(Sent::Cancel, Sent::Text)
       },
-      Some(phoenix_runtime::CommandOutcome::Reply(reply)) => {
-         if !reply.is_empty() {
-            phoenix_runtime::toast(&reply);
-         }
-         Sent::Cancel
-      },
-      Some(
-         phoenix_runtime::CommandOutcome::None | phoenix_runtime::CommandOutcome::Send(_),
-      ) => Sent::Cancel,
+      Some(phoenix_runtime::CommandOutcome::Nothing) => Sent::Cancel,
       None => {
          let scripted = phoenix_runtime::engine().map_or(Sent::Unchanged, |engine| {
             messages::submit(&engine, text, &context)

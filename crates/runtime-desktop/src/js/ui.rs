@@ -2831,7 +2831,7 @@ pub fn intercept_send_body(
       if !hooked
          && !commanded
          && !phoenix_runtime::wasm_intercepts_sends()
-         && !phoenix_runtime::wasm_has_commands()
+         && !phoenix_runtime::wasm::commands::has_commands()
       {
          return RequestAction::Pass;
       }
@@ -2852,20 +2852,9 @@ pub fn intercept_send_body(
             });
             match js {
                Outcome::Unknown => {
-                  match phoenix_runtime::wasm_run_command(name, args, channel_id.parse().ok()) {
-                     Some(phoenix_runtime::CommandOutcome::Send(text)) if !text.is_empty() => {
-                        Outcome::Send(text)
-                     },
-                     Some(phoenix_runtime::CommandOutcome::Reply(reply)) => {
-                        if !reply.is_empty() {
-                           phoenix_runtime::toast(&reply);
-                        }
-                        Outcome::Nothing
-                     },
-                     Some(
-                        phoenix_runtime::CommandOutcome::None
-                        | phoenix_runtime::CommandOutcome::Send(_),
-                     ) => Outcome::Nothing,
+                  match phoenix_runtime::wasm::commands::run(name, args, channel_id.parse().ok()) {
+                     Some(phoenix_runtime::CommandOutcome::Send(text)) => Outcome::Send(text),
+                     Some(phoenix_runtime::CommandOutcome::Nothing) => Outcome::Nothing,
                      None => Outcome::Unknown,
                   }
                },

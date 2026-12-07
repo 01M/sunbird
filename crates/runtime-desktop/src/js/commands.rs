@@ -1,7 +1,10 @@
 //! `phoenix.commands` on desktop: the commands [`crate::commands`] lists in
 //! Discord's `/` list, and running them when picked or typed out.
 
-use phoenix_runtime::js::restart_budget;
+use phoenix_runtime::{
+   CommandOutcome,
+   js::restart_budget,
+};
 use rquickjs::{
    Array,
    CatchResultExt,
@@ -194,18 +197,9 @@ pub fn run_and_send(name: &str, args: &str, channel: &str) {
       Outcome::Send(text) => Some(text),
       Outcome::Nothing => None,
       Outcome::Unknown => {
-         match phoenix_runtime::wasm_run_command(name, args, channel.parse().ok()) {
-            Some(phoenix_runtime::CommandOutcome::Send(text)) if !text.is_empty() => Some(text),
-            Some(phoenix_runtime::CommandOutcome::Reply(reply)) => {
-               if !reply.is_empty() {
-                  phoenix_runtime::toast(&reply);
-               }
-               None
-            },
-            Some(
-               phoenix_runtime::CommandOutcome::None | phoenix_runtime::CommandOutcome::Send(_),
-            )
-            | None => None,
+         match phoenix_runtime::wasm::commands::run(name, args, channel.parse().ok()) {
+            Some(CommandOutcome::Send(text)) => Some(text),
+            Some(CommandOutcome::Nothing) | None => None,
          }
       },
    };
