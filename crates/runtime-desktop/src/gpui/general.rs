@@ -208,6 +208,10 @@ pub(super) fn updater_card(b: &Builder) -> RawDiv {
          card = b.push_div(b.push_div(card, b.divider()), discord_manifest_row(b));
       }
    }
+   #[cfg(target_os = "macos")]
+   if let Some(row) = discord_info_row(b) {
+      card = b.push_div(b.push_div(card, b.divider()), row);
+   }
    card = b.push_div(b.push_div(card, b.divider()), server_row(b));
    card
 }
@@ -539,6 +543,26 @@ fn discord_row(b: &Builder) -> RawDiv {
    let mut stack = b.v_stack(8.0);
    stack = b.push_div(stack, row);
    b.push_div(stack, b.progress_bar(fraction))
+}
+
+/// The installed Discord and the builds Sunbird is tested with. Discord's
+/// own updater keeps it current on macOS, so there is nothing to download.
+#[cfg(target_os = "macos")]
+fn discord_info_row(b: &Builder) -> Option<RawDiv> {
+   static FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+   let Some(pins) = crate::discord_pins::last() else {
+      if !FETCHING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+         std::thread::spawn(|| {
+            if crate::discord_pins::fetch().is_ok() {
+               crate::settings::refresh();
+            }
+         });
+      }
+      return None;
+   };
+   let line = pins.summary(crate::discord_version::installed().as_deref());
+   (!line.is_empty()).then(|| b.text_block("Discord", &line))
 }
 
 fn server_row(b: &Builder) -> RawDiv {
