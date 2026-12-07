@@ -1,8 +1,8 @@
 name: Prerelease
 
-# The prerelease branch takes reviewed changes before main does. Each push
-# runs CI, then builds and deploys the site's prerelease channel under
-# /prerelease/, with no tag or release.
+# The prerelease branch takes changes before main does. Each push runs CI,
+# then builds and deploys the site's prerelease channel under /prerelease/
+# and attaches its site.tar.gz to the rolling prerelease-build release.
 on:
   push:
     branches: [prerelease]
@@ -10,21 +10,23 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: prerelease-${{ github.ref }}
-  cancel-in-progress: false
-
+# Only the newest push matters, so it cancels an older run's CI here and its
+# site build in site.yml. The deploy job is in neither group, so a deploy
+# already running finishes.
 jobs:
   ci:
     name: CI
     permissions:
       contents: read
+    concurrency:
+      group: prerelease-ci-${{ github.ref }}
+      cancel-in-progress: true
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
 
   site:
     name: Site
-    # site.yml's build job asks for contents: write to attach stable's
-    # Windows launchers to its release, a step prerelease skips.
+    # site.yml's build job attaches stable's Windows launchers to its release
+    # and its deploy job attaches each channel's site.tar.gz to one.
     permissions:
       contents: write
       pages: write
