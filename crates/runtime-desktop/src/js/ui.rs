@@ -1714,6 +1714,7 @@ fn add_composer_button<'js>(
       id,
       label,
       tint,
+      background: None,
       icon,
    });
 
@@ -1758,7 +1759,7 @@ fn add_composer_button<'js>(
             if !live {
                return Ok(());
             }
-            let button = {
+            buttons::set(place, {
                let mut state = state.borrow_mut();
                if let Some(label) = label {
                   state.0 = label;
@@ -1775,10 +1776,10 @@ fn add_composer_button<'js>(
                   id,
                   label: state.0.clone(),
                   tint: state.1,
+                  background: None,
                   icon: state.2,
                }
-            };
-            buttons::set(place, button);
+            });
             Ok(())
          },
       )?,
