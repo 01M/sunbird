@@ -219,8 +219,8 @@ struct Group {
    after:     usize,
    kind:      usize,
    separator: u32,
-   icons:     [u16; 4],
-   clicks:    [RcFnVtbl; 4],
+   icons:     [u16; 5],
+   clicks:    [RcFnVtbl; 5],
 }
 
 pub fn has_sidebar_pages() -> bool {
@@ -404,6 +404,7 @@ fn sidebar_group(
       page_clicked::<1> as *const c_void,
       page_clicked::<2> as *const c_void,
       page_clicked::<3> as *const c_void,
+      page_clicked::<4> as *const c_void,
    ];
    Some(Group {
       heading,

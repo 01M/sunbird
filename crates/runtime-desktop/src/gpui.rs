@@ -52,6 +52,7 @@ mod general;
 mod page;
 mod plugin_page;
 mod plugins;
+mod themes;
 
 use crate::sret_wrap;
 
@@ -371,18 +372,26 @@ static SYMBOLS: OnceLock<GpuiSymbols> = OnceLock::new();
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
    Plugins,
+   Themes,
    Catalog,
    General,
    Updater,
 }
 
 impl Tab {
-   pub(crate) const ALL: [Self; 4] = [Self::General, Self::Plugins, Self::Catalog, Self::Updater];
+   pub(crate) const ALL: [Self; 5] = [
+      Self::General,
+      Self::Plugins,
+      Self::Themes,
+      Self::Catalog,
+      Self::Updater,
+   ];
 
    pub(crate) const fn title(self) -> &'static str {
       match self {
          Self::General => "Sunbird",
          Self::Plugins => "Plugins",
+         Self::Themes => "Themes",
          Self::Catalog => "Plugin Catalog",
          Self::Updater => "Updater",
       }
@@ -392,6 +401,7 @@ impl Tab {
       match self {
          Self::General => "sunbird-settings",
          Self::Plugins => "sunbird-plugins",
+         Self::Themes => "sunbird-themes",
          Self::Catalog => "sunbird-catalog",
          Self::Updater => "sunbird-updater",
       }
@@ -494,6 +504,11 @@ enum Action {
    InstallFromRepo(String, String),
    AddRepository,
    RemoveRepository(String),
+   ToggleTheme(String),
+   ImportThemeFile,
+   ImportThemeUrl,
+   DeleteTheme(String),
+   OpenThemesFolder,
    /// A native `Select`'s options, picked by index.
    Choose(Vec<Self>),
 }
@@ -569,6 +584,7 @@ unsafe fn switch_callback(
             crate::settings::refresh();
          },
          Action::TogglePlugin(name) => phoenix_runtime::set_enabled(&name, on),
+         Action::ToggleTheme(file) => themes::toggle(file, on),
          _ => {},
       }
    });
@@ -706,6 +722,10 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
                log::warn!("sunbird settings: uninstall {name}: {err}");
             }
          },
+         Action::ImportThemeFile => themes::import_file(),
+         Action::ImportThemeUrl => themes::import_url(),
+         Action::DeleteTheme(file) => themes::delete(file),
+         Action::OpenThemesFolder => themes::open_folder(),
          Action::InstallCatalog(name) => {
             std::thread::spawn(move || announce_install(&name, update::install_listed(&name)));
          },

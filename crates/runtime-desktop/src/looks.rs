@@ -20,6 +20,8 @@ pub enum Owner {
    Js(String),
    /// The id of the look a wasm plugin holds.
    Wasm(u64),
+   /// The Themes tab in Sunbird's settings, which no plugin stopping undoes.
+   Settings,
 }
 
 struct Theme {

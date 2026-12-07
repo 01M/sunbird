@@ -21,6 +21,7 @@ use crate::{
    Autostart,
    DesktopHost,
    Error,
+   Pick,
    TrayAction,
 };
 
@@ -800,14 +801,20 @@ fn shell_execute(target: &str) -> Result<(), Error> {
    Ok(())
 }
 
-/// Opens the native Windows file picker filtered to `.js` and `.wasm` plugins.
-fn pick_plugin_path() -> Option<PathBuf> {
+/// Opens the native Windows file picker filtered to `pick`'s extensions.
+fn pick_path(pick: &Pick) -> Option<PathBuf> {
    let mut file_buf = vec![0u16; 32_768];
-   let filter: Vec<u16> = "Sunbird Plugins (*.js, *.wasm)\0*.js;*.wasm\0All Files (*.*)\0*.*\0\0"
-      .encode_utf16()
-      .collect();
-   let title = wide("Install Sunbird Plugin (.js, .wasm)");
-   let def_ext = wide("js");
+   let patterns = pick.patterns();
+   let filter: Vec<u16> = format!(
+      "{} ({})\0{}\0All Files (*.*)\0*.*\0\0",
+      pick.label,
+      patterns.join(", "),
+      patterns.join(";"),
+   )
+   .encode_utf16()
+   .collect();
+   let title = wide(pick.title);
+   let def_ext = wide(pick.extensions.first().copied().unwrap_or_default());
    #[expect(
       clippy::cast_possible_truncation,
       reason = "OPENFILENAMEW is 152 bytes"
@@ -1269,8 +1276,8 @@ impl DesktopHost for Host {
       open(target)
    }
 
-   fn pick_plugin_path() -> Option<PathBuf> {
-      pick_plugin_path()
+   fn pick_path(pick: &Pick) -> Option<PathBuf> {
+      pick_path(pick)
    }
 
    fn notify(title: &str, body: &str) {

@@ -30,6 +30,7 @@ use super::{
    native_select,
    plugins,
    register_action,
+   themes,
 };
 use crate::modal::PageField;
 
@@ -70,6 +71,7 @@ pub(super) fn render(
          let installed: HashSet<String> = all.iter().map(|plugin| plugin.name.clone()).collect();
          catalog::render_tab(b, column, &installed, ui, search)
       },
+      Tab::Themes => themes::render_tab(b, column),
       Tab::General => general::render_tab(b, column),
       Tab::Updater => b.push_div(column, general::updater_card(b)),
    };
