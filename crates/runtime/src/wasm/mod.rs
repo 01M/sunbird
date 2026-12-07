@@ -1276,6 +1276,11 @@ fn vet(name: &str, bytes: &[u8]) -> Result<Manifest, WasmError> {
    Ok(manifest)
 }
 
+/// The `min-sunbird` component `bytes` declare.
+pub(crate) fn min_sunbird(bytes: &[u8]) -> Option<String> {
+   manifest(bytes)?.min_sunbird
+}
+
 /// Reads the `sunbird:manifest` custom section, which the core module carries
 /// inside the component.
 fn manifest(bytes: &[u8]) -> Option<Manifest> {

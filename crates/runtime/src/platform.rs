@@ -33,6 +33,7 @@ use crate::{
       StoreError,
    },
    update::{
+      LoaderUpdates,
       Slot,
       Update,
    },
@@ -701,13 +702,13 @@ pub trait Platform: Sync {
       None
    }
 
-   /// Whether the site's loader updates this install, so site plugins wait
-   /// for it.
-   fn updates_loader(&self) -> bool {
-      false
+   /// What replaces the running loader with the site's newer one.
+   fn loader_updates(&self) -> LoaderUpdates {
+      LoaderUpdates::ByHand
    }
 
-   /// How the user gets a newer loader when [`Self::updates_loader`] is false.
+   /// How the user gets a newer loader when [`Self::loader_updates`] is
+   /// [`LoaderUpdates::ByHand`].
    fn loader_update_hint(&self) -> &'static str {
       "restart Sunbird to update"
    }

@@ -17,7 +17,10 @@ use std::{
       self,
       ErrorKind,
    },
-   path::Path,
+   path::{
+      Path,
+      PathBuf,
+   },
    sync::{
       Mutex,
       MutexGuard,
@@ -107,7 +110,9 @@ impl Channel {
       Self::of_version(VERSION)
    }
 
-   fn of_version(version: &str) -> Self {
+   /// The channel loader `version` was published on.
+   #[must_use]
+   pub fn of_version(version: &str) -> Self {
       if version.contains("-pre.") {
          Self::Prerelease
       } else {
@@ -215,10 +220,68 @@ fn with_channel(conf: &str, channel: Channel) -> String {
    text
 }
 
-/// Whether the site's `loader` is one to install: a newer build, or after a
-/// channel switch any build other than this one, which may be older.
-fn wanted(loader: &str, channel: Channel) -> bool {
-   loader > VERSION || (Channel::of_build() != channel && loader != VERSION)
+/// What replaces the running loader with the site's newer one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LoaderUpdates {
+   /// [`crate::Platform::update_loader`] does in-app, bringing the site's
+   /// plugins along.
+   InApp,
+   /// The user does, as [`crate::Platform::loader_update_hint`] says, and the
+   /// site's plugins wait for it.
+   #[default]
+   ByHand,
+   /// Nothing: a development build, loaded from this path when the platform
+   /// can tell, which every restart loads again. Offering it the site's loader
+   /// would repeat after each restart, so it is never offered, and site
+   /// plugins update unless they declare a newer `min-sunbird`.
+   Development(Option<PathBuf>),
+}
+
+impl LoaderUpdates {
+   #[must_use]
+   pub const fn in_app(&self) -> bool {
+      matches!(self, Self::InApp)
+   }
+
+   #[must_use]
+   pub const fn development(&self) -> bool {
+      matches!(self, Self::Development(_))
+   }
+
+   /// The line the update page shows for a development build.
+   #[must_use]
+   pub fn development_note(&self) -> Option<String> {
+      let Self::Development(path) = self else {
+         return None;
+      };
+      Some(path.as_ref().map_or_else(
+         || "Development build: loader updates are off".to_owned(),
+         |path| {
+            format!(
+               "Development build ({}): loader updates are off",
+               path.display()
+            )
+         },
+      ))
+   }
+}
+
+/// How the running platform's loader is updated.
+fn loader_updates() -> LoaderUpdates {
+   crate::platform().map_or_else(LoaderUpdates::default, crate::Platform::loader_updates)
+}
+
+/// Whether the site's `loader` is one to install over `running`: a newer
+/// build, or after a channel switch any build other than this one, which may
+/// be older.
+fn wanted(loader: &str, running: &str, channel: Channel) -> bool {
+   loader > running || (Channel::of_version(running) != channel && loader != running)
+}
+
+/// Whether to offer the site's `loader` to an install whose `running` loader
+/// `updates` replaces.
+fn offered(loader: &str, running: &str, channel: Channel, updates: &LoaderUpdates) -> bool {
+   !updates.development() && wanted(loader, running, channel)
 }
 
 #[derive(serde::Deserialize)]
@@ -524,11 +587,17 @@ fn query() -> Result<Option<Update>, String> {
    // On a Discord build the site's newest loader no longer runs on, the
    // launcher keeps the loader it lists for it, and the site's plugins are
    // the newest loader's.
-   let loader = (kept.is_none() && wanted(&site.loader, channel())).then_some(site.loader);
-   let updates_loader = crate::platform().is_some_and(<dyn crate::Platform>::updates_loader);
-   // Plugins come along with an in-app loader update, so one tap brings both. Elsewhere the
-   // site's plugins would run on this older loader, so they wait for the new one.
-   let plugins_wait = kept.is_some() || (loader.is_some() && !updates_loader);
+   let updates = loader_updates();
+   let channel = channel();
+   // A development build is never offered the site's loader, but the site's
+   // plugins may need it, so each changed one is checked for what it declares.
+   let screen = updates.development() && wanted(&site.loader, VERSION, channel);
+   let loader =
+      (kept.is_none() && offered(&site.loader, VERSION, channel, &updates)).then_some(site.loader);
+   // Plugins come along with an in-app loader update, so one tap brings both.
+   // Elsewhere the site's plugins would run on this older loader, so they wait
+   // for the new one.
+   let plugins_wait = kept.is_some() || (loader.is_some() && !updates.in_app());
    KEPT
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
@@ -562,6 +631,9 @@ fn query() -> Result<Option<Update>, String> {
       if crate::code_crc(&plugin.name).is_none_or(|running| running == crc) {
          continue;
       }
+      if screen && needs_newer_loader(&plugin.name, component.is_some(), crc) {
+         continue;
+      }
       if component.is_some() {
          wasm.insert(plugin.name.clone());
       }
@@ -592,6 +664,32 @@ fn query() -> Result<Option<Update>, String> {
       .clone_from(&update);
    crate::refresh_settings();
    Ok(update)
+}
+
+/// Whether the site's copy of plugin `name` declares a `min-sunbird` newer
+/// than this loader. One that can't be read counts as needing it.
+fn needs_newer_loader(name: &str, wasm: bool, crc: u32) -> bool {
+   let declared = if wasm {
+      download_component(name, Some(crc)).map(|bytes| crate::wasm::min_sunbird(&bytes))
+   } else {
+      download_plugin(name, Some(crc))
+         .map(|source| crate::Header::from(source.as_str()).min_sunbird)
+   };
+   match declared {
+      Ok(min) => {
+         let newer = min.as_deref().is_some_and(outdated);
+         if newer {
+            log::info!(
+               "{name}'s update needs Sunbird {min:?}, held back on this development build"
+            );
+         }
+         newer
+      },
+      Err(err) => {
+         log::info!("{name}'s update: {err}, held back on this development build");
+         true
+      },
+   }
 }
 
 /// Asks the site on this thread, for callers that act on the answer right
@@ -731,8 +829,22 @@ pub fn check_now() {
             announce(&update);
          },
          Ok(None) => {
-            slot.finish(Some(format!("Sunbird {VERSION} is up to date.")));
-            crate::toast("Sunbird is up to date");
+            let (line, toast) = loader_updates().development_note().map_or_else(
+               || {
+                  (
+                     format!("Sunbird {VERSION} is up to date."),
+                     "Sunbird is up to date",
+                  )
+               },
+               |note| {
+                  (
+                     format!("{note}. Plugins are up to date."),
+                     "Plugins are up to date",
+                  )
+               },
+            );
+            slot.finish(Some(line));
+            crate::toast(toast);
          },
          Err(err) => {
             let msg = format!("Update check failed: {err}");
@@ -771,7 +883,7 @@ pub fn apply() {
       if let Some(version) = &update.loader
          && let Some(platform) = crate::platform()
       {
-         if platform.updates_loader() {
+         if platform.loader_updates().in_app() {
             platform.update_loader(slot, version, &update);
             return;
          }
@@ -1357,10 +1469,79 @@ mod tests {
       } else {
          Channel::Stable
       };
-      assert!(!wanted(VERSION, same) && !wanted(VERSION, other));
-      assert!(!wanted("", same));
-      assert!(wanted("", other));
-      assert!(wanted(&format!("{VERSION}z"), same));
+      assert!(!wanted(VERSION, VERSION, same) && !wanted(VERSION, VERSION, other));
+      assert!(!wanted("", VERSION, same));
+      assert!(wanted("", VERSION, other));
+      assert!(wanted(&format!("{VERSION}z"), VERSION, same));
+   }
+
+   /// Every combination of who updates the loader, which channel the install
+   /// follows, and how the site's loader compares with the running one.
+   #[test]
+   fn offers_the_site_loader_only_to_installs_that_take_it() {
+      const RUNNING: &str = "2026.12.07.1200-abc1234";
+      const NEWER: &str = "2026.12.08.0900-def5678";
+      const OLDER: &str = "2026.12.01.0900-0123456";
+      let dev = LoaderUpdates::Development(Some(PathBuf::from("target/release/phoenix.dll")));
+      let cases = [
+         // Managed (in-app) and by hand behave alike: a newer loader, or after
+         // a channel switch any other one.
+         (LoaderUpdates::InApp, Channel::Stable, NEWER, true),
+         (LoaderUpdates::InApp, Channel::Stable, OLDER, false),
+         (LoaderUpdates::InApp, Channel::Stable, RUNNING, false),
+         (LoaderUpdates::InApp, Channel::Prerelease, NEWER, true),
+         (LoaderUpdates::InApp, Channel::Prerelease, OLDER, true),
+         (LoaderUpdates::InApp, Channel::Prerelease, RUNNING, false),
+         (LoaderUpdates::ByHand, Channel::Stable, NEWER, true),
+         (LoaderUpdates::ByHand, Channel::Prerelease, OLDER, true),
+         (LoaderUpdates::ByHand, Channel::Stable, RUNNING, false),
+         // A development build never is, whatever the site has.
+         (dev.clone(), Channel::Stable, NEWER, false),
+         (dev.clone(), Channel::Stable, OLDER, false),
+         (dev.clone(), Channel::Stable, RUNNING, false),
+         (dev.clone(), Channel::Prerelease, NEWER, false),
+         (dev.clone(), Channel::Prerelease, OLDER, false),
+         (dev.clone(), Channel::Prerelease, RUNNING, false),
+         (
+            LoaderUpdates::Development(None),
+            Channel::Prerelease,
+            NEWER,
+            false,
+         ),
+      ];
+      for (updates, channel, site, expected) in cases {
+         assert_eq!(
+            offered(site, RUNNING, channel, &updates),
+            expected,
+            "{updates:?} on {channel:?} offered {site} over {RUNNING}"
+         );
+      }
+      // A prerelease build on the prerelease channel takes only newer ones.
+      let pre = "2026.12.07.1200-abc1234-pre.42";
+      assert!(!offered(
+         OLDER,
+         pre,
+         Channel::Prerelease,
+         &LoaderUpdates::InApp
+      ));
+      assert!(offered(OLDER, pre, Channel::Stable, &LoaderUpdates::InApp));
+      assert!(!offered(OLDER, pre, Channel::Stable, &dev));
+   }
+
+   #[test]
+   fn notes_development_builds() {
+      assert_eq!(LoaderUpdates::InApp.development_note(), None);
+      assert_eq!(LoaderUpdates::ByHand.development_note(), None);
+      assert_eq!(
+         LoaderUpdates::Development(None)
+            .development_note()
+            .as_deref(),
+         Some("Development build: loader updates are off")
+      );
+      let note = LoaderUpdates::Development(Some(PathBuf::from("/src/target/libphoenix.so")))
+         .development_note()
+         .unwrap();
+      assert!(note.contains("/src/target/libphoenix.so"), "{note}");
    }
 
    #[test]

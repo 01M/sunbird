@@ -599,24 +599,25 @@ fn update_state() -> (String, &'static str, BtnVariant, Action) {
          );
       }
       if !found.plugins.is_empty() {
-         let desc = match &found.loader {
-            Some(version) => {
-               let updates_loader = phoenix_runtime::platform()
-                  .is_some_and(<dyn phoenix_runtime::Platform>::updates_loader);
+         let plugins = found.plugins.join(", ");
+         let desc = found.loader.as_ref().map_or_else(
+            || {
+               development_note().map_or_else(
+                  || format!("Plugin updates ready: {plugins}"),
+                  |note| format!("Plugin updates ready: {plugins} · {note}"),
+               )
+            },
+            |version| {
                let hint = if crate::loader_is_installed(version) {
                   " (restart to apply)"
-               } else if updates_loader {
+               } else if crate::recovery::installs_loader() {
                   ""
                } else {
                   " (restart to update)"
                };
-               format!(
-                  "Plugin updates ready: {} · Sunbird {version} available{hint}",
-                  found.plugins.join(", ")
-               )
+               format!("Plugin updates ready: {plugins} · Sunbird {version} available{hint}")
             },
-            None => format!("Plugin updates ready: {}", found.plugins.join(", ")),
-         };
+         );
          return (
             desc,
             "Apply Updates",
@@ -643,10 +644,24 @@ fn update_state() -> (String, &'static str, BtnVariant, Action) {
    }
    (
       status.unwrap_or_else(|| {
-         format!("Sunbird {RELEASE} is up to date (build {}).", update::VERSION)
+         development_note().map_or_else(
+            || {
+               format!(
+                  "Sunbird {RELEASE} is up to date (build {}).",
+                  update::VERSION
+               )
+            },
+            |note| format!("{note}. Sunbird {RELEASE} (build {}).", update::VERSION),
+         )
       }),
       "Check for Updates",
       BtnVariant::Secondary,
       Action::CheckUpdates,
    )
+}
+
+/// The update page's line for a development build, which never takes the
+/// site's loader.
+fn development_note() -> Option<String> {
+   crate::managed::loader().updates().development_note()
 }

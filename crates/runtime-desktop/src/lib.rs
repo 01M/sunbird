@@ -48,6 +48,7 @@ mod js;
 mod located;
 mod looks;
 pub mod mana_theme;
+mod managed;
 mod members;
 mod message;
 #[cfg(x86_desktop)]
@@ -1326,8 +1327,8 @@ impl Platform for Desktop {
       }
    }
 
-   fn updates_loader(&self) -> bool {
-      recovery::installs_loader()
+   fn loader_updates(&self) -> phoenix_runtime::update::LoaderUpdates {
+      managed::loader().updates()
    }
 
    fn discord_build(&self) -> Option<String> {
@@ -1786,29 +1787,6 @@ fn dialog(body: &[u8], sheet: bool) -> remote::Reply {
    let title = request.title.unwrap_or_else(|| "Sunbird".to_owned());
    let index = modal::ask(title, content, options, Duration::from_secs(120));
    remote::ok_json(&DialogAnswer { index })
-}
-
-#[cfg(target_os = "macos")]
-fn macos_loader_path() -> Option<PathBuf> {
-   let mut info = std::mem::MaybeUninit::<libc::Dl_info>::zeroed();
-   // SAFETY: queries the Mach-O image that holds this function.
-   let ok = unsafe { libc::dladdr(macos_loader_path as *const c_void, info.as_mut_ptr()) };
-   if ok == 0 {
-      return None;
-   }
-   // SAFETY: `dladdr` returned non-zero, so `info` is initialized.
-   let info = unsafe { info.assume_init() };
-   if info.dli_fname.is_null() {
-      return None;
-   }
-   // SAFETY: `dli_fname` is a NUL-terminated path from dyld.
-   let path = unsafe { std::ffi::CStr::from_ptr(info.dli_fname) }
-      .to_str()
-      .ok()?;
-   let path = PathBuf::from(path);
-   // `sunbird-macos.sh` writes `version` beside the dylib it installs, and a
-   // dev build injected from `target/` has none, so updates leave it alone.
-   (path.is_file() && path.with_file_name("version").is_file()).then_some(path)
 }
 
 // Only record successful in-app installs. The launcher's version file can
