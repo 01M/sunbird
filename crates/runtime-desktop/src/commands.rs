@@ -23,7 +23,6 @@ use phoenix_runtime::{
    },
    discord::{
       InFlight,
-      RequestAction,
       api_path,
       watch_rewritten,
    },
@@ -252,26 +251,55 @@ struct InteractionData {
    options: Vec<InteractionOption>,
 }
 
-/// What Discord would hear from an app that answered at once, so the client
-/// clears the pending command.
+/// What Discord would hear from an app that answered at once.
 #[derive(Serialize)]
 struct Answered<'a> {
    id:    String,
    nonce: &'a str,
 }
 
-/// Runs the plugin command an interaction names and keeps the interaction from
-/// Discord, which has no Sunbird app to deliver it to.
-pub fn intercept(method: &str, path: &str, body: &[u8]) -> Option<RequestAction> {
+/// What the client hears once Discord has the interaction's 204.
+pub struct Answer {
+   nonce:   Option<String>,
+   channel: String,
+}
+
+impl Answer {
+   /// Tells the client the app took the interaction, and removes its pending
+   /// row: Phoenix keys that row by the nonce and keeps it after
+   /// `INTERACTION_SUCCESS`, "thinking" until the app's message arrives, and a
+   /// plugin command answers with none. The removal goes to Phoenix alone,
+   /// ahead of the events, so plugins never see a deleted message.
+   pub fn deliver(self) {
+      const DISCORD_EPOCH_MS: u128 = 1_420_070_400_000;
+
+      let Some(nonce) = self.nonce else {
+         return;
+      };
+      if !phoenix_runtime::local::delete(&self.channel, &nonce) {
+         log::warn!("commands: no MESSAGE_DELETE handler, the pending command stays");
+      }
+      let now = SystemTime::now()
+         .duration_since(UNIX_EPOCH)
+         .map_or(0, |since| since.as_millis());
+      let id = (now.saturating_sub(DISCORD_EPOCH_MS) << 22).to_string();
+      let answered = Answered { id, nonce: &nonce };
+      for event in ["INTERACTION_CREATE", "INTERACTION_SUCCESS"] {
+         gateway_send::inject(event, &answered);
+      }
+   }
+}
+
+/// Runs the plugin command an interaction names, and how to answer it when it
+/// was one. Discord has no Sunbird app to deliver the interaction to, so the
+/// request is answered here instead.
+pub fn intercept(method: &str, path: &str, body: &[u8]) -> Option<Answer> {
    if !method.eq_ignore_ascii_case("POST") || path.split('?').next() != Some("/interactions") {
       return None;
    }
    let interaction = serde_json::from_slice::<Interaction>(body).ok()?;
    if interaction.application_id != APP_ID {
       return None;
-   }
-   if let Some(nonce) = &interaction.nonce {
-      answer(nonce);
    }
    let picked = interaction
       .data
@@ -280,24 +308,14 @@ pub fn intercept(method: &str, path: &str, body: &[u8]) -> Option<RequestAction>
       .map(Argument::from)
       .collect::<Vec<_>>();
    let name = interaction.data.name;
-   let channel = interaction.channel_id;
+   let channel = interaction.channel_id.clone();
    std::thread::spawn(move || {
       js::commands::run_and_send(&name, Input::Picked(picked), &channel);
    });
-   Some(RequestAction::Drop)
-}
-
-fn answer(nonce: &str) {
-   const DISCORD_EPOCH_MS: u128 = 1_420_070_400_000;
-
-   let now = SystemTime::now()
-      .duration_since(UNIX_EPOCH)
-      .map_or(0, |since| since.as_millis());
-   let id = (now.saturating_sub(DISCORD_EPOCH_MS) << 22).to_string();
-   let answered = Answered { id, nonce };
-   for event in ["INTERACTION_CREATE", "INTERACTION_SUCCESS"] {
-      gateway_send::inject(event, &answered);
-   }
+   Some(Answer {
+      nonce:   interaction.nonce,
+      channel: interaction.channel_id,
+   })
 }
 
 #[cfg(test)]
