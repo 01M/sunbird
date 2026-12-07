@@ -3,6 +3,9 @@
 //! `phoenix-inject` with a local DLL, `LD_PRELOAD` of a local library, a dylib
 //! injected from `target/`) that every restart loads again. Offering the site's
 //! loader to one of those would promise a restart that changes nothing.
+//!
+//! It also remembers which loader an in-app update installed, so the next
+//! start can tell the user why a restart did not load it.
 
 use std::{
    path::{
@@ -12,7 +15,11 @@ use std::{
    sync::OnceLock,
 };
 
-use phoenix_runtime::update::LoaderUpdates;
+use phoenix_runtime::update::{
+   Channel,
+   LoaderUpdates,
+   VERSION,
+};
 
 /// `crates/inject` keeps the installed loader's version here.
 #[cfg(windows)]
@@ -20,6 +27,10 @@ pub const STAMP: &str = "version.txt";
 /// `sunbird-{linux,macos}.sh` keep the installed loader's version here.
 #[cfg(unix)]
 pub const STAMP: &str = "version";
+
+/// What an in-app update installed, beside the managed loader, until a start
+/// runs it.
+const MARKER: &str = "in-app-update";
 
 /// Where the running loader came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,6 +201,153 @@ pub fn loaded_path() -> Result<PathBuf, String> {
    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes())))
 }
 
+/// How the last in-app loader update fared at this start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Applied {
+   /// None was waiting for this start.
+   Nothing,
+   /// This start runs it, or a newer loader from the same channel.
+   Took,
+   /// This start still runs another loader than update `version`.
+   Kept { version: String, why: Kept },
+}
+
+/// Why a restart did not load an in-app update.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kept {
+   /// The launcher put loader `by` where the update was. With auto update on
+   /// it installs the site's loader for its channel and the Discord build on
+   /// every start; with it off, only when `launcher.conf` names another
+   /// channel than the installed loader's.
+   Replaced {
+      by:          String,
+      auto_update: bool,
+   },
+   /// The update is still in place, yet this start loaded `running`.
+   NotLoaded { running: String },
+}
+
+impl Kept {
+   /// A sentence for the notification and the update page.
+   pub fn describe(&self) -> String {
+      match self {
+         Self::Replaced {
+            by,
+            auto_update: true,
+         } => {
+            format!(
+               "Sunbird's launcher replaced it with {by} when Discord restarted, the loader the \
+                site lists for the {} channel and this Discord build (auto update is on in \
+                launcher.conf)",
+               Channel::of_version(by).label()
+            )
+         },
+         Self::Replaced {
+            by,
+            auto_update: false,
+         } => {
+            format!(
+               "Sunbird's launcher replaced it with {by} when Discord restarted. Auto update is \
+                off in launcher.conf, so the launcher only does that when the channel there \
+                differs from the installed loader's"
+            )
+         },
+         Self::NotLoaded { running } => {
+            format!(
+               "it is installed, but Discord started with {running}. Quit Discord from the tray \
+                and open Sunbird again"
+            )
+         },
+      }
+   }
+}
+
+/// Compares the update an earlier start installed (`marker`), the version the
+/// launcher records for its loader (`stamp`) and the `running` one.
+fn diagnose(
+   marker: Option<&str>,
+   stamp: Option<&str>,
+   running: &str,
+   auto_update: bool,
+) -> Applied {
+   let Some(version) = marker.map(str::trim).filter(|version| !version.is_empty()) else {
+      return Applied::Nothing;
+   };
+   // Versions sort by date as strings, and only within a channel: a stable
+   // build is a prefix of a prerelease one from the same commit.
+   let newer = running > version && Channel::of_version(running) == Channel::of_version(version);
+   if running == version || newer {
+      return Applied::Took;
+   }
+   let why = match stamp.map(str::trim) {
+      Some(by) if !by.is_empty() && by != version => {
+         Kept::Replaced {
+            by: by.to_owned(),
+            auto_update,
+         }
+      },
+      _ => {
+         Kept::NotLoaded {
+            running: running.to_owned(),
+         }
+      },
+   };
+   Applied::Kept {
+      version: version.to_owned(),
+      why,
+   }
+}
+
+/// How the last in-app update fared, read once per start. A development
+/// build has no update of its own.
+pub fn applied() -> &'static Applied {
+   static APPLIED: OnceLock<Applied> = OnceLock::new();
+
+   APPLIED.get_or_init(|| {
+      let Some(path) = managed() else {
+         return Applied::Nothing;
+      };
+      let marker = path.with_file_name(MARKER);
+      let read = |path: &Path| std::fs::read_to_string(path).ok();
+      let applied = diagnose(
+         read(&marker).as_deref(),
+         read(&path.with_file_name(STAMP)).as_deref(),
+         VERSION,
+         crate::config::load().auto_update,
+      );
+      match &applied {
+         Applied::Nothing => {},
+         Applied::Took => {
+            let _ = std::fs::remove_file(&marker);
+         },
+         Applied::Kept { version, why } => {
+            log::warn!("loader update {version} did not apply: {}", why.describe());
+         },
+      }
+      applied
+   })
+}
+
+/// The reason in-app update `version` did not load at this start, when it
+/// was installed before and did not.
+pub fn kept(version: &str) -> Option<&'static Kept> {
+   match applied() {
+      Applied::Kept { version: kept, why } if kept == version => Some(why),
+      _ => None,
+   }
+}
+
+/// Remembers that an in-app update put loader `version` beside the managed
+/// loader at `dest`, for the next start's [`applied`].
+pub fn record_installed(dest: &Path, version: &str) {
+   // Read before this start's own update replaces what it compares.
+   let _ = applied();
+   let marker = dest.with_file_name(MARKER);
+   if let Err(err) = std::fs::write(&marker, format!("{version}\n")) {
+      log::warn!("write {}: {err}", marker.display());
+   }
+}
+
 #[cfg(test)]
 mod tests {
    use std::{
@@ -280,5 +438,97 @@ mod tests {
          LoaderUpdates::Development(Some(built))
       );
       fs::remove_dir_all(dir).unwrap();
+   }
+
+   /// Every combination of what the marker, the launcher's version file and
+   /// the running loader say, with auto update on and off.
+   #[test]
+   fn tells_why_an_update_did_not_apply() {
+      const OLD: &str = "2026.12.01.0900-0123456";
+      const NEW: &str = "2026.12.08.0900-def5678";
+      const NEWER: &str = "2026.12.09.0900-fedcba9";
+      const PRE: &str = "2026.12.08.0900-def5678-pre.42";
+      for auto_update in [true, false] {
+         // Nothing installed in-app.
+         assert_eq!(
+            diagnose(None, Some(OLD), OLD, auto_update),
+            Applied::Nothing
+         );
+         assert_eq!(
+            diagnose(Some("\n"), Some(OLD), OLD, auto_update),
+            Applied::Nothing
+         );
+         // The restart loaded it, or the launcher has moved on since.
+         assert_eq!(
+            diagnose(
+               Some("2026.12.08.0900-def5678\n"),
+               Some(NEW),
+               NEW,
+               auto_update
+            ),
+            Applied::Took
+         );
+         assert_eq!(
+            diagnose(Some(NEW), Some(NEWER), NEWER, auto_update),
+            Applied::Took
+         );
+         // The launcher put the old loader back.
+         assert_eq!(
+            diagnose(Some(NEW), Some(OLD), OLD, auto_update),
+            Applied::Kept {
+               version: NEW.to_owned(),
+               why:     Kept::Replaced {
+                  by: OLD.to_owned(),
+                  auto_update,
+               },
+            }
+         );
+         // A switch to stable from a prerelease of the same commit is no
+         // newer build, though it sorts after it.
+         assert_eq!(
+            diagnose(Some(NEW), Some(PRE), PRE, auto_update),
+            Applied::Kept {
+               version: NEW.to_owned(),
+               why:     Kept::Replaced {
+                  by: PRE.to_owned(),
+                  auto_update,
+               },
+            }
+         );
+         // The file is the update, but this start loaded another.
+         assert_eq!(
+            diagnose(Some(NEW), Some(NEW), OLD, auto_update),
+            Applied::Kept {
+               version: NEW.to_owned(),
+               why:     Kept::NotLoaded {
+                  running: OLD.to_owned(),
+               },
+            }
+         );
+         assert_eq!(diagnose(Some(NEW), None, OLD, auto_update), Applied::Kept {
+            version: NEW.to_owned(),
+            why:     Kept::NotLoaded {
+               running: OLD.to_owned(),
+            },
+         });
+      }
+      let on = Kept::Replaced {
+         by:          OLD.to_owned(),
+         auto_update: true,
+      };
+      assert!(
+         on.describe().contains("auto update is on"),
+         "{}",
+         on.describe()
+      );
+      let off = Kept::Replaced {
+         by:          OLD.to_owned(),
+         auto_update: false,
+      };
+      assert!(
+         off.describe().contains("Auto update is off"),
+         "{}",
+         off.describe()
+      );
    }
 }

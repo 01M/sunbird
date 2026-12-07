@@ -598,6 +598,22 @@ fn update_state() -> (String, &'static str, BtnVariant, Action) {
             Action::RestartSunbird,
          );
       }
+      if let Some(version) = &found.loader
+         && let Some(why) = crate::managed::kept(version)
+         && !crate::loader_is_installed(version)
+      {
+         return (
+            status.unwrap_or_else(|| {
+               format!(
+                  "Sunbird {version} was installed, but the restart did not load it: {}.",
+                  why.describe()
+               )
+            }),
+            "Apply Updates",
+            BtnVariant::Primary,
+            Action::ApplyUpdates,
+         );
+      }
       if !found.plugins.is_empty() {
          let plugins = found.plugins.join(", ");
          let desc = found.loader.as_ref().map_or_else(

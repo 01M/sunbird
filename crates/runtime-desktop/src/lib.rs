@@ -1242,6 +1242,8 @@ impl Platform for Desktop {
          Ok(()) | Err(phoenix_ui_desktop::Error::Unsupported) => {},
          Err(err) => log::info!("discord startup stays with Discord: {err}"),
       }
+      // Read before an update this start installs replaces what it compares.
+      let _ = managed::applied();
       let config = config::load();
       if config.auto_update {
          std::thread::spawn(|| {
@@ -1300,14 +1302,23 @@ impl Platform for Desktop {
          Notice::UpdateAvailable(update) => {
             let mut parts = Vec::new();
             if let Some(version) = &update.loader {
-               let hint = if loader_is_installed(version) {
-                  "restart to apply"
-               } else if recovery::installs_loader() {
-                  "apply in Sunbird Settings"
+               if let Some(why) = managed::kept(version)
+                  && !loader_is_installed(version)
+               {
+                  parts.push(format!(
+                     "Sunbird {version} did not apply: {}",
+                     why.describe()
+                  ));
                } else {
-                  "restart to update"
-               };
-               parts.push(format!("Sunbird {version} ({hint})"));
+                  let hint = if loader_is_installed(version) {
+                     "restart to apply"
+                  } else if recovery::installs_loader() {
+                     "apply in Sunbird Settings"
+                  } else {
+                     "restart to update"
+                  };
+                  parts.push(format!("Sunbird {version} ({hint})"));
+               }
             }
             if !update.plugins.is_empty() {
                parts.push(format!("plugins: {}", update.plugins.join(", ")));

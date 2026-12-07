@@ -369,6 +369,7 @@ pub fn install_loader(version: &str, update: &Update) -> Result<(), String> {
    swap(dest, &bytes)?;
    std::fs::write(&stamp, format!("{version}\n"))
       .map_err(|err| format!("write {}: {err}", stamp.display()))?;
+   managed::record_installed(dest, version);
    Ok(())
 }
 
