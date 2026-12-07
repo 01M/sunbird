@@ -116,7 +116,6 @@ impl Guest {
       };
       {
          let mut commands = lock(&COMMANDS);
-         commands.retain(|entry| entry.session.strong_count() > 0);
          if commands.iter().any(|entry| entry.command.name == command.name) {
             return Err(commands::CommandError::Taken);
          }
@@ -145,9 +144,7 @@ impl Guest {
 /// Whether any wasm plugin currently holds a registered slash command.
 #[must_use]
 pub fn has_commands() -> bool {
-   let mut commands = lock(&COMMANDS);
-   commands.retain(|entry| entry.session.strong_count() > 0);
-   !commands.is_empty()
+   !lock(&COMMANDS).is_empty()
 }
 
 /// Runs the wasm slash command `name` with `args` in `(channel, guild)`.
@@ -161,9 +158,7 @@ pub fn run(
 ) -> Option<CommandOutcome> {
    let clean = normalize_name(name)?;
    let (session, tag) = {
-      let mut commands = lock(&COMMANDS);
-      commands.retain(|entry| entry.session.strong_count() > 0);
-      commands
+      lock(&COMMANDS)
          .iter()
          .find(|entry| entry.command.name == clean)
          .and_then(|entry| Some((entry.session.upgrade()?, entry.tag)))
