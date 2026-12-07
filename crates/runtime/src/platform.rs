@@ -695,6 +695,12 @@ pub trait Platform: Sync {
    ) {
    }
 
+   /// The Discord build this runs in, as `web/discord.json` and the site's
+   /// `discord_loaders` name it, when the platform reads one.
+   fn discord_build(&self) -> Option<String> {
+      None
+   }
+
    /// Whether the site's loader updates this install, so site plugins wait
    /// for it.
    fn updates_loader(&self) -> bool {

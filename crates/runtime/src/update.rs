@@ -231,6 +231,19 @@ pub(crate) struct Site {
    plugins:       BTreeMap<String, u32>,
    #[serde(default)]
    wasm_plugins:  BTreeMap<String, u32>,
+   /// Discord builds this loader no longer runs on, and the older release
+   /// the launchers install for each (`web/tools/bundle-plugins.ts`).
+   #[serde(default)]
+   discord_loaders: BTreeMap<String, DiscordLoader>,
+}
+
+/// The loader the site keeps for a Discord build the newest one dropped.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct DiscordLoader {
+   /// The release it shipped in, `v0.7.1`.
+   pub release: String,
+   /// Its loader version, what [`VERSION`] reads in it.
+   pub version: String,
 }
 
 impl Site {
@@ -325,6 +338,9 @@ static FOUND: Mutex<Option<Update>> = Mutex::new(None);
 /// The launchers' CRC-32s from the last `version.json`, kept apart from
 /// [`FOUND`] since a launcher refresh alone is no update to tell anyone about.
 static LAUNCHERS: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
+/// What the last `version.json` keeps for the running Discord build, when
+/// the site's newest loader no longer runs on it.
+static KEPT: Mutex<Option<DiscordLoader>> = Mutex::new(None);
 static PROGRESS: Mutex<Progress> = Mutex::new(Progress::Idle);
 
 /// How far a plugin update got.
@@ -502,11 +518,21 @@ pub fn outdated(min_sunbird: &str) -> bool {
 /// `None` means up to date.
 fn query() -> Result<Option<Update>, String> {
    let site = Site::fetch()?;
-   let loader = wanted(&site.loader, channel()).then_some(site.loader);
+   let kept = crate::platform()
+      .and_then(<dyn crate::Platform>::discord_build)
+      .and_then(|build| site.discord_loaders.get(&build).cloned());
+   // On a Discord build the site's newest loader no longer runs on, the
+   // launcher keeps the loader it lists for it, and the site's plugins are
+   // the newest loader's.
+   let loader = (kept.is_none() && wanted(&site.loader, channel())).then_some(site.loader);
    let updates_loader = crate::platform().is_some_and(<dyn crate::Platform>::updates_loader);
    // Plugins come along with an in-app loader update, so one tap brings both. Elsewhere the
    // site's plugins would run on this older loader, so they wait for the new one.
-   let plugins_wait = loader.is_some() && !updates_loader;
+   let plugins_wait = kept.is_some() || (loader.is_some() && !updates_loader);
+   KEPT
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clone_from(&kept);
    let mut plugins = Vec::new();
    let mut plugin_crcs = BTreeMap::new();
    let mut wasm = BTreeSet::new();
@@ -572,6 +598,13 @@ fn query() -> Result<Option<Update>, String> {
 /// away. `Ok(None)` means up to date.
 pub fn check_blocking() -> Result<Option<Update>, String> {
    query()
+}
+
+/// The loader the site keeps for the running Discord build, which its newest
+/// loader no longer runs on, from the last check.
+#[must_use]
+pub fn kept_loader() -> Option<DiscordLoader> {
+   KEPT.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 /// The desktop launchers' CRC-32s from the last check, empty before one.
@@ -1145,6 +1178,35 @@ mod tests {
    };
 
    use super::*;
+
+   #[test]
+   fn reads_the_loaders_kept_for_dropped_discord_builds() {
+      let site: Site = serde_json::from_str(
+         r#"{
+            "loader": "2026.12.09.1200-abcdef0",
+            "plugins": {},
+            "discord_loaders": {
+               "0.1.0.2498": {
+                  "release": "v0.7.1",
+                  "version": "2026.12.06.1934-bb475f2",
+                  "crcs": { "linux-x86_64": 159649505 }
+               }
+            }
+         }"#,
+      )
+      .unwrap();
+      assert_eq!(
+         site.discord_loaders.get("0.1.0.2498"),
+         Some(&DiscordLoader {
+            release: "v0.7.1".to_owned(),
+            version: "2026.12.06.1934-bb475f2".to_owned(),
+         })
+      );
+      assert_eq!(site.discord_loaders.get("2.0.100825"), None);
+      // A site from before the map lists none.
+      let old: Site = serde_json::from_str(r#"{"loader": "1", "plugins": {}}"#).unwrap();
+      assert!(old.discord_loaders.is_empty());
+   }
 
    fn update(loader_crcs: &[(&str, u32)]) -> Update {
       Update {

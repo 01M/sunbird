@@ -1323,6 +1323,10 @@ impl Platform for Desktop {
       recovery::installs_loader()
    }
 
+   fn discord_build(&self) -> Option<String> {
+      discord_version::installed()
+   }
+
    fn update_loader(
       &self,
       slot: phoenix_runtime::update::Slot,

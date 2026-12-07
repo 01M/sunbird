@@ -34,6 +34,8 @@ struct Builds {
 /// Compares the running Discord with the supported build and shows a notice
 /// when they differ. Blocks on the network, so it runs off Discord's threads.
 pub fn check() {
+   #[cfg(target_os = "linux")]
+   record_appimage();
    let Some(installed) = installed() else {
       log::info!("discord version: cannot read this Discord's version");
       return;
@@ -96,6 +98,34 @@ fn supported() -> Result<Option<String>, String> {
    let mut builds =
       serde_json::from_slice::<Builds>(&body).map_err(|err| format!("discord.json: {err}"))?;
    Ok(builds.desktop.remove(OS))
+}
+
+/// Records the `AppImage`'s build for the launcher, which can't read it from
+/// inside the image: `<size>-<mtime> <build>` (`stat -c %s-%Y`), so a
+/// replaced image never passes for this one.
+#[cfg(target_os = "linux")]
+fn record_appimage() {
+   use std::time::UNIX_EPOCH;
+
+   let Some(image) = std::env::var_os("APPIMAGE") else {
+      return;
+   };
+   let (Some(build), Some(state)) = (appimage_version(), phoenix_runtime::state()) else {
+      return;
+   };
+   let Some(stamp) = std::fs::metadata(&image).ok().and_then(|meta| {
+      let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+      Some(format!("{}-{}", meta.len(), modified.as_secs()))
+   }) else {
+      return;
+   };
+   let line = format!("{stamp} {build}\n");
+   let path = state.home.join("discord-build");
+   if std::fs::read_to_string(&path).ok().as_deref() != Some(line.as_str())
+      && let Err(err) = std::fs::write(&path, line)
+   {
+      log::info!("discord version: {}: {err}", path.display());
+   }
 }
 
 /// Orders dotted versions part by part, `None` when either is not one.
@@ -206,7 +236,7 @@ pub fn installed() -> Option<String> {
    })
 }
 
-/// Phoenix stores the release and build number separately in its app bundle.
+/// Phoenix stores the release and build number in its app bundle.
 #[cfg(target_os = "macos")]
 pub fn installed() -> Option<String> {
    #[derive(serde::Deserialize)]
@@ -228,7 +258,13 @@ pub fn installed() -> Option<String> {
       return None;
    }
    let bundle: Bundle = serde_json::from_slice(&output.stdout).ok()?;
-   Some(format!("{}.{}", bundle.release, bundle.build))
+   // Package 2.0.2 and later carry the whole version in the build number
+   // (2.0.100825 in both), as `sunbird-macos.sh` reads it too.
+   Some(if bundle.build.contains('.') {
+      bundle.build
+   } else {
+      format!("{}.{}", bundle.release, bundle.build)
+   })
 }
 
 #[cfg(test)]
