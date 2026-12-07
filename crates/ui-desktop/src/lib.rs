@@ -173,8 +173,8 @@ trait DesktopHost {
       Err(Error::Unsupported)
    }
 
-   /// Asks for a `.js` or `.wasm` plugin with the native picker.
-   fn pick_plugin_path() -> Option<PathBuf> {
+   /// Asks for one file matching `pick` with the native picker.
+   fn pick_path(_pick: &Pick) -> Option<PathBuf> {
       None
    }
 
@@ -298,11 +298,51 @@ pub fn copy(text: &str) -> Result<(), Error> {
    Os::copy(text)
 }
 
+/// What a native file picker asks for.
+pub struct Pick {
+   pub title:      &'static str,
+   /// The filter's name, shown beside its patterns.
+   pub label:      &'static str,
+   /// Extensions without their dot, the first being the default.
+   pub extensions: &'static [&'static str],
+}
+
+impl Pick {
+   pub const PLUGIN: Self = Self {
+      title:      "Install Sunbird Plugin (.js, .wasm)",
+      label:      "Sunbird Plugins",
+      extensions: &["js", "wasm"],
+   };
+   pub const THEME: Self = Self {
+      title:      "Import Sunbird Theme (.css, .json)",
+      label:      "Themes",
+      extensions: &["css", "json"],
+   };
+
+   /// `*.js`-style patterns for the extensions.
+   #[cfg_attr(
+      not(any(target_os = "linux", windows)),
+      expect(
+         dead_code,
+         reason = "only the Linux and Windows pickers take glob patterns"
+      )
+   )]
+   fn patterns(&self) -> Vec<String> {
+      self.extensions.iter().map(|ext| format!("*.{ext}")).collect()
+   }
+}
+
+/// Opens the native OS file picker for one file matching `pick`.
+#[must_use]
+pub fn pick_path(pick: &Pick) -> Option<PathBuf> {
+   Os::pick_path(pick)
+}
+
 /// Opens the native OS file picker for choosing a `.js` or `.wasm` plugin to
 /// install (`(file_name, bytes)`).
 #[must_use]
 pub fn pick_plugin_file() -> Option<(String, Vec<u8>)> {
-   let path = Os::pick_plugin_path()?;
+   let path = Os::pick_path(&Pick::PLUGIN)?;
    let name = path.file_name()?.to_string_lossy().into_owned();
    let bytes = std::fs::read(&path).ok()?;
    Some((name, bytes))

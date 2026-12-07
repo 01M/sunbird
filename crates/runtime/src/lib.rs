@@ -40,6 +40,7 @@ use phoenix_sigs::{
 
 use crate::permissions::Permissions;
 
+pub mod arguments;
 #[doc(hidden)]
 pub mod atomic_file;
 pub mod console;
@@ -58,6 +59,7 @@ pub mod permissions;
 mod platform;
 mod plugin_platform;
 pub mod remote;
+pub mod repos;
 pub mod store;
 pub mod traffic;
 pub mod update;
@@ -178,6 +180,12 @@ pub enum Error {
    Fetch(#[from] fetch::FetchError),
    #[error("update Sunbird to {version} first, the site's plugins need it")]
    LoaderOutdated { version: String },
+   #[error("{url}: SHA-256 {actual} is not the {expected} the repository lists")]
+   HashMismatch {
+      url:      String,
+      expected: String,
+      actual:   String,
+   },
 }
 
 pub struct State {
@@ -557,6 +565,15 @@ pub fn code_crc(name: &str) -> Option<u32> {
    source(name).map(|source| crc32fast::hash(source.as_bytes()))
 }
 
+/// The SHA-256 of the code plugin `name` runs, as lowercase hex.
+#[must_use]
+pub fn code_sha256(name: &str) -> Option<String> {
+   if let Some(host) = wasm_owner(name) {
+      return host.code(name).map(|code| repos::sha256(&code));
+   }
+   source(name).map(|source| repos::sha256(source.as_bytes()))
+}
+
 /// Whether plugin `name` runs as a wasm component.
 #[must_use]
 pub fn runs_wasm(name: &str) -> bool {
@@ -837,7 +854,7 @@ pub fn install(url: &str) -> Result<installer::Installed, Error> {
       installer::Link::Gist { id, anchor } => installer::gist(url, &id, anchor.as_deref())?,
    };
    let bytes = fetch::get(&download)?;
-   add(name, bytes, &download)
+   add(name, bytes, &download, None)
 }
 
 /// Installs a bundle the user picked from the device, named by its file name.
@@ -852,18 +869,24 @@ pub fn install_file(file: &str, bytes: Vec<u8>) -> Result<installer::Installed, 
          other => other,
       }
    })?;
-   add(name, bytes, file)
+   add(name, bytes, file, None)
 }
 
 /// Saves `bytes` from `origin` as plugin `name`, a wasm component by its magic
-/// bytes or else JS source.
-fn add(name: String, bytes: Vec<u8>, origin: &str) -> Result<installer::Installed, Error> {
+/// bytes or else JS source, and records `repo` as where its updates come from.
+fn add(
+   name: String,
+   bytes: Vec<u8>,
+   origin: &str,
+   repo: Option<&str>,
+) -> Result<installer::Installed, Error> {
    native::forget(&name);
    let previous = plugins().into_iter().find(|plugin| plugin.name == name);
    if bytes.starts_with(WASM_MAGIC) {
       {
          let replaced = installer::Replaced::of(previous.as_ref(), wasm::version_of(&bytes));
          save_wasm(&name, bytes)?;
+         repos::record(&name, repo);
          return Ok(installer::Installed { name, replaced });
       }
    }
@@ -875,6 +898,7 @@ fn add(name: String, bytes: Vec<u8>, origin: &str) -> Result<installer::Installe
    installer::check(&name, &source)?;
    let replaced = installer::Replaced::of(previous.as_ref(), Header::from(source.as_str()).version);
    save_source(&name, source)?;
+   repos::record(&name, repo);
    Ok(installer::Installed { name, replaced })
 }
 
@@ -996,6 +1020,7 @@ pub fn uninstall(name: &str) -> Result<Uninstalled, Error> {
    if let Some(host) = wasm_owner(name) {
       let file = state.plugins_dir().join(format!("{name}.wasm"));
       std::fs::remove_file(&file).map_err(io_error(&file))?;
+      repos::record(name, None);
       host.unload(name);
       let Some(bundled) = host.bundled(name) else {
          return Ok(Uninstalled::Removed);
@@ -1008,6 +1033,7 @@ pub fn uninstall(name: &str) -> Result<Uninstalled, Error> {
    }
    let file = state.plugins_dir().join(format!("{name}.js"));
    std::fs::remove_file(&file).map_err(io_error(&file))?;
+   repos::record(name, None);
    Ok(engine().map_or(Uninstalled::Removed, |mut engine| engine.uninstall(name)))
 }
 

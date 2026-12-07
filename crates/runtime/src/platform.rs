@@ -592,6 +592,9 @@ pub struct WasmCommand {
    pub description: String,
    pub icon:        Option<IconSpec>,
    pub plugin:      String,
+   /// What `declare` declared, or `None` for a `register`ed command, which
+   /// takes the text typed after its name.
+   pub parameters:  Option<Vec<crate::arguments::Parameter>>,
 }
 
 /// What a wasm slash command left to do once its reply was shown.

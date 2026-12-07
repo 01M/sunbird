@@ -21,6 +21,7 @@ use crate::{
    Autostart,
    DesktopHost,
    Error,
+   Pick,
    TrayAction,
 };
 
@@ -209,21 +210,22 @@ impl DesktopHost for Host {
       spawn_reaped(Command::new("xdg-open").arg(target))
    }
 
-   fn pick_plugin_path() -> Option<PathBuf> {
+   fn pick_path(pick: &Pick) -> Option<PathBuf> {
+      let patterns = pick.patterns().join(" ");
       let mut zenity = Command::new("zenity");
       zenity.args([
-         "--file-selection",
-         "--title=Install Sunbird Plugin (.js, .wasm)",
-         "--file-filter=Sunbird Plugins | *.js *.wasm",
-         "--file-filter=All Files | *",
+         "--file-selection".to_owned(),
+         format!("--title={}", pick.title),
+         format!("--file-filter={} | {patterns}", pick.label),
+         "--file-filter=All Files | *".to_owned(),
       ]);
       let mut kdialog = Command::new("kdialog");
       kdialog.args([
          "--title",
-         "Install Sunbird Plugin (.js, .wasm)",
+         pick.title,
          "--getopenfilename",
          ".",
-         "*.js *.wasm|Sunbird Plugins",
+         &format!("{patterns}|{}", pick.label),
       ]);
       // The first dialog that starts decides; a cancel there is final.
       let output = [zenity, kdialog]
