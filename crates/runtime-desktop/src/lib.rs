@@ -1168,6 +1168,9 @@ impl Platform for Desktop {
    }
 
    fn started(&self, _first_run: bool, _plugins: &[String]) {
+      // The start thread usually gets here before Discord's first frame, so a
+      // hidden saved theme doesn't flash.
+      looks::follow_theme_plugins();
       let Some(state) = phoenix_runtime::state() else {
          return;
       };
@@ -1225,6 +1228,10 @@ impl Platform for Desktop {
       } else if !config.onboarded {
          onboarding::start();
       }
+   }
+
+   fn plugins_changed(&self) {
+      looks::follow_theme_plugins();
    }
 
    fn refresh(&self) {

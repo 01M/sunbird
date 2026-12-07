@@ -862,8 +862,12 @@ fn push_sunbird(push: PushFn, list: *mut c_void, rows: &Rows) {
          (group.heading)(entry.as_mut_ptr(), &raw const heading);
          push(list, entry.as_mut_ptr());
       }
+      // Each click selects its tab by position in `ALL`, so a hidden tab is
+      // skipped only after the zip.
       for ((tab, icon), click) in Tab::ALL.into_iter().zip(group.icons).zip(&group.clicks) {
-         push_page(push, list, rows, tab, icon, click);
+         if tab.shown() {
+            push_page(push, list, rows, tab, icon, click);
+         }
       }
       // The decoded separator variant has only its tag.
       let mut separator = Scratch::<MAX_ENTRY>::zeroed();

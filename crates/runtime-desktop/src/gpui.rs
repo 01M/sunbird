@@ -397,6 +397,16 @@ impl Tab {
       }
    }
 
+   /// Whether the tab is listed: Themes only while a theme plugin is on.
+   pub(crate) fn shown(self) -> bool {
+      self != Self::Themes || crate::looks::themes_shown()
+   }
+
+   /// The tab, or General in place of one that is hidden.
+   fn or_general(self) -> Self {
+      if self.shown() { self } else { Self::General }
+   }
+
    pub(crate) const fn id(self) -> &'static str {
       match self {
          Self::General => "sunbird-settings",
@@ -409,7 +419,11 @@ impl Tab {
 }
 
 pub fn selected_tab() -> Tab {
-   UI_STATE.lock().unwrap_or_else(PoisonError::into_inner).tab
+   UI_STATE
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .tab
+      .or_general()
 }
 
 pub fn select_tab(tab: Tab) {
@@ -2531,10 +2545,11 @@ pub fn render_sunbird_page(
       .unwrap_or_else(PoisonError::into_inner)
       .clear();
 
-   let ui = UI_STATE
+   let mut ui = UI_STATE
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .clone();
+   ui.tab = ui.tab.or_general();
    let plugins = phoenix_runtime::plugins();
    page::render(&b, &ui, &plugins, sret, window, app);
    true
