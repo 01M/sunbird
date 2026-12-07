@@ -161,6 +161,13 @@ jobs:
       - run: gh release download v0.5.1 --repo "$GITHUB_REPOSITORY" --dir web/plugins --pattern 'libphoenix-arm*.so'
         env:
           GH_TOKEN: ${{ github.token }}
+      # bundle-plugins.ts lists the loaders of the releases web/discord.json
+      # maps the Discord builds this one dropped to. deploy-site.yml serves
+      # them from those releases (scripts/assemble-site.sh), so they stay out
+      # of site.tar.gz.
+      - run: jq -r '.loaders // {} | [.[]] | unique | .[]' web/discord.json | xargs sh scripts/old-loaders.sh web/loaders
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24

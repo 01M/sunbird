@@ -8,6 +8,12 @@
 #
 # The latest release must be a published v* release holding an archive, or
 # nothing deploys. Without a prerelease-build release stable deploys alone.
+#
+# Either channel's version.json may map a Discord build to an older release's
+# loaders (`discord_loaders`), which go into loaders/<release>/ at the root
+# for the launchers of both channels, unpacked from that release's
+# site.tar.gz (scripts/old-loaders.sh) and checked against the CRC-32 the map
+# lists. They stay out of the channels' archives.
 # Releases are read with gh (GH_TOKEN) from GITHUB_REPOSITORY, so a fake gh
 # early on PATH runs this offline.
 set -eu
@@ -82,4 +88,24 @@ if [ -n "$prerelease" ]; then
    cp -R "$prerelease/pkg" "$prerelease/plugins" "$prerelease/version.json" \
       "$prerelease/site.tar.gz" "$dist/prerelease/"
 fi
-echo "Assembled stable from $latest${pre:+ and prerelease from $pre} in $dist"
+# Loaders older builds of Discord still need, for both channels.
+maps="$dist/version.json${prerelease:+ $dist/prerelease/version.json}"
+# shellcheck disable=SC2086 # one path per word, neither has spaces
+olds=$(jq -r -s '[.[].discord_loaders // {} | .[].release] | unique | .[]' $maps)
+if [ -n "$olds" ]; then
+   # shellcheck disable=SC2086 # one release tag per word
+   sh "$(dirname "$0")/old-loaders.sh" "$dist/loaders" $olds
+   # shellcheck disable=SC2086 # as above
+   jq -r -s '.[].discord_loaders // {} | .[] | .release as $r | .crcs | to_entries[] | "\($r) \(.key) \(.value)"' $maps |
+      sort -u | while read -r release platform crc; do
+         file=
+         for found in "$dist/loaders/$release"/*"phoenix-$platform".*; do
+            [ -f "$found" ] && file=$found && break
+         done
+         if [ -z "$file" ] || [ "$(gzip -c <"$file" | tail -c8 | od -An -N4 -tu4 | tr -d ' \n')" != "$crc" ]; then
+            echo "loaders/$release has no $platform loader with CRC-32 $crc" >&2
+            exit 1
+         fi
+      done
+fi
+echo "Assembled stable from $latest${pre:+ and prerelease from $pre}${olds:+, old loaders from $(printf '%s' "$olds" | tr '\n' ' ')} in $dist ($(du -sm "$dist" | cut -f1) MB)"
