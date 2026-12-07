@@ -46,7 +46,18 @@ const TRACKERS: [&str; 21] = [
    "vero_id",
 ];
 const MORE_TRACKERS: [&str; 2] = ["wickedid", "__s"];
-const SOCIAL: [&str; 3] = ["twitter.com", "x.com", "tiktok.com"];
+/// X and TikTok with their embed mirrors (fix-embeds' presets among them), so
+/// links are cleaned whichever plugin's send hook runs first.
+const TWITTER: [&str; 7] = [
+   "twitter.com",
+   "x.com",
+   "fixupx.com",
+   "fixvx.com",
+   "fxtwitter.com",
+   "vxtwitter.com",
+   "goyimx.com",
+];
+const TIKTOK: [&str; 4] = ["tiktok.com", "tnktok.com", "vxtiktok.com", "tfxktok.com"];
 const YOUTUBE: [&str; 2] = ["youtube.com", "youtu.be"];
 const SHARED: [&str; 4] = ["youtube.com", "youtu.be", "spotify.com", "soundcloud.com"];
 
@@ -64,11 +75,23 @@ fn on(host: &str, domains: &[&str]) -> bool {
 /// often real parameters, such as a YouTube start time.
 fn tracker(key: &str, host: &str) -> bool {
    match key {
-      "s" | "t" => on(host, &SOCIAL),
+      "s" | "t" => on(host, &TWITTER) || on(host, &TIKTOK),
       "feature" | "pp" => on(host, &YOUTUBE),
       "si" => on(host, &SHARED),
       _ => key.starts_with("utm_") || TRACKERS.contains(&key) || MORE_TRACKERS.contains(&key),
    }
+}
+
+/// Whether `path` is a post on X or TikTok. Those take no query, so every
+/// parameter is a share tracker, including ones added after this list.
+fn post(host: &str, path: &str) -> bool {
+   let id_after = |marker: &str| {
+      path
+         .split_once(marker)
+         .is_some_and(|(_, id)| id.starts_with(|c: char| c.is_ascii_digit()))
+   };
+   (on(host, &TWITTER) && id_after("/status/"))
+      || (on(host, &TIKTOK) && (id_after("/video/") || id_after("/photo/")))
 }
 
 /// `%XX` escapes decoded, or `None` for a malformed escape or bad UTF-8.
@@ -96,12 +119,10 @@ fn clean(url: &str) -> String {
       return url.to_owned();
    };
    let end = hash.unwrap_or(url.len());
-   let authority = url
+   let rest = url[..query]
       .find("//")
-      .map_or("", |start| &url[start + 2..])
-      .split(['/', '?', '#'])
-      .next()
-      .unwrap_or_default();
+      .map_or("", |start| &url[start + 2..query]);
+   let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
    let host = authority
       .rsplit('@')
       .next()
@@ -111,11 +132,13 @@ fn clean(url: &str) -> String {
       .unwrap_or_default()
       .to_ascii_lowercase();
    let host = host.trim_end_matches('.');
+   let post = post(host, path);
    let pairs = url[query + 1..end].split('&').collect::<Vec<_>>();
    let kept = pairs
       .iter()
       .filter(|pair| {
-         !pair.is_empty()
+         !post
+            && !pair.is_empty()
             && percent_decoded(pair.split('=').next().unwrap_or_default())
                .is_none_or(|key| !tracker(&key, host))
       })
@@ -213,7 +236,7 @@ struct ClearUrls;
 #[sunbird_sdk::plugin(
    grants: [rewrite, messages],
    description: "Removes tracking parameters from links you send and receive",
-   version: "0.2.0",
+   version: "0.3.0",
    author: "amaanq",
 )]
 impl Plugin for ClearUrls {
