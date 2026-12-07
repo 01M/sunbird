@@ -267,9 +267,13 @@ pub struct Update {
    pub plugin_crcs: BTreeMap<String, u32>,
    /// The plugins in [`Self::plugins`] the site ships as components.
    pub wasm:        BTreeSet<String>,
+   /// Where the plugins in [`Self::plugins`] installed from a repository
+   /// (`crate::repos`) come from instead of the site.
+   pub origins:     BTreeMap<String, crate::repos::Download>,
 }
 
-/// A plugin the site offers, as `plugins/index.json` lists it.
+/// A plugin the site offers, as `plugins/index.json` lists it, or one a
+/// repository the user added lists.
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct Listed {
    pub name:        String,
@@ -280,6 +284,12 @@ pub struct Listed {
    pub platform:    crate::PluginPlatform,
    #[serde(default)]
    pub format:      Format,
+   /// The index of the repository that lists it, `None` for the site's.
+   #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+   pub repo:        Option<String>,
+   /// Where that repository serves it.
+   #[serde(skip)]
+   pub download:    Option<crate::repos::Download>,
 }
 
 /// How the site ships a plugin.
@@ -289,6 +299,16 @@ pub enum Format {
    #[default]
    Js,
    Wasm,
+}
+
+impl Format {
+   #[must_use]
+   pub const fn extension(self) -> &'static str {
+      match self {
+         Self::Js => "js",
+         Self::Wasm => "wasm",
+      }
+   }
 }
 
 /// The site's plugin list, fetched when the install page first opens.
@@ -458,8 +478,17 @@ pub fn install_listed(name: &str) -> Result<crate::installer::Installed, crate::
    let wasm = matches!(catalog(), Catalog::Loaded(listed) if listed
       .iter()
       .any(|plugin| plugin.name == name && plugin.format == Format::Wasm));
-   let extension = if wasm { "wasm" } else { "js" };
-   crate::install(&format!("{}plugins/{name}.{extension}", assets()))
+   let format = if wasm { Format::Wasm } else { Format::Js };
+   crate::install(&format!("{}plugins/{name}.{}", assets(), format.extension()))
+}
+
+/// Installs `item` from the catalog that lists it: the site's, or the
+/// repository [`Listed::repo`] names.
+pub fn install_item(item: &Listed) -> Result<crate::installer::Installed, crate::Error> {
+   match (&item.repo, &item.download) {
+      (Some(repo), Some(download)) => crate::repos::install(repo, &item.name, download),
+      _ => install_listed(&item.name),
+   }
 }
 
 /// Whether a plugin that needs loader `min_sunbird` is held back on this one.
@@ -486,7 +515,15 @@ fn query() -> Result<Option<Update>, String> {
    } else {
       crate::plugins()
    };
+   // A plugin installed from a repository updates from there only, even when
+   // the site ships one of the same name.
+   let sources = crate::repos::sources();
+   let mut from_repos = Vec::new();
    for plugin in running {
+      if let Some(repo) = sources.get(&plugin.name) {
+         from_repos.push((plugin.name, repo.clone()));
+         continue;
+      }
       let component = site.wasm_plugins.get(&plugin.name);
       // A site that lists only the JS build predates the component, so a
       // running component never goes back to it.
@@ -505,6 +542,15 @@ fn query() -> Result<Option<Update>, String> {
       plugin_crcs.insert(plugin.name.clone(), crc);
       plugins.push(plugin.name);
    }
+   let mut origins = BTreeMap::new();
+   for newer in crate::repos::updates(&from_repos) {
+      if newer.wasm {
+         wasm.insert(newer.name.clone());
+      }
+      plugin_crcs.insert(newer.name.clone(), newer.crc);
+      origins.insert(newer.name.clone(), newer.download);
+      plugins.push(newer.name);
+   }
    *LAUNCHERS.lock().unwrap_or_else(PoisonError::into_inner) = site.launcher_crcs;
    let update = (loader.is_some() || !plugins.is_empty()).then_some(Update {
       loader,
@@ -512,6 +558,7 @@ fn query() -> Result<Option<Update>, String> {
       plugins,
       plugin_crcs,
       wasm,
+      origins,
    });
    FOUND
       .lock()
@@ -764,6 +811,7 @@ fn forget_updated(updated: &[String]) {
          .plugin_crcs
          .retain(|name, _| !updated.contains(name));
       pending.wasm.retain(|name| !updated.contains(name));
+      pending.origins.retain(|name, _| !updated.contains(name));
       if pending.loader.is_none() && pending.plugins.is_empty() {
          *guard = None;
       }
@@ -785,7 +833,7 @@ fn restore_permissions(update: &Update) -> Vec<String> {
    for name in update
       .plugins
       .iter()
-      .filter(|name| !update.wasm.contains(*name))
+      .filter(|name| !update.wasm.contains(*name) && !update.origins.contains_key(*name))
    {
       if crate::source(name).is_none_or(|source| declares(&source)) {
          continue;
@@ -816,6 +864,15 @@ enum Fetched {
 /// Downloads `name` in the form `update` lists it.
 fn download(name: &str, update: &Update) -> Result<Fetched, String> {
    let crc = update.plugin_crcs.get(name).copied();
+   if let Some(origin) = update.origins.get(name) {
+      let bytes = crate::repos::fetch_verified(origin).map_err(|err| err.to_string())?;
+      if bytes.starts_with(crate::WASM_MAGIC) {
+         return Ok(Fetched::Wasm(bytes));
+      }
+      return String::from_utf8(bytes)
+         .map(Fetched::Js)
+         .map_err(|err| format!("invalid UTF-8: {err}"));
+   }
    if update.wasm.contains(name) {
       return download_component(name, crc).map(Fetched::Wasm);
    }
@@ -1099,6 +1156,7 @@ mod tests {
          plugins:     Vec::new(),
          plugin_crcs: BTreeMap::new(),
          wasm:        BTreeSet::new(),
+         origins:     BTreeMap::new(),
       }
    }
 
