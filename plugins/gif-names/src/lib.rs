@@ -754,7 +754,7 @@ struct GifNames;
 #[sunbird_sdk::plugin(
    grants: [messages, http],
    description: "Names your GIFs so :name: in a message sends them, with a library of every name",
-   version: "1.0.0",
+   version: "1.0.1",
    author: "vimjoyer",
 )]
 impl Plugin for GifNames {
@@ -811,12 +811,17 @@ impl Plugin for GifNames {
             })
             .ok()
       };
-      let gif = command(Hook::GifCommand, "gif", "Sends one of your named GIFs", &[Parameter {
-         name:        "name".to_owned(),
-         description: "The GIF's name".to_owned(),
-         kind:        ParameterKind::Text,
-         required:    true,
-      }]);
+      let gif = command(
+         Hook::GifCommand,
+         "namedgif",
+         "Sends one of your named GIFs",
+         &[Parameter {
+            name:        "name".to_owned(),
+            description: "The GIF's name".to_owned(),
+            kind:        ParameterKind::Text,
+            required:    true,
+         }],
+      );
       let gifs = command(Hook::LibraryCommand, "gifs", "Opens your named GIFs", &[]);
       HELD.with_borrow_mut(|held| {
          held._name = name;
