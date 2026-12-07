@@ -668,6 +668,9 @@ pub trait Platform: Sync {
    /// saved choices yet.
    fn started(&self, first_run: bool, plugins: &[String]);
 
+   /// A plugin was turned on or off, installed, or removed after the start.
+   fn plugins_changed(&self) {}
+
    /// Redraws the settings pages, after what they show changed.
    fn refresh(&self);
 
