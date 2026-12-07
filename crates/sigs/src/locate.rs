@@ -888,8 +888,11 @@ pub const LOCATORS: &[Locator] = &[
          if ix.image.format == phoenix_hook::image::Format::MachO
             || matches!(ix.isa, crate::index::Isa::X86_64 { .. })
          {
-            gpui::keystroke_dispatch(ix).map(|(dispatch, drop)| {
-               format!("dispatch {dispatch:#x}, drop {drop:#x}")
+            gpui::keystroke_dispatch(ix).map(|found| {
+               format!(
+                  "dispatch {:#x}, drop {:#x}",
+                  found.dispatch, found.drop_event
+               )
             })
          } else {
             Ok("legacy shortcuts on this platform".to_owned())
