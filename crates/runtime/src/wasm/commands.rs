@@ -149,15 +149,10 @@ pub fn has_commands() -> bool {
    !lock(&COMMANDS).is_empty()
 }
 
-/// Runs the wasm slash command `name` with `args` in `(channel, guild)`.
+/// Runs the wasm slash command `name` with `args` in `channel`.
 /// Returns `None` when no wasm plugin registered `name`.
 #[must_use]
-pub fn run(
-   name: &str,
-   args: &str,
-   channel: Option<u64>,
-   guild: Option<u64>,
-) -> Option<CommandOutcome> {
+pub fn run(name: &str, args: &str, channel: Option<u64>) -> Option<CommandOutcome> {
    let clean = normalize_name(name)?;
    let (session, tag) = {
       lock(&COMMANDS)
@@ -166,6 +161,8 @@ pub fn run(
          .and_then(|entry| Some((entry.session.upgrade()?, entry.tag)))
    }?;
    let args = args.to_owned();
+   let guild = channel
+      .and_then(|channel| crate::store::channel_guild(&crate::state()?.files_dir(), channel));
    let place = Place { channel, guild };
    let (tx, rx) = mpsc::sync_channel(1);
    session.run(Box::new(move |accessor, instance| {

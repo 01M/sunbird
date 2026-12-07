@@ -194,7 +194,7 @@ pub fn run_and_send(name: &str, args: &str, channel: &str) {
       Outcome::Send(text) => Some(text),
       Outcome::Nothing => None,
       Outcome::Unknown => {
-         match phoenix_runtime::wasm_run_command(name, args, channel.parse().ok(), None) {
+         match phoenix_runtime::wasm_run_command(name, args, channel.parse().ok()) {
             Some(phoenix_runtime::CommandOutcome::Send(text)) if !text.is_empty() => Some(text),
             Some(phoenix_runtime::CommandOutcome::Reply(reply)) => {
                if !reply.is_empty() {

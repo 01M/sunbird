@@ -2852,12 +2852,7 @@ pub fn intercept_send_body(
             });
             match js {
                Outcome::Unknown => {
-                  match phoenix_runtime::wasm_run_command(
-                     name,
-                     args,
-                     channel_id.parse().ok(),
-                     None,
-                  ) {
+                  match phoenix_runtime::wasm_run_command(name, args, channel_id.parse().ok()) {
                      Some(phoenix_runtime::CommandOutcome::Send(text)) if !text.is_empty() => {
                         Outcome::Send(text)
                      },

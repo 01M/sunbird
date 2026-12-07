@@ -671,16 +671,11 @@ pub fn wasm_has_commands() -> bool {
    wasm::commands::has_commands()
 }
 
-/// Runs the wasm slash command `name` with `args` in `(channel, guild)`.
+/// Runs the wasm slash command `name` with `args` in `channel`.
 /// `None` when no wasm plugin registered `name`.
 #[must_use]
-pub fn wasm_run_command(
-   name: &str,
-   args: &str,
-   channel: Option<u64>,
-   guild: Option<u64>,
-) -> Option<CommandOutcome> {
-   wasm::commands::run(name, args, channel, guild)
+pub fn wasm_run_command(name: &str, args: &str, channel: Option<u64>) -> Option<CommandOutcome> {
+   wasm::commands::run(name, args, channel)
 }
 
 /// Sends a press to the wasm button or shortcut the platform holds as `id`.
