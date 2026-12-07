@@ -95,6 +95,15 @@
         fenix = fenix.packages.x86_64-linux;
       };
 
+      checks.aarch64-darwin = import ./nix/darwin-checks.nix {
+        pkgs = import nixpkgs {
+          system = "aarch64-darwin";
+          config.allowUnfreePredicate = pkg: nixpkgs.lib.getName pkg == "Xcode.app";
+        };
+        fenix = fenix.packages.aarch64-darwin;
+        inherit crane;
+      };
+
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
 }
