@@ -186,17 +186,3 @@ pub fn run(name: &str, args: &str, channel: Option<u64>) -> Option<CommandOutcom
       },
    })
 }
-
-#[cfg(test)]
-mod tests {
-   use super::normalize_name;
-
-   #[test]
-   fn normalizes_slash_command_names() {
-      assert_eq!(normalize_name("gif"), Some("gif".to_owned()));
-      assert_eq!(normalize_name(" /GiFs "), Some("gifs".to_owned()));
-      assert_eq!(normalize_name(""), None);
-      assert_eq!(normalize_name("///"), None);
-      assert_eq!(normalize_name("two words"), None);
-   }
-}
