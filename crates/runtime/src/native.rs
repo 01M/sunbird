@@ -162,11 +162,13 @@ type Init = unsafe extern "C" fn(api: *const Api) -> i32;
 type Unload = unsafe extern "C" fn();
 
 struct Library {
-   owner:  String,
-   sha256: String,
-   handle: usize,
-   live:   bool,
-   hooks:  Vec<Hooked>,
+   owner:    String,
+   sha256:   String,
+   handle:   usize,
+   live:     bool,
+   /// Started by [`load_early`] and not loaded by its plugin since.
+   awaiting: bool,
+   hooks:    Vec<Hooked>,
 }
 
 #[cfg(inline_hooks)]
@@ -187,6 +189,9 @@ static ASKED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 static PINNING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Libraries whose `sunbird_native_early` ran in this process, by hash.
 static EARLY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The libraries each plugin ran when Discord last closed, as [`load_early`]
+/// read them.
+static RAN_LAST: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
 /// Plugins that loaded a library since they last started.
 static STARTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Whether this run already offered a restart.
@@ -384,8 +389,8 @@ fn ask(plugin: &str, library: Option<&str>) {
 /// Records whether `owner` runs library `sha256`, which [`load_early`] starts
 /// on the next run. Only for accepted plugins. The first library a plugin
 /// loads after starting replaces what it ran before, so an updated plugin
-/// stops starting its old libraries. True for that first one.
-fn record(owner: &str, sha256: Option<&str>) -> bool {
+/// stops starting its old libraries.
+fn record(owner: &str, sha256: Option<&str>) {
    let first = {
       let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
       if sha256.is_some() {
@@ -397,7 +402,7 @@ fn record(owner: &str, sha256: Option<&str>) -> bool {
    };
    let mut consent = accepted();
    let Some(hashes) = consent.get_mut(owner).map(|plugin| &mut plugin.running) else {
-      return first;
+      return;
    };
    let changed = if let Some(sha256) = sha256 {
       let before = hashes.clone();
@@ -414,7 +419,6 @@ fn record(owner: &str, sha256: Option<&str>) -> bool {
    if changed {
       store(&consent);
    }
-   first
 }
 
 /// Offers once a run to restart Discord, for a library whose early setup
@@ -451,10 +455,14 @@ fn offer_restart(owner: &str) {
 /// without it waits for its plugin's `load`.
 pub fn load_early(home: &Path) {
    let _ = HOME.set(home.to_owned());
-   for (owner, plugin) in accepted() {
-      for sha256 in plugin.running {
-         let path = home.join("native").join(file_name(&sha256));
-         if !std::fs::read(&path).is_ok_and(|bytes| digest(&bytes) == sha256) {
+   let ran = accepted()
+      .into_iter()
+      .map(|(owner, plugin)| (owner, plugin.running))
+      .collect::<BTreeMap<_, _>>();
+   for (owner, hashes) in &ran {
+      for sha256 in hashes {
+         let path = home.join("native").join(file_name(sha256));
+         if !std::fs::read(&path).is_ok_and(|bytes| digest(&bytes) == *sha256) {
             log::warn!("[{owner}] {} is missing or changed", path.display());
             continue;
          }
@@ -472,7 +480,7 @@ pub fn load_early(home: &Path) {
          let Some(early) = (unsafe { symbol::<Init>(handle, "sunbird_native_early") }) else {
             continue;
          };
-         let id = register(&owner, &sha256, handle);
+         let id = register(owner, sha256, handle, true);
          let api = api(id);
          // SAFETY: as above; `api` outlives the call.
          let status = unsafe { early(&raw const api) };
@@ -480,7 +488,7 @@ pub fn load_early(home: &Path) {
             EARLY
                .lock()
                .unwrap_or_else(PoisonError::into_inner)
-               .insert(sha256);
+               .insert(sha256.clone());
             log::info!("[{owner}] started native library {} early", path.display());
          } else {
             retire(id, false);
@@ -488,16 +496,18 @@ pub fn load_early(home: &Path) {
          }
       }
    }
+   *RAN_LAST.lock().unwrap_or_else(PoisonError::into_inner) = ran;
 }
 
 /// Adds a live library for `owner` and returns its id.
-fn register(owner: &str, sha256: &str, handle: usize) -> usize {
+fn register(owner: &str, sha256: &str, handle: usize, awaiting: bool) -> usize {
    let mut libraries = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
    libraries.push(Library {
       owner: owner.to_owned(),
       sha256: sha256.to_owned(),
       handle,
       live: true,
+      awaiting,
       hooks: Vec::new(),
    });
    libraries.len() - 1
@@ -1035,9 +1045,14 @@ pub(crate) fn load(owner: &str, url: &str, sha256: &str) -> Result<usize, String
    let early = LIBRARIES
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .iter()
-      .position(|library| library.owner == owner && library.sha256 == sha256 && library.live);
-   let id = early.unwrap_or_else(|| register(owner, sha256, handle));
+      .iter_mut()
+      .enumerate()
+      .find(|(_, library)| library.owner == owner && library.sha256 == sha256 && library.live)
+      .map(|(id, library)| {
+         library.awaiting = false;
+         id
+      });
+   let id = early.unwrap_or_else(|| register(owner, sha256, handle, false));
    let api = api(id);
    // SAFETY: as above; `api` outlives the call, and the library copies what it
    // keeps.
@@ -1052,16 +1067,21 @@ pub(crate) fn load(owner: &str, url: &str, sha256: &str) -> Result<usize, String
       });
    }
    log::info!("[{owner}] loaded native library {}", path.display());
-   if record(owner, Some(sha256)) {
-      // ponytail: libraries started early that differ from the first one the
-      // plugin loads are from an older version, which holds for one library
-      // per plugin; a plugin with several would lose its other early ones.
+   record(owner, Some(sha256));
+   let ran_last = RAN_LAST
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .get(owner)
+      .is_some_and(|hashes| hashes.contains(sha256));
+   if !ran_last {
+      // A library the plugin didn't run last time means it changed, so its
+      // early libraries it hasn't loaded again are from the old copy.
       let older = LIBRARIES
          .lock()
          .unwrap_or_else(PoisonError::into_inner)
          .iter()
          .enumerate()
-         .filter(|(_, library)| library.owner == owner && library.live && library.sha256 != sha256)
+         .filter(|(_, library)| library.owner == owner && library.live && library.awaiting)
          .map(|(id, _)| id)
          .collect::<Vec<_>>();
       for id in older {
