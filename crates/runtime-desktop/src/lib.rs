@@ -995,11 +995,17 @@ impl Platform for Desktop {
       else {
          return Here::default();
       };
+      #[cfg(any(x86_desktop, arm64_desktop))]
+      let drawn = composer::input::drawn_channel();
+      #[cfg(not(any(x86_desktop, arm64_desktop)))]
+      let drawn = None::<u64>;
       let meta = |key| store::meta(&database, key).ok().flatten();
       Here {
-         channel: meta("selected")
-            .and_then(|raw| serde_json::from_str::<Selected>(&raw).ok())
-            .map(|selected| selected.channel_id),
+         channel: drawn.map(|channel| channel.to_string()).or_else(|| {
+            meta("selected")
+               .and_then(|raw| serde_json::from_str::<Selected>(&raw).ok())
+               .map(|selected| selected.channel_id)
+         }),
          guild:   None,
          me:      meta("me")
             .and_then(|raw| serde_json::from_str::<Me>(&raw).ok())
