@@ -1,7 +1,9 @@
 //! `web/discord.json`'s pin for this OS (`distros["<os>-<arch>"]`): the
 //! Discord build this Sunbird release is tested with, and `previous`, the
 //! build that pin replaced. The check workflow runs `sigscan check` on both,
-//! so on any other build some features may be off.
+//! so on any other build some features may be off. Each update channel's
+//! build publishes its own copy beside its `version.json`
+//! ([`phoenix_runtime::update::discord_builds`]).
 
 use std::{
    collections::HashMap,
@@ -10,8 +12,6 @@ use std::{
       PoisonError,
    },
 };
-
-use phoenix_runtime::update::DISCORD_BUILDS;
 
 /// This OS's key in `distros`.
 pub const KEY: &str = match (
@@ -37,7 +37,7 @@ const OS: &str = if cfg!(windows) {
 /// This Sunbird's release.
 pub const SUNBIRD: &str = env!("CARGO_PKG_VERSION");
 /// Points the pins at a server on this machine for testing, as `SUNBIRD_SITE`
-/// does for the launchers.
+/// does for the launchers, whatever the channel.
 const LOCAL_BUILDS: &str = "SUNBIRD_DISCORD_BUILDS";
 
 #[derive(serde::Deserialize)]
@@ -148,7 +148,11 @@ static LAST: Mutex<Option<Pins>> = Mutex::new(None);
 
 /// Reads `discord.json`, a few hundred bytes. Blocks on the network.
 pub fn fetch() -> Result<Pins, String> {
-   let body = phoenix_runtime::fetch::get(&builds_url()).map_err(|err| err.to_string())?;
+   let body = local_origin()
+      .map_or_else(phoenix_runtime::update::discord_builds, |_| {
+         phoenix_runtime::fetch::get(&std::env::var(LOCAL_BUILDS).unwrap_or_default())
+      })
+      .map_err(|err| err.to_string())?;
    let pins = Pins::parse(&body)?;
    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(pins.clone());
    Ok(pins)
@@ -157,13 +161,6 @@ pub fn fetch() -> Result<Pins, String> {
 /// The pins from the last [`fetch`].
 pub fn last() -> Option<Pins> {
    LAST.lock().unwrap_or_else(PoisonError::into_inner).clone()
-}
-
-fn builds_url() -> String {
-   local_origin().map_or_else(
-      || DISCORD_BUILDS.to_owned(),
-      |_| std::env::var(LOCAL_BUILDS).unwrap_or_default(),
-   )
 }
 
 /// The origin of a [`LOCAL_BUILDS`] server on this machine, whose packages

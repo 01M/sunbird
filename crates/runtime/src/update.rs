@@ -48,6 +48,9 @@ pub const ASSETS: &str = "https://assets.sunbird.tools/";
 /// for serving them unsigned, so GitHub serves them until they are signed.
 pub const RELEASES: &str = "https://github.com/sunbird-tools/sunbird/releases/latest/download/";
 /// The worker serves `web/discord.json` from main between site releases.
+/// Stable reads it until its archive holds a `discord.json`
+/// ([`discord_builds`]), and stable phones always do
+/// ([`Channel::android_builds`]).
 pub const DISCORD_BUILDS: &str = "https://update.sunbird.tools/discord.json";
 
 /// Where `bundle-plugins.ts` reads the version from the loader the site ships.
@@ -100,6 +103,25 @@ impl Channel {
       match self {
          Self::Stable => ASSETS.to_owned(),
          Self::Prerelease => format!("{ASSETS}prerelease/"),
+      }
+   }
+
+   /// The channel's `web/discord.json`, from the build its `version.json`
+   /// came from.
+   #[must_use]
+   pub fn discord_builds(self) -> String {
+      format!("{}discord.json", self.assets())
+   }
+
+   /// Where the channel's phones find the Android build to update Discord
+   /// to. `discord.yml` adds each one it checks against stable's release to
+   /// main's copy between releases, so stable phones read that instead of
+   /// waiting for the next release's.
+   #[must_use]
+   pub fn android_builds(self) -> String {
+      match self {
+         Self::Stable => DISCORD_BUILDS.to_owned(),
+         Self::Prerelease => self.discord_builds(),
       }
    }
 
@@ -174,6 +196,28 @@ pub fn channel() -> Channel {
 #[must_use]
 pub fn assets() -> String {
    channel().assets()
+}
+
+/// The running channel's `discord.json`, the Discord builds its release is
+/// tested with. Blocks on the network.
+pub fn discord_builds() -> Result<Vec<u8>, crate::fetch::FetchError> {
+   discord_builds_with(channel(), crate::fetch::get)
+}
+
+/// [`discord_builds`] over `get`. Archives built before the channels had
+/// their own (v0.7.1) have none, so stable then takes main's from
+/// [`DISCORD_BUILDS`]. Prerelease never does: main's pins are what it is
+/// meant to move past.
+fn discord_builds_with(
+   channel: Channel,
+   get: impl Fn(&str) -> Result<Vec<u8>, crate::fetch::FetchError>,
+) -> Result<Vec<u8>, crate::fetch::FetchError> {
+   match get(&channel.discord_builds()) {
+      Err(crate::fetch::FetchError::Status { status: 404, .. }) if channel == Channel::Stable => {
+         get(DISCORD_BUILDS)
+      },
+      other => other,
+   }
 }
 
 /// Switches this run to `channel` and saves it in `launcher.conf`.
@@ -1446,6 +1490,66 @@ mod tests {
          Channel::Prerelease.assets(),
          "https://assets.sunbird.tools/prerelease/"
       );
+   }
+
+   #[test]
+   fn reads_each_channels_discord_builds() {
+      use crate::fetch::FetchError;
+      assert_eq!(
+         Channel::Stable.discord_builds(),
+         "https://assets.sunbird.tools/discord.json"
+      );
+      assert_eq!(
+         Channel::Prerelease.discord_builds(),
+         "https://assets.sunbird.tools/prerelease/discord.json"
+      );
+      assert_eq!(Channel::Stable.android_builds(), DISCORD_BUILDS);
+      assert_eq!(
+         Channel::Prerelease.android_builds(),
+         "https://assets.sunbird.tools/prerelease/discord.json"
+      );
+      let asked = Mutex::new(Vec::new());
+      // A site that answers `missing` with `status` and every other URL with
+      // the URL itself.
+      let site = |missing: &'static str, status: i32| {
+         let asked = &asked;
+         move |url: &str| {
+            asked.lock().unwrap().push(url.to_owned());
+            if url == missing {
+               Err(FetchError::Status {
+                  url: url.to_owned(),
+                  status,
+               })
+            } else {
+               Ok(url.as_bytes().to_vec())
+            }
+         }
+      };
+      let take = || std::mem::take(&mut *asked.lock().unwrap());
+      let stable = Channel::Stable.discord_builds();
+      let prerelease = Channel::Prerelease.discord_builds();
+
+      for channel in Channel::ALL {
+         let url = channel.discord_builds();
+         assert_eq!(
+            discord_builds_with(channel, site("", 404)).unwrap(),
+            url.as_bytes()
+         );
+         assert_eq!(take(), [url]);
+      }
+      // Stable's archive from before it had one.
+      let stable_url: &'static str = "https://assets.sunbird.tools/discord.json";
+      assert_eq!(
+         discord_builds_with(Channel::Stable, site(stable_url, 404)).unwrap(),
+         DISCORD_BUILDS.as_bytes()
+      );
+      assert_eq!(take(), [stable.clone(), DISCORD_BUILDS.to_owned()]);
+      // Only a missing copy falls back, and only on stable.
+      assert!(discord_builds_with(Channel::Stable, site(stable_url, 503)).is_err());
+      assert_eq!(take(), [stable]);
+      let prerelease_url: &'static str = "https://assets.sunbird.tools/prerelease/discord.json";
+      assert!(discord_builds_with(Channel::Prerelease, site(prerelease_url, 404)).is_err());
+      assert_eq!(take(), [prerelease]);
    }
 
    #[test]
