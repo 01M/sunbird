@@ -152,6 +152,39 @@ impl TrayAction {
    }
 }
 
+/// What the OS's notifications can show beyond a title and body. Whatever is
+/// missing falls back to Sunbird's own pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NotifyCaps {
+   /// Buttons, whose presses reach [`set_notification_handler`]'s handler.
+   pub actions:  bool,
+   /// A progress bar updated in place.
+   pub progress: bool,
+}
+
+/// A notification with buttons. A later one with the same `tag` replaces it,
+/// and a press reaches the handler with the tag and the button's id.
+pub struct Ask<'a> {
+   pub tag:     &'a str,
+   pub title:   &'a str,
+   pub body:    &'a str,
+   /// Each button's id and label.
+   pub buttons: &'a [(&'a str, &'a str)],
+}
+
+/// A progress notification, updated in place by later ones with its `tag`.
+pub struct Progress<'a> {
+   pub tag:      &'a str,
+   pub title:    &'a str,
+   /// What is done so far, like `97 of 230 MB`.
+   pub status:   &'a str,
+   /// From 0 to 1.
+   pub fraction: f32,
+   /// A button's id and label, like a cancel, where the OS shows one beside
+   /// the bar.
+   pub button:   Option<(&'a str, &'a str)>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Autostart {
    Disabled,
@@ -179,6 +212,20 @@ trait DesktopHost {
    }
 
    fn notify(_title: &str, _body: &str) {}
+
+   fn notify_caps() -> NotifyCaps {
+      NotifyCaps::default()
+   }
+
+   /// Shows `ask`, false when it couldn't.
+   fn ask(_ask: &Ask<'_>) -> bool {
+      false
+   }
+
+   /// Shows or updates `progress`, false when it couldn't.
+   fn progress(_progress: &Progress<'_>) -> bool {
+      false
+   }
 
    /// Starts the tray and hotkeys after [`config`] is set.
    fn start_tray() {}
@@ -406,6 +453,49 @@ pub fn claim_links() -> Result<(), Error> {
 /// Makes Discord's own "open on startup" switch start Discord with Sunbird.
 pub fn claim_startup() -> Result<(), Error> {
    Os::claim_startup()
+}
+
+static NOTIFICATION_HANDLER: OnceLock<fn(&str, &str)> = OnceLock::new();
+
+/// Sets what runs when a button of an [`ask`] or [`progress`] notification is
+/// pressed, with its tag and the button's id, on a thread of its own.
+pub fn set_notification_handler(handler: fn(&str, &str)) {
+   let _ = NOTIFICATION_HANDLER.set(handler);
+}
+
+/// Hands a press to the handler off the thread the OS delivered it on.
+#[cfg_attr(
+   not(any(windows, target_os = "linux")),
+   expect(dead_code, reason = "no backend with buttons on this target")
+)]
+fn pressed(tag: &str, button: &str) {
+   log::info!("[notification] {tag}: {button}");
+   if let Some(&handler) = NOTIFICATION_HANDLER.get() {
+      let (tag, button) = (tag.to_owned(), button.to_owned());
+      let _ = std::thread::Builder::new()
+         .name("sunbird-notification".to_owned())
+         .spawn(move || handler(&tag, &button));
+   }
+}
+
+/// What this OS's notifications can show beyond a title and body.
+#[must_use]
+pub fn notify_caps() -> NotifyCaps {
+   Os::notify_caps()
+}
+
+/// Shows a notification with buttons, false when the OS can't (see
+/// [`notify_caps`]), and the caller falls back to its own page.
+#[must_use]
+pub fn ask(ask: &Ask<'_>) -> bool {
+   log::info!("[ask] {}: {}", ask.title, ask.body);
+   Os::notify_caps().actions && Os::ask(ask)
+}
+
+/// Shows or updates a progress notification, false when the OS can't.
+#[must_use]
+pub fn progress(progress: &Progress<'_>) -> bool {
+   Os::notify_caps().progress && Os::progress(progress)
 }
 
 /// Shows a short desktop toast / notification message.
