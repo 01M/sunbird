@@ -176,10 +176,12 @@ jobs:
       - run: nix develop --command node web/tools/bundle-plugins.ts
         env:
           ESBUILD: node_modules/.bin/esbuild
+      # discord.json goes beside version.json, so each channel's runtime reads
+      # the Discord builds its own release is tested with.
       - run: |
           mkdir launchers
           if [ "$CHANNEL" = stable ]; then mv web/plugins/sunbird-windows-*.exe launchers/; fi
-          tar czf site.tar.gz -C web pkg plugins version.json
+          tar czf site.tar.gz -C web pkg plugins version.json discord.json
       # Google Safe Browsing flagged the whole site for serving the unsigned
       # Windows launchers, so until they are signed they ship as release assets
       # only (version.json above keeps their CRCs). The archive goes up with
