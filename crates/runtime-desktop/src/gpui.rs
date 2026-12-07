@@ -523,6 +523,7 @@ enum Action {
    ImportThemeUrl,
    DeleteTheme(String),
    OpenThemesFolder,
+   OpenPluginsFolder,
    /// A native `Select`'s options, picked by index.
    Choose(Vec<Self>),
 }
@@ -740,6 +741,7 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
          Action::ImportThemeUrl => themes::import_url(),
          Action::DeleteTheme(file) => themes::delete(file),
          Action::OpenThemesFolder => themes::open_folder(),
+         Action::OpenPluginsFolder => plugins::open_folder(),
          Action::InstallCatalog(name) => {
             std::thread::spawn(move || announce_install(&name, update::install_listed(&name)));
          },
