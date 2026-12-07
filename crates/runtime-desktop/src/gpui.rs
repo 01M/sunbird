@@ -561,6 +561,8 @@ unsafe fn switch_callback(
             // The login entry is the registry or a file, so it is written off
             // Discord's UI thread.
             std::thread::spawn(crate::config::save_or_report);
+            // The channel switch shows a restart row once it differs.
+            crate::settings::refresh();
          },
          Action::TogglePlugin(name) => phoenix_runtime::set_enabled(&name, on),
          _ => {},
