@@ -80,7 +80,7 @@ mod toolbar;
 mod user_link;
 mod user_panel;
 mod views;
-#[cfg(target_os = "linux")] mod wheel;
+#[cfg(all(target_os = "linux", x86_desktop))] mod wheel;
 
 use std::{
    collections::HashMap,
@@ -452,7 +452,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("emoji", || emoji::install(&image, &ix));
    feature("sticker", || sticker::install(&image, &ix));
    feature("stream", || stream::install(&image, &ix));
-   #[cfg(target_os = "linux")]
+   #[cfg(all(target_os = "linux", x86_desktop))]
    feature("wheel", || wheel::install(&image, &ix));
    #[cfg(x86_desktop)]
    feature("message_fade", || message_fade::install(&image, &ix));
@@ -938,7 +938,9 @@ impl Platform for Desktop {
          Tweak::SpotifyKeepPlayingInVoice => Hold::Spotify(spotify::Tweak::NoAutoPause),
          Tweak::SpotifyKeepActivityWhenIdle => Hold::Spotify(spotify::Tweak::IdleActivity),
          Tweak::UnlockStreamQuality => Hold::StreamQuality,
-         Tweak::WheelLineHeight if cfg!(target_os = "linux") => Hold::WheelLineHeight,
+         Tweak::WheelLineHeight if cfg!(all(target_os = "linux", x86_desktop)) => {
+            Hold::WheelLineHeight
+         },
          Tweak::NoAnimationMessageFade if cfg!(x86_desktop) => Hold::NoMessageFade,
          Tweak::QuickReactions(count) if (1..=reactions::MOST).contains(&count) => {
             Hold::QuickReactions(count)
