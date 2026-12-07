@@ -1666,10 +1666,6 @@ pub fn alloc_rc_box<T>(capture: Box<T>) -> Option<*mut RcInner> {
    Some(rc)
 }
 
-pub fn supports_rc() -> bool {
-   SYMBOLS.get().is_some()
-}
-
 /// Allocates an `RcInner { strong: 1, weak: 1, action_id: value }` on
 /// `Discord.exe`'s own heap so Discord's `Rc::drop` frees it cleanly.
 pub fn alloc_rc_u64(value: u64) -> Option<*mut RcInner> {
