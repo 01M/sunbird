@@ -24,6 +24,7 @@
 #[cfg(windows)] mod http;
 #[cfg(any(windows, test))] mod loaders;
 #[cfg(windows)] mod shortcuts;
+#[cfg(any(windows, test))] mod version_info;
 
 #[cfg(windows)]
 fn main() {

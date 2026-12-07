@@ -131,8 +131,14 @@ if ($Sigscan) {
    & cargo +stable-x86_64-pc-windows-gnu build -q --release -p sigscan
    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    # Package 2.0.2 renamed the executable; the newer one wins when both are there.
+   # FileVersionRaw has 16-bit parts (2.0.100825 reads 2.0.35289.0), so the
+   # FileVersion string decides when it parses.
    $exe = Get-Item (Join-Path $env:LOCALAPPDATA "DiscordPhoenix\app\*") -Include Discord.exe, DiscordDevelopment.exe |
-      Sort-Object { $_.VersionInfo.FileVersionRaw }, Name | Select-Object -Last 1 -ExpandProperty FullName
+      Sort-Object {
+         $parsed = $null
+         $text = "$($_.VersionInfo.FileVersion)".Trim() -split '\s+' | Select-Object -First 1
+         if ([version]::TryParse($text, [ref]$parsed)) { $parsed } else { $_.VersionInfo.FileVersionRaw }
+      }, Name | Select-Object -Last 1 -ExpandProperty FullName
    $sigscanArgs = @($exe)
    if ($Arg) { $sigscanArgs += $Arg }
    if ($Rest) { $sigscanArgs += $Rest }

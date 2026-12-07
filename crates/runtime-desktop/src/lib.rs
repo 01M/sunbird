@@ -81,6 +81,9 @@ mod stream;
 mod toolbar;
 mod user_link;
 mod user_panel;
+#[cfg(windows)]
+#[path = "../../inject/src/version_info.rs"]
+mod version_info;
 mod views;
 #[cfg(all(target_os = "linux", x86_desktop))] mod wheel;
 

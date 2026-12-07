@@ -152,75 +152,11 @@ fn appimage_version() -> Option<String> {
       })
 }
 
-/// The exe's file version, from its version resource.
+/// The exe's version, from its version resource's `FileVersion` string.
 #[cfg(windows)]
 pub fn installed() -> Option<String> {
-   use std::{
-      ffi::c_void,
-      os::windows::ffi::OsStrExt,
-      ptr,
-   };
-
-   #[link(name = "version")]
-   unsafe extern "system" {
-      fn GetFileVersionInfoSizeW(name: *const u16, handle: *mut u32) -> u32;
-      fn GetFileVersionInfoW(name: *const u16, handle: u32, len: u32, data: *mut c_void) -> i32;
-      fn VerQueryValueW(
-         block: *const c_void,
-         sub_block: *const u16,
-         buffer: *mut *mut c_void,
-         len: *mut u32,
-      ) -> i32;
-   }
-
    let exe = std::env::current_exe().ok()?;
-   let name = exe
-      .as_os_str()
-      .encode_wide()
-      .chain([0])
-      .collect::<Vec<u16>>();
-   let root = [u16::from(b'\\'), 0];
-   // SAFETY: `name` is a NUL-terminated path, and a null handle is allowed.
-   let size = unsafe { GetFileVersionInfoSizeW(name.as_ptr(), ptr::null_mut()) };
-   if size == 0 {
-      return None;
-   }
-   let mut data = vec![0u8; size as usize];
-   // SAFETY: `data` holds the `size` bytes the call may write.
-   if unsafe { GetFileVersionInfoW(name.as_ptr(), 0, size, data.as_mut_ptr().cast()) } == 0 {
-      return None;
-   }
-   let mut fixed = ptr::null_mut::<c_void>();
-   let mut len = 0u32;
-   // SAFETY: `data` is the block filled above, `root` a NUL-terminated `\`,
-   // and the out pointers are live locals.
-   if unsafe {
-      VerQueryValueW(
-         data.as_ptr().cast(),
-         root.as_ptr(),
-         &raw mut fixed,
-         &raw mut len,
-      )
-   } == 0
-      || fixed.is_null()
-      || len < 16
-   {
-      return None;
-   }
-   // SAFETY: `VS_FIXEDFILEINFO` starts with signature, struct version, then
-   // the file version's high and low words, all inside the `len` bytes that
-   // `VerQueryValueW` pointed into `data`.
-   let [signature, _, high, low] =
-      std::array::from_fn(|at| unsafe { fixed.cast::<u32>().add(at).read_unaligned() });
-   (signature == 0xFEEF_04BD).then(|| {
-      format!(
-         "{}.{}.{}.{}",
-         high >> 16,
-         high & 0xFFFF,
-         low >> 16,
-         low & 0xFFFF
-      )
-   })
+   crate::version_info::of(&exe).map(|version| crate::version_info::display(&version))
 }
 
 /// Phoenix stores the release and build number in its app bundle.
@@ -263,6 +199,8 @@ mod tests {
       assert_eq!(compare("0.1.0.2229", "0.1.0.2334"), Some(Ordering::Less));
       assert_eq!(compare("0.1.0.2334", "0.1.0.2334"), Some(Ordering::Equal));
       assert_eq!(compare("0.1.1.0", "0.1.0.2334"), Some(Ordering::Greater));
+      assert_eq!(compare("2.0.100825", "0.1.0.2498"), Some(Ordering::Greater));
+      assert_eq!(compare("2.0.131072", "2.0.100825"), Some(Ordering::Greater));
       assert_eq!(compare("0.1.0-dev", "0.1.0.2334"), None);
    }
 }
