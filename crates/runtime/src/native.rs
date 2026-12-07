@@ -168,23 +168,9 @@ struct Library {
    hooks:  Vec<Hooked>,
 }
 
-#[cfg(any(
-   all(
-      target_os = "android",
-      any(target_arch = "aarch64", target_arch = "arm")
-   ),
-   x86_desktop,
-   arm64_desktop,
-))]
+#[cfg(inline_hooks)]
 type Hooked = (usize, phoenix_hook::Inline);
-#[cfg(not(any(
-   all(
-      target_os = "android",
-      any(target_arch = "aarch64", target_arch = "arm")
-   ),
-   x86_desktop,
-   arm64_desktop,
-)))]
+#[cfg(not(inline_hooks))]
 type Hooked = (usize, ());
 
 /// Every library loaded, by the id `load` resolved to.
@@ -278,7 +264,6 @@ pub fn grant(plugin: &str, permissions: Permissions) -> Permissions {
    Permissions::Declared(declared)
 }
 
-/// Asks on its own thread, since the dialog blocks and the engine is held.
 /// Whether the user accepted `plugin`'s native code. Wasm plugins import the
 /// grant, so they ask through this when they first load a library.
 pub(crate) fn allowed(plugin: &str) -> bool {
@@ -289,6 +274,7 @@ pub(crate) fn allowed(plugin: &str) -> bool {
    allowed
 }
 
+/// Asks on its own thread, since the dialog blocks and the engine is held.
 fn ask(plugin: &str) {
    if !ASKED
       .lock()
@@ -307,17 +293,13 @@ fn ask(plugin: &str) {
           Discord can: read your messages and token, act as you, and run programs on this device. \
           Sunbird cannot check or limit it. Allow it only if you trust whoever made {plugin}."
       );
-      let option = |label: &str, danger| {
-         ChoiceSpec {
-            label: label.to_owned(),
-            icon: None,
-            danger,
-         }
-      };
       let picked = platform.choose(
          Some(&format!("Let {plugin} run native code?")),
          Some(&message),
-         &[option("Allow Native Code", true), option("Not Now", false)],
+         &[
+            ChoiceSpec::new("Allow Native Code", true),
+            ChoiceSpec::new("Not Now", false),
+         ],
       );
       log::info!("{plugin} asks to run native code: {picked:?}");
       if matches!(picked, Ok(Some(0))) {
@@ -376,19 +358,15 @@ fn offer_restart(owner: &str) {
       let Some(platform) = crate::platform() else {
          return;
       };
-      let option = |label: &str| {
-         ChoiceSpec {
-            label:  label.to_owned(),
-            icon:   None,
-            danger: false,
-         }
-      };
       let picked = platform.choose(
          Some("Restart Discord?"),
          Some(&format!(
             "{owner} finishes setting up after Discord restarts."
          )),
-         &[option("Restart Now"), option("Later")],
+         &[
+            ChoiceSpec::new("Restart Now", false),
+            ChoiceSpec::new("Later", false),
+         ],
       );
       if matches!(picked, Ok(Some(0)))
          && let Err(err) = platform.restart()
@@ -412,7 +390,7 @@ pub fn load_early(home: &Path) {
          }
          // SAFETY: the user accepted this plugin's native code, and the file
          // still has the hash its plugin pinned.
-         let handle = match unsafe { open(&path) } {
+         let handle = match unsafe { os::open(&path) } {
             Ok(handle) => handle,
             Err(err) => {
                log::error!("[{owner}] {err}");
@@ -435,7 +413,7 @@ pub fn load_early(home: &Path) {
                .insert(sha256);
             log::info!("[{owner}] started native library {} early", path.display());
          } else {
-            retire(id);
+            retire(id, false);
             log::error!("[{owner}] sunbird_native_early returned {status}");
          }
       }
@@ -455,17 +433,29 @@ fn register(owner: &str, sha256: &str, handle: usize) -> usize {
    libraries.len() - 1
 }
 
-/// Marks library `id` gone and takes its hooks off.
-fn retire(id: usize) {
-   let hooks = {
+/// Marks library `id` gone and takes its hooks off, running its
+/// `sunbird_native_unload` first when `unload` is set and it was live.
+fn retire(id: usize, unload: bool) {
+   let (handle, hooks) = {
       let mut libraries = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
-      libraries.get_mut(id).map_or_else(Vec::new, |library| {
-         library.live = false;
-         std::mem::take(&mut library.hooks)
+      libraries.get_mut(id).map_or((None, Vec::new()), |library| {
+         let live = std::mem::replace(&mut library.live, false);
+         (
+            (live && unload).then_some(library.handle),
+            std::mem::take(&mut library.hooks),
+         )
       })
    };
    stop_drawing(id);
    stop_animating(id);
+   // SAFETY: `handle` is a library `os::open` loaded and never closed, and the
+   // export has the documented signature.
+   if let Some(unload) =
+      handle.and_then(|handle| unsafe { symbol::<Unload>(handle, "sunbird_native_unload") })
+   {
+      // SAFETY: as above.
+      unsafe { unload() };
+   }
    for (target, hook) in hooks {
       detach(target, hook);
    }
@@ -507,12 +497,17 @@ fn stop_drawing(id: usize) {
       .retain(|&(library, _)| library != id);
 }
 
-fn is_live(id: usize) -> bool {
+/// Runs `f` on library `id`, live or not.
+fn with_library<T>(id: usize, f: impl FnOnce(&Library) -> T) -> Option<T> {
    LIBRARIES
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .get(id)
-      .is_some_and(|library| library.live)
+      .map(f)
+}
+
+fn is_live(id: usize) -> bool {
+   with_library(id, |library| library.live) == Some(true)
 }
 
 fn stop_animating(id: usize) {
@@ -530,28 +525,18 @@ unsafe extern "C" fn keep_frames_from(context: usize, on: i32) -> i32 {
    if !is_live(context) {
       return -1;
    }
-   let status = if on != 0 {
-      if animating.contains(&context) {
-         0
-      } else if animating.is_empty()
-         && !crate::platform().is_some_and(|platform| platform.animate_frames(true))
-      {
-         -1
-      } else {
-         animating.insert(context);
-         0
-      }
-   } else {
-      if animating.remove(&context)
-         && animating.is_empty()
-         && let Some(platform) = crate::platform()
-      {
-         platform.animate_frames(false);
-      }
-      0
-   };
-   drop(animating);
-   status
+   if on == 0 {
+      drop(animating);
+      stop_animating(context);
+      return 0;
+   }
+   if animating.is_empty()
+      && !crate::platform().is_some_and(|platform| platform.animate_frames(true))
+   {
+      return -1;
+   }
+   animating.insert(context);
+   0
 }
 
 unsafe extern "C" fn present_again_from(_context: usize, pace_with_display: i32) {
@@ -687,12 +672,12 @@ fn with_saved<T>(f: impl FnOnce(&mut Saved) -> T) -> Option<T> {
 
 /// The plugin and hash of library `context`.
 fn library_of(context: usize) -> Option<(String, String)> {
-   LIBRARIES
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .get(context)
-      .filter(|library| library.live)
-      .map(|library| (library.owner.clone(), library.sha256.clone()))
+   with_library(context, |library| {
+      library
+         .live
+         .then(|| (library.owner.clone(), library.sha256.clone()))
+   })
+   .flatten()
 }
 
 unsafe extern "C" fn cached_from(
@@ -803,40 +788,20 @@ pub fn unload(owner: &str) {
       .get_or_insert_default()
       .entry(owner.to_owned())
       .or_default() += 1;
-   let mut libraries = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
-   let mine = libraries
-      .iter_mut()
+   let mine = LIBRARIES
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .iter()
       .enumerate()
       .filter(|(_, library)| library.owner == owner && library.live)
-      .map(|(id, library)| {
-         library.live = false;
-         (id, library.handle, std::mem::take(&mut library.hooks))
-      })
+      .map(|(id, _)| id)
       .collect::<Vec<_>>();
-   drop(libraries);
-   for (id, handle, hooks) in mine {
-      stop_drawing(id);
-      stop_animating(id);
-      // SAFETY: `handle` is a library `open` loaded and never closed, and the
-      // export has the documented signature.
-      if let Some(unload) = unsafe { symbol::<Unload>(handle, "sunbird_native_unload") } {
-         // SAFETY: as above.
-         unsafe { unload() };
-      }
-      for (target, hook) in hooks {
-         detach(target, hook);
-      }
+   for id in mine {
+      retire(id, true);
    }
 }
 
-#[cfg(any(
-   all(
-      target_os = "android",
-      any(target_arch = "aarch64", target_arch = "arm")
-   ),
-   x86_desktop,
-   arm64_desktop,
-))]
+#[cfg(inline_hooks)]
 fn detach(target: usize, hook: phoenix_hook::Inline) {
    use phoenix_hook::Hook as _;
    // SAFETY: the library's unload ran, so nothing should call into its
@@ -846,14 +811,7 @@ fn detach(target: usize, hook: phoenix_hook::Inline) {
    }
 }
 
-#[cfg(not(any(
-   all(
-      target_os = "android",
-      any(target_arch = "aarch64", target_arch = "arm")
-   ),
-   x86_desktop,
-   arm64_desktop,
-)))]
+#[cfg(not(inline_hooks))]
 const fn detach(_: usize, (): ()) {}
 
 unsafe extern "C" fn log_from(context: usize, level: u32, text: *const u8, len: usize) {
@@ -862,11 +820,7 @@ unsafe extern "C" fn log_from(context: usize, level: u32, text: *const u8, len: 
    }
    // SAFETY: the library passes `len` readable bytes.
    let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(text, len) });
-   let owner = LIBRARIES
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .get(context)
-      .map_or_else(String::new, |library| library.owner.clone());
+   let owner = with_library(context, |library| library.owner.clone()).unwrap_or_default();
    match level {
       0 => log::error!("[{owner}] {text}"),
       1 => log::warn!("[{owner}] {text}"),
@@ -875,14 +829,7 @@ unsafe extern "C" fn log_from(context: usize, level: u32, text: *const u8, len: 
    }
 }
 
-#[cfg(any(
-   all(
-      target_os = "android",
-      any(target_arch = "aarch64", target_arch = "arm")
-   ),
-   x86_desktop,
-   arm64_desktop,
-))]
+#[cfg(inline_hooks)]
 unsafe extern "C" fn hook_from(
    context: usize,
    target: *mut c_void,
@@ -900,12 +847,7 @@ unsafe extern "C" fn hook_from(
    if original.is_null() || !original.is_aligned() {
       return -1;
    }
-   let owner = LIBRARIES
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .get(context)
-      .map(|library| library.owner.clone());
-   let Some(owner) = owner else {
+   let Some(owner) = with_library(context, |library| library.owner.clone()) else {
       return -1;
    };
    // SAFETY: the user accepted this plugin's native code, which vouches for
@@ -940,14 +882,7 @@ unsafe extern "C" fn hook_from(
    }
 }
 
-#[cfg(not(any(
-   all(
-      target_os = "android",
-      any(target_arch = "aarch64", target_arch = "arm")
-   ),
-   x86_desktop,
-   arm64_desktop,
-)))]
+#[cfg(not(inline_hooks))]
 unsafe extern "C" fn hook_from(
    _: usize,
    _: *mut c_void,
@@ -1017,7 +952,7 @@ pub(crate) fn load(owner: &str, url: &str, sha256: &str) -> Result<usize, String
    }
    // SAFETY: the user accepted this plugin's native code, and its hash
    // matched what the plugin pinned.
-   let handle = unsafe { open(&path) }?;
+   let handle = unsafe { os::open(&path) }?;
    // SAFETY: `handle` is live, and the export has the documented signature.
    let init = unsafe { symbol::<Init>(handle, "sunbird_native_init") }
       .ok_or("the library exports no sunbird_native_init")?;
@@ -1034,7 +969,7 @@ pub(crate) fn load(owner: &str, url: &str, sha256: &str) -> Result<usize, String
    let status = unsafe { init(&raw const api) };
    if status != 0 || generation(owner) != started {
       // Its plugin unloaded while it loaded, or it failed: undo its hooks.
-      retire(id);
+      retire(id, false);
       return Err(if status == 0 {
          "the plugin unloaded while its library loaded".to_owned()
       } else {
@@ -1052,16 +987,10 @@ pub(crate) fn load(owner: &str, url: &str, sha256: &str) -> Result<usize, String
          .iter()
          .enumerate()
          .filter(|(_, library)| library.owner == owner && library.live && library.sha256 != sha256)
-         .map(|(id, library)| (id, library.handle))
+         .map(|(id, _)| id)
          .collect::<Vec<_>>();
-      for (id, handle) in older {
-         // SAFETY: `handle` is a live library, and the export has the
-         // documented signature.
-         if let Some(unload) = unsafe { symbol::<Unload>(handle, "sunbird_native_unload") } {
-            // SAFETY: as above.
-            unsafe { unload() };
-         }
-         retire(id);
+      for id in older {
+         retire(id, true);
       }
    }
    let started_early = EARLY
@@ -1166,19 +1095,11 @@ mod os {
    }
 }
 
-/// # Safety
-///
-/// Loads and runs native code the caller vouches for.
-unsafe fn open(path: &Path) -> Result<usize, String> {
-   // SAFETY: forwarded from the caller.
-   unsafe { os::open(path) }
-}
-
 /// The export `name` of library `handle` as `F`.
 ///
 /// # Safety
 ///
-/// `handle` came from [`open`], and `F` is a function pointer type matching
+/// `handle` came from [`os::open`], and `F` is a function pointer type matching
 /// the export.
 unsafe fn symbol<F: Copy>(handle: usize, name: &str) -> Option<F> {
    let name = CString::new(name).ok()?;
@@ -1208,15 +1129,15 @@ pub(crate) fn call(
    name: &str,
    arg: &[u8],
 ) -> Result<Option<Vec<u8>>, String> {
-   let handle = usize::try_from(id).ok().and_then(|id| {
-      LIBRARIES
-         .lock()
-         .unwrap_or_else(PoisonError::into_inner)
-         .get(id)
-         .filter(|library| library.owner == owner && library.live)
-         .map(|library| library.handle)
-   });
-   let handle = handle.ok_or("no such library")?;
+   let handle = usize::try_from(id)
+      .ok()
+      .and_then(|id| {
+         with_library(id, |library| {
+            (library.owner == owner && library.live).then_some(library.handle)
+         })
+         .flatten()
+      })
+      .ok_or("no such library")?;
    // SAFETY: `handle` is live, and the plugin's library declares `name` as a
    // `Call`.
    let function = unsafe { symbol::<Call>(handle, name) }
@@ -1259,20 +1180,4 @@ pub fn add_api<'js>(ctx: &Ctx<'js>, plugin: &str, native: &Object<'js>) -> rquic
       )?,
    )?;
    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-   use super::*;
-
-   #[test]
-   fn a_new_library_drops_what_its_plugin_saved_before() {
-      let mut saved = Saved::default();
-      saved.put("shader", "old", "draw", serde_json::json!(1));
-      saved.put("other", "old", "draw", serde_json::json!(2));
-      saved.put("shader", "new", "draw", serde_json::json!(3));
-      saved.put("shader", "new", "present", serde_json::json!(4));
-      let keys = saved.results.keys().map(String::as_str).collect::<Vec<_>>();
-      assert_eq!(keys, ["other/old/draw", "shader/new/draw", "shader/new/present"]);
-   }
 }

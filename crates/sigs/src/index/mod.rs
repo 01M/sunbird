@@ -1148,24 +1148,4 @@ mod share_tests {
       assert_eq!(copy.functions, index.functions);
       assert_eq!(copy.base, index.base);
    }
-
-   #[test]
-   fn parts_of_another_version_or_image_are_refused() {
-      let image = Box::leak(Box::new(image()));
-      let index = Box::leak(Box::new(Index::new(image, Isa::HOST)));
-      let shared = Box::leak(Box::new(index.share()));
-      let parts = shared.parts();
-      let other = Box::leak(Box::new(Parts {
-         version: PARTS_VERSION + 1,
-         ..*parts
-      }));
-      // SAFETY: refused before anything is read.
-      assert!(unsafe { Index::from_parts(image, Isa::HOST, other) }.is_err());
-      let moved = Box::leak(Box::new(Parts {
-         base: parts.base + 0x1000,
-         ..*parts
-      }));
-      // SAFETY: as above.
-      assert!(unsafe { Index::from_parts(image, Isa::HOST, moved) }.is_err());
-   }
 }

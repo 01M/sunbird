@@ -414,6 +414,18 @@ pub struct ChoiceSpec {
    pub danger: bool,
 }
 
+impl ChoiceSpec {
+   /// A row without an icon.
+   #[must_use]
+   pub fn new(label: &str, danger: bool) -> Self {
+      Self {
+         label: label.to_owned(),
+         icon: None,
+         danger,
+      }
+   }
+}
+
 /// Which context menu a plugin's row belongs in. Every menu but the
 /// message one is Desktop only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
