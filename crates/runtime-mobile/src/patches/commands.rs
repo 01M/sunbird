@@ -70,7 +70,7 @@ pub fn remove_command(name: &str) {
    queue(Job::Suggest);
 }
 
-static WASM_COMMANDS: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
+static WASM_COMMANDS: Mutex<Vec<(u64, String, String)>> = Mutex::new(Vec::new());
 
 pub fn add_wasm_command(
    command: &phoenix_runtime::WasmCommand,
@@ -80,13 +80,10 @@ pub fn add_wasm_command(
    if state
       .commands
       .iter()
-      .any(|existing| existing.name == command.name && existing.plugin != "Sunbird")
+      .any(|existing| existing.name == command.name)
    {
       return Err(phoenix_runtime::CommandRefusal::Taken);
    }
-   state
-      .commands
-      .retain(|existing| existing.name != command.name);
    state.commands.push(Command {
       name:        command.name.clone(),
       description: command.description.clone(),
@@ -97,7 +94,7 @@ pub fn add_wasm_command(
    WASM_COMMANDS
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .push((command.id, command.name.clone()));
+      .push((command.id, command.name.clone(), command.plugin.clone()));
    queue(Job::Suggest);
    Ok(())
 }
@@ -107,12 +104,17 @@ pub fn remove_wasm_command(id: u64) {
       let mut wasm = WASM_COMMANDS.lock().unwrap_or_else(PoisonError::into_inner);
       wasm
          .iter()
-         .position(|(entry_id, _)| *entry_id == id)
-         .map(|at| wasm.remove(at).1)
+         .position(|(entry_id, ..)| *entry_id == id)
+         .map(|at| wasm.remove(at))
    };
-   if let Some(name) = removed {
-      remove_command(&name);
-   }
+   let Some((_, name, plugin)) = removed else {
+      return;
+   };
+   // A JS command added later under this name replaced the entry, which stays.
+   patches()
+      .commands
+      .retain(|command| command.name != name || command.plugin != plugin);
+   queue(Job::Suggest);
 }
 
 /// Queues appending `text` to the open message box on the patches worker and

@@ -102,7 +102,9 @@ impl Guest {
       icon: Option<Icon>,
    ) -> Result<Resource<Command>, commands::CommandError> {
       let platform = crate::platform().ok_or(commands::CommandError::NotOnThisPlatform)?;
-      let name = normalize_name(name).ok_or(commands::CommandError::Taken)?;
+      let name = normalize_name(name)
+         .filter(|name| name != crate::debug::COMMAND)
+         .ok_or(commands::CommandError::Taken)?;
       let icon = icon
          .filter(|icon| icon_uri(icon).is_none_or(|uri| self.plugin.permissions.image(uri)))
          .map(IconSpec::from);
