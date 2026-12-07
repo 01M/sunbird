@@ -482,8 +482,10 @@ const fn api(id: usize) -> Api {
 /// Runs the libraries' draw callbacks. The platform's renderer draw hook
 /// calls it around each draw.
 pub fn draw(renderer: usize, entering: bool) {
-   let draws = DRAWS.read().unwrap_or_else(PoisonError::into_inner);
-   for &(_, callback) in draws.iter() {
+   // Copied out so a callback can call `observe_draw`, which takes the write
+   // lock on this thread.
+   let draws = DRAWS.read().unwrap_or_else(PoisonError::into_inner).clone();
+   for (_, callback) in draws {
       // SAFETY: the library registered `callback` with this signature and
       // stays mapped.
       unsafe { callback(renderer, i32::from(entering)) };
