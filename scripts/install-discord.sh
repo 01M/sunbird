@@ -191,13 +191,14 @@ main() {
       allowed "$url" && pinned=1 &&
          echo "$version (recommended, Sunbird supported)|$version|$url|$(echo "$pin" | field sha256)|$(echo "$pin" | field size)" >>"$list"
    fi
-   for channel in stable ptb canary development; do
-      manifest=$(curl -fsS "https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel=$channel&platform=$platform&arch=$cdn_arch" 2>/dev/null) || continue
+   # Discord's release channels, kept apart from the Sunbird `channel`.
+   for release in stable ptb canary development; do
+      manifest=$(curl -fsS "https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel=$release&platform=$platform&arch=$cdn_arch" 2>/dev/null) || continue
       full=$(echo "$manifest" | sed -n 's/.*"full": *{\([^}]*\)}.*/\1/p')
       url=$(echo "$full" | field url)
       allowed "$url" || continue
       version=$(echo "$full" | sed -n 's/.*"host_version": *\[\([^]]*\)\].*/\1/p' | tr -d ' ' | tr , .)
-      echo "$channel $version (latest)|$version|$url|$(echo "$full" | field package_sha256)|" >>"$list"
+      echo "$release $version (latest)|$version|$url|$(echo "$full" | field package_sha256)|" >>"$list"
    done
    [ -s "$list" ] || { echo "No Discord Phoenix builds found for $os-$arch" >&2; exit 1; }
    if [ -n "$installed" ]; then
