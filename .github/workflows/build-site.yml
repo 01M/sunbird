@@ -186,7 +186,9 @@ jobs:
       # Windows launchers, so until they are signed they ship as release assets
       # only (version.json above keeps their CRCs). The archive goes up with
       # them: the release is already published, and deploy-site.yml takes
-      # stable from the latest release only once it holds one.
+      # stable from the latest release only once it holds one. The Linux
+      # loaders go up too, since the site overwrites its copies every release
+      # and Nix fetches need a URL whose bytes never change.
       - if: env.CHANNEL == 'stable'
         run: |
           version=$(nix run nixpkgs#fq -- -r .workspace.package.version Cargo.toml)
@@ -195,7 +197,8 @@ jobs:
             exit 1
           fi
           gh release upload "v$version" --clobber --repo "$GITHUB_REPOSITORY" \
-            launchers/sunbird-windows-x86_64.exe launchers/sunbird-windows-aarch64.exe site.tar.gz
+            launchers/sunbird-windows-x86_64.exe launchers/sunbird-windows-aarch64.exe site.tar.gz \
+            web/plugins/libphoenix-linux-x86_64.so web/plugins/libphoenix-linux-aarch64.so
         env:
           GH_TOKEN: ${{ github.token }}
       # prerelease.yml attaches it to the prerelease-build release.
