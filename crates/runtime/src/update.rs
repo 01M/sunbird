@@ -671,6 +671,7 @@ fn install_update(
    if crate::reach(name).is_none() {
       return Err(format!("{name} was uninstalled"));
    }
+   crate::native::pin(name);
    match fetched {
       Fetched::Js(source) => crate::save_source_locked(name, source, true),
       Fetched::Wasm(bytes) => crate::save_wasm_locked(name, bytes),

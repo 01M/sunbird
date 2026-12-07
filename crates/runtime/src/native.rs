@@ -2,7 +2,8 @@
 //!
 //! The library runs with everything Sunbird reaches, so a plugin declaring
 //! `native` gets it only after the user accepts it in a dialog, and keeps it
-//! until it is uninstalled or installed again.
+//! until it is uninstalled or installed again. An update that loads a library
+//! the user hasn't accepted asks again.
 //!
 //! A library exports `sunbird_native_init(*const Api) -> i32` (0 on success),
 //! optionally `sunbird_native_unload()`, and the functions `call` names as
@@ -178,8 +179,12 @@ static LIBRARIES: Mutex<Vec<Library>> = Mutex::new(Vec::new());
 /// Bumped each time a plugin unloads, so a load that finishes after it
 /// undoes itself.
 static GENERATIONS: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
-/// Plugins asked this run, so a reload or a "Not now" doesn't ask again.
+/// Plugins and `<plugin>/<hash>` libraries asked this run, so a reload or a
+/// "Not now" doesn't ask again.
 static ASKED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Plugins the user accepted this run, whose libraries are accepted as they
+/// load until the plugin updates.
+static PINNING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Libraries whose `sunbird_native_early` ran in this process, by hash.
 static EARLY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Plugins that loaded a library since they last started.
@@ -194,9 +199,17 @@ static DRAWS: RwLock<Vec<(usize, DrawCallback)>> = RwLock::new(Vec::new());
 /// [`Api::keep_frames`].
 static ANIMATING: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
 
-/// Each accepted plugin, with the hashes of the libraries it loaded while on.
-/// A plugin is in here only once the user accepted its native code.
-type Consent = BTreeMap<String, BTreeSet<String>>;
+/// What the user let one plugin run.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Accepted {
+   /// Hashes of the libraries it may load.
+   libraries: BTreeSet<String>,
+   /// Hashes of the libraries it loaded while on, which [`load_early`] starts.
+   running:   BTreeSet<String>,
+}
+
+/// Each plugin whose native code the user accepted.
+type Consent = BTreeMap<String, Accepted>;
 
 fn generation(owner: &str) -> u64 {
    GENERATIONS
@@ -248,6 +261,16 @@ pub fn forget(plugin: &str) {
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .remove(plugin);
+   pin(plugin);
+}
+
+/// Asks before `plugin` loads a library the user hasn't accepted, for an
+/// update.
+pub(crate) fn pin(plugin: &str) {
+   PINNING
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .remove(plugin);
 }
 
 /// `permissions` without `native` until the user accepts it for `plugin`,
@@ -259,7 +282,7 @@ pub fn grant(plugin: &str, permissions: Permissions) -> Permissions {
    };
    if declared.contains(&Permission::Native) && !accepted().contains_key(plugin) {
       declared.remove(&Permission::Native);
-      ask(plugin);
+      ask(plugin, None);
    }
    Permissions::Declared(declared)
 }
@@ -269,45 +292,92 @@ pub fn grant(plugin: &str, permissions: Permissions) -> Permissions {
 pub(crate) fn allowed(plugin: &str) -> bool {
    let allowed = accepted().contains_key(plugin);
    if !allowed {
-      ask(plugin);
+      ask(plugin, None);
    }
    allowed
 }
 
-/// Asks on its own thread, since the dialog blocks and the engine is held.
-fn ask(plugin: &str) {
+/// Whether `owner` may load library `sha256`, accepting it while the plugin is
+/// in [`PINNING`] and asking otherwise.
+fn library_allowed(owner: &str, sha256: &str) -> bool {
+   let mut consent = accepted();
+   // Only the console, which reaches everything, loads without consent.
+   let Some(plugin) = consent.get_mut(owner) else {
+      return true;
+   };
+   if plugin.libraries.contains(sha256) {
+      return true;
+   }
+   if !PINNING
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .contains(owner)
+   {
+      ask(owner, Some(sha256));
+      return false;
+   }
+   plugin.libraries.insert(sha256.to_owned());
+   store(&consent);
+   true
+}
+
+/// Asks whether `plugin` may run native code, or the new `library` when the
+/// plugin is accepted already. Asks on its own thread, since the dialog blocks
+/// and the engine is held.
+fn ask(plugin: &str, library: Option<&str>) {
+   let key = library.map_or_else(|| plugin.to_owned(), |sha256| format!("{plugin}/{sha256}"));
    if !ASKED
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .insert(plugin.to_owned())
+      .insert(key)
    {
       return;
    }
    let plugin = plugin.to_owned();
+   let library = library.map(str::to_owned);
    std::thread::spawn(move || {
       let Some(platform) = crate::platform() else {
          return;
       };
+      let (title, opening) = if library.is_some() {
+         (
+            format!("Let {plugin} run new native code?"),
+            format!("{plugin} wants to load native code you haven't allowed before."),
+         )
+      } else {
+         (
+            format!("Let {plugin} run native code?"),
+            format!("{plugin} wants to run its own native code inside Discord."),
+         )
+      };
       let message = format!(
-         "{plugin} wants to run its own native code inside Discord. Native code can do anything \
-          Discord can: read your messages and token, act as you, and run programs on this device. \
-          Sunbird cannot check or limit it. Allow it only if you trust whoever made {plugin}."
+         "{opening} Native code can do anything Discord can: read your messages and token, act as \
+          you, and run programs on this device. Sunbird cannot check or limit it. Allow it only \
+          if you trust whoever made {plugin}."
       );
-      let picked = platform.choose(
-         Some(&format!("Let {plugin} run native code?")),
-         Some(&message),
-         &[
-            ChoiceSpec::new("Allow Native Code", true),
-            ChoiceSpec::new("Not Now", false),
-         ],
-      );
-      log::info!("{plugin} asks to run native code: {picked:?}");
-      if matches!(picked, Ok(Some(0))) {
-         let mut consent = accepted();
-         consent.entry(plugin.clone()).or_default();
-         store(&consent);
-         crate::reload(&plugin);
+      let picked = platform.choose(Some(&title), Some(&message), &[
+         ChoiceSpec::new("Allow Native Code", true),
+         ChoiceSpec::new("Not Now", false),
+      ]);
+      log::info!("{plugin} asks to run native code {library:?}: {picked:?}");
+      if !matches!(picked, Ok(Some(0))) {
+         return;
       }
+      let mut consent = accepted();
+      let accepted = consent.entry(plugin.clone()).or_default();
+      match library {
+         Some(sha256) => {
+            accepted.libraries.insert(sha256);
+         },
+         None => {
+            PINNING
+               .lock()
+               .unwrap_or_else(PoisonError::into_inner)
+               .insert(plugin.clone());
+         },
+      }
+      store(&consent);
+      crate::reload(&plugin);
    });
 }
 
@@ -326,7 +396,7 @@ fn record(owner: &str, sha256: Option<&str>) -> bool {
       }
    };
    let mut consent = accepted();
-   let Some(hashes) = consent.get_mut(owner) else {
+   let Some(hashes) = consent.get_mut(owner).map(|plugin| &mut plugin.running) else {
       return first;
    };
    let changed = if let Some(sha256) = sha256 {
@@ -381,8 +451,8 @@ fn offer_restart(owner: &str) {
 /// without it waits for its plugin's `load`.
 pub fn load_early(home: &Path) {
    let _ = HOME.set(home.to_owned());
-   for (owner, hashes) in accepted() {
-      for sha256 in hashes {
+   for (owner, plugin) in accepted() {
+      for sha256 in plugin.running {
          let path = home.join("native").join(file_name(&sha256));
          if !std::fs::read(&path).is_ok_and(|bytes| digest(&bytes) == sha256) {
             log::warn!("[{owner}] {} is missing or changed", path.display());
@@ -938,6 +1008,9 @@ pub(crate) fn load(owner: &str, url: &str, sha256: &str) -> Result<usize, String
    }
    if !url.starts_with("https://") {
       return Err("the URL must be https".to_owned());
+   }
+   if !library_allowed(owner, sha256) {
+      return Err("the user hasn't allowed this library yet".to_owned());
    }
    let started = generation(owner);
    let state = crate::state().ok_or("the runtime is not running")?;
