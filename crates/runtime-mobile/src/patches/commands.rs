@@ -388,6 +388,9 @@ pub fn submit(input: i32, text: &str, frame: &[u8]) -> Vec<Op> {
    let context = press_context(&Place::Screen);
    let wasm_command = text.strip_prefix('/').and_then(|rest| {
       let (name, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+      if phoenix_runtime::engine().is_some_and(|engine| messages::has_command(&engine, name)) {
+         return None;
+      }
       let channel = context.channel_id.as_deref().and_then(|id| id.parse().ok());
       phoenix_runtime::wasm_run_command(name, args.trim(), channel, None)
    });
