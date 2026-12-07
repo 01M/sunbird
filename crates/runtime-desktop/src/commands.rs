@@ -14,11 +14,19 @@ use std::{
    },
 };
 
-use phoenix_runtime::discord::{
-   InFlight,
-   RequestAction,
-   api_path,
-   watch_rewritten,
+use phoenix_runtime::{
+   arguments::{
+      Argument,
+      Input,
+      InteractionOption,
+      Parameter,
+   },
+   discord::{
+      InFlight,
+      RequestAction,
+      api_path,
+      watch_rewritten,
+   },
 };
 use serde::{
    Deserialize,
@@ -41,6 +49,8 @@ pub struct Entry {
    pub name:        String,
    pub description: String,
    pub plugin:      String,
+   /// Listed as the command's options, none for a command declaring none.
+   pub parameters:  Vec<Parameter>,
 }
 
 static ENTRIES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
@@ -68,6 +78,7 @@ pub fn add_wasm(
          name:        command.name.clone(),
          description: command.description.clone(),
          plugin:      command.plugin.clone(),
+         parameters:  command.parameters.clone().unwrap_or_default(),
       },
    ));
    drop(wasm);
@@ -105,6 +116,7 @@ pub fn entries() -> Vec<Entry> {
          name:        phoenix_runtime::debug::COMMAND.to_owned(),
          description: phoenix_runtime::debug::DESCRIPTION.to_owned(),
          plugin:      "Sunbird".to_owned(),
+         parameters:  Vec::new(),
       });
    }
    entries
@@ -154,24 +166,37 @@ struct Command<'a> {
    dm_permission:              bool,
    integration_types:          [u8; 2],
    contexts:                   [u8; 3],
-   options:                    [CommandOption; 1],
+   options:                    Vec<CommandOption<'a>>,
 }
 
-/// The one string a plugin's `execute` takes, as Discord's option.
+/// A parameter the plugin declared, as Discord's option.
 #[derive(Serialize)]
-struct CommandOption {
+struct CommandOption<'a> {
    #[serde(rename = "type")]
    kind:        u8,
-   name:        &'static str,
-   description: &'static str,
+   name:        &'a str,
+   description: &'a str,
    required:    bool,
 }
 
+impl<'a> From<&'a Parameter> for CommandOption<'a> {
+   fn from(parameter: &'a Parameter) -> Self {
+      Self {
+         kind:        parameter.kind.discord_type(),
+         name:        &parameter.name,
+         description: &parameter.description,
+         required:    parameter.required,
+      }
+   }
+}
+
 const CHAT_INPUT: u8 = 1;
-const STRING: u8 = 3;
-const ARGS: &str = "args";
 
 fn add_entries(body: Vec<u8>) -> Vec<u8> {
+   with_entries(body, &entries())
+}
+
+fn with_entries(body: Vec<u8>, entries: &[Entry]) -> Vec<u8> {
    let Ok(mut index) = serde_json::from_slice::<Index>(&body) else {
       return body;
    };
@@ -182,7 +207,6 @@ fn add_entries(body: Vec<u8>) -> Vec<u8> {
       icon:        None,
       flags:       "0",
    };
-   let entries = entries();
    let commands = entries.iter().enumerate().map(|(at, entry)| {
       Command {
          id:                         (at + 2).to_string(),
@@ -199,12 +223,7 @@ fn add_entries(body: Vec<u8>) -> Vec<u8> {
          dm_permission:              true,
          integration_types:          [0, 1],
          contexts:                   [0, 1, 2],
-         options:                    [CommandOption {
-            kind:        STRING,
-            name:        ARGS,
-            description: "Arguments",
-            required:    false,
-         }],
+         options:                    entry.parameters.iter().map(CommandOption::from).collect(),
       }
    });
    let added = commands
@@ -233,12 +252,6 @@ struct InteractionData {
    options: Vec<InteractionOption>,
 }
 
-#[derive(Deserialize)]
-struct InteractionOption {
-   name:  String,
-   value: String,
-}
-
 /// What Discord would hear from an app that answered at once, so the client
 /// clears the pending command.
 #[derive(Serialize)]
@@ -260,15 +273,17 @@ pub fn intercept(method: &str, path: &str, body: &[u8]) -> Option<RequestAction>
    if let Some(nonce) = &interaction.nonce {
       answer(nonce);
    }
-   let args = interaction
+   let picked = interaction
       .data
       .options
       .into_iter()
-      .find(|option| option.name == ARGS)
-      .map_or_default(|option| option.value);
+      .map(Argument::from)
+      .collect::<Vec<_>>();
    let name = interaction.data.name;
    let channel = interaction.channel_id;
-   std::thread::spawn(move || js::commands::run_and_send(&name, &args, &channel));
+   std::thread::spawn(move || {
+      js::commands::run_and_send(&name, Input::Picked(picked), &channel);
+   });
    Some(RequestAction::Drop)
 }
 
@@ -282,5 +297,81 @@ fn answer(nonce: &str) {
    let answered = Answered { id, nonce };
    for event in ["INTERACTION_CREATE", "INTERACTION_SUCCESS"] {
       gateway_send::inject(event, &answered);
+   }
+}
+
+#[cfg(test)]
+mod tests {
+   use phoenix_runtime::arguments::{
+      ParameterKind,
+      Value,
+   };
+
+   use super::*;
+
+   fn entry(name: &str, parameters: Vec<Parameter>) -> Entry {
+      Entry {
+         name: name.to_owned(),
+         description: String::new(),
+         plugin: "Test".to_owned(),
+         parameters,
+      }
+   }
+
+   #[test]
+   fn index_lists_declared_options_and_none_otherwise() {
+      let body = br#"{"applications":[],"application_commands":[],"version":"7"}"#.to_vec();
+      let entries = [
+         entry("gifs", Vec::new()),
+         entry("gif", vec![Parameter {
+            name:        "name".to_owned(),
+            description: "The GIF's name".to_owned(),
+            kind:        ParameterKind::Integer,
+            required:    true,
+         }]),
+      ];
+      let index: serde_json::Value = serde_json::from_slice(&with_entries(body, &entries)).unwrap();
+      assert_eq!(index["version"], "7");
+      assert_eq!(index["applications"][0]["id"], APP_ID);
+      let commands = &index["application_commands"];
+      assert_eq!(commands[0]["name"], "gifs");
+      assert_eq!(commands[0]["description"], "Test");
+      assert_eq!(commands[0]["options"], serde_json::json!([]));
+      assert_eq!(
+         commands[1]["options"],
+         serde_json::json!([
+            {"type": 4, "name": "name", "description": "The GIF's name", "required": true},
+         ])
+      );
+   }
+
+   #[test]
+   fn index_left_alone_when_unreadable() {
+      let body = b"not json".to_vec();
+      assert_eq!(with_entries(body.clone(), &[entry("x", Vec::new())]), body);
+   }
+
+   #[test]
+   fn interaction_options_keep_their_json_types() {
+      let interaction: Interaction = serde_json::from_str(
+         r#"{"type":2,"application_id":"1","channel_id":"5","nonce":"9","data":{
+            "id":"2","name":"roll","type":1,"version":"1","options":[
+               {"type":4,"name":"sides","value":20},
+               {"type":5,"name":"loud","value":false},
+               {"type":3,"name":"note","value":"hi"}]}}"#,
+      )
+      .unwrap();
+      let picked = interaction
+         .data
+         .options
+         .into_iter()
+         .map(Argument::from)
+         .map(|argument| argument.value)
+         .collect::<Vec<_>>();
+      assert_eq!(picked, [
+         Value::Integer(20),
+         Value::Boolean(false),
+         Value::Text("hi".to_owned()),
+      ]);
    }
 }

@@ -22,6 +22,7 @@ use phoenix_runtime::{
    ChoiceSpec,
    IconSpec,
    MenuTarget,
+   arguments::Input,
    discord::RequestAction,
    js::{
       Engine,
@@ -2846,21 +2847,7 @@ pub fn intercept_send_body(
          return RequestAction::Pass;
       };
       let typed = match commands::typed(&original) {
-         Some((name, args)) => {
-            let js = ctx.map_or(Outcome::Unknown, |ctx| {
-               commands::run(ctx, name, args, channel_id)
-            });
-            match js {
-               Outcome::Unknown => {
-                  match phoenix_runtime::wasm::commands::run(name, args, channel_id.parse().ok()) {
-                     Some(phoenix_runtime::CommandOutcome::Send(text)) => Outcome::Send(text),
-                     Some(phoenix_runtime::CommandOutcome::Nothing) => Outcome::Nothing,
-                     None => Outcome::Unknown,
-                  }
-               },
-               other => other,
-            }
-         },
+         Some((name, args)) => commands::run_any(ctx, name, Input::Typed(args), channel_id),
          None => Outcome::Unknown,
       };
       let value = match typed {
@@ -2892,7 +2879,11 @@ pub fn send_context<'js>(ctx: &Ctx<'js>, channel_id: &str) -> rquickjs::Result<O
    let argument = Object::new(ctx.clone())?;
    argument.set("channelId", channel_id)?;
    argument.set("currentUserId", Value::new_null(ctx.clone()))?;
-   argument.set("reply", Function::new(ctx.clone(), String::new)?)?;
+   // Desktop shows a wasm command's reply the same way.
+   argument.set(
+      "reply",
+      Function::new(ctx.clone(), |text: String| phoenix_runtime::toast(&text))?,
+   )?;
    Ok(argument)
 }
 
