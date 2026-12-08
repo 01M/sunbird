@@ -531,6 +531,41 @@ fn expand(plugin: Plugin, implemented: &[String]) -> syn::Result<proc_macro2::To
          },
       },
       Handler {
+         export:  "suggestions-handler",
+         grant:   None,
+         methods: &["suggestions"],
+         items:   quote! {
+            /// Values for a parameter marked with `Command::suggest`, while
+            /// `typed` is in it and the other parameters hold `arguments`.
+            /// Discord lists the first 25.
+            async fn suggestions(
+               _tag: Tag,
+               _parameter: String,
+               _typed: String,
+               _arguments: Vec<#imports::commands::Argument>,
+               _place: #imports::types::Place,
+            ) -> Vec<#imports::commands::Suggestion> {
+               Vec::new()
+            }
+         },
+         forward: quote! {
+            impl #handlers::suggestions_handler::Guest for SunbirdExports {
+               async fn suggest(
+                  tag: u32,
+                  parameter: String,
+                  typed: String,
+                  arguments: Vec<#imports::commands::Argument>,
+                  place: #imports::types::Place,
+               ) -> Vec<#imports::commands::Suggestion> {
+                  let Ok(tag) = Tag::try_from(tag) else {
+                     return Vec::new();
+                  };
+                  <#ty as Plugin>::suggestions(tag, parameter, typed, arguments, place).await
+               }
+            }
+         },
+      },
+      Handler {
          export:  "gateway-handler",
          grant:   Some(("gateway", gateway)),
          methods: &["gateway_event"],

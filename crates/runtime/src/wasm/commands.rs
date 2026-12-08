@@ -1,6 +1,9 @@
 //! `commands.register` and `commands.declare`: slash commands registered by
 //! wasm plugins, dispatched through `commands-handler.run` or, with declared
 //! parameters, `arguments-handler.run`.
+//!
+//! A parameter marked with `command.suggest` asks
+//! `suggestions-handler.suggest` for values as it is typed.
 
 use std::{
    sync::{
@@ -47,6 +50,11 @@ use crate::{
 
 /// How long a slash command caller waits for the plugin's async `run` export.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long suggestions may take. Discord's list waits on them, and stays
+/// empty when they come later.
+const SUGGEST_TIMEOUT: Duration = Duration::from_secs(2);
+/// The most suggestions Discord lists.
+const MAX_SUGGESTIONS: usize = 25;
 
 struct Registered {
    command: WasmCommand,
@@ -128,6 +136,7 @@ impl From<commands::Parameter> for Parameter {
             commands::ParameterKind::Role => ParameterKind::Role,
          },
          required:    parameter.required,
+         suggested:   false,
       }
    }
 }
@@ -150,6 +159,48 @@ impl From<arguments::Argument> for commands::Argument {
 }
 
 impl commands::HostCommand for Guest {
+   fn suggest(&mut self, command: Resource<Command>, parameter: String) -> Result<(), String> {
+      let id = self
+         .table
+         .get(&command)
+         .map_err(|_| "the command is gone".to_owned())?
+         .0;
+      let platform = crate::platform().ok_or("commands are not on this platform")?;
+      let wanted = parameter.trim().to_lowercase();
+      let command = {
+         let mut commands = lock(&COMMANDS);
+         let entry = commands
+            .iter_mut()
+            .find(|entry| entry.command.id == id)
+            .ok_or("the command is gone")?;
+         let name = &entry.command.name;
+         let found = entry
+            .command
+            .parameters
+            .iter_mut()
+            .flatten()
+            .find(|declared| declared.name == wanted)
+            .ok_or_else(|| format!("/{name} has no parameter {wanted:?}"))?;
+         if found.kind != ParameterKind::Text {
+            return Err(format!(
+               "only text parameters take suggestions, not {wanted:?}"
+            ));
+         }
+         if found.suggested {
+            return Ok(());
+         }
+         found.suggested = true;
+         let command = entry.command.clone();
+         drop(commands);
+         command
+      };
+      // The platform lists the command afresh, now suggesting.
+      platform.command_removed(id);
+      platform
+         .command_added(&command)
+         .map_err(|_| format!("/{} could not be listed again", command.name))
+   }
+
    fn drop(&mut self, command: Resource<Command>) -> wasmtime::Result<()> {
       self.table.delete(command)?;
       Ok(())
@@ -294,4 +345,75 @@ pub fn run(name: &str, input: Input<'_>, channel: Option<u64>) -> Option<Command
          CommandOutcome::Nothing
       },
    })
+}
+
+/// A value suggested for a parameter: what the list shows, and what the
+/// parameter takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Suggestion {
+   pub label: String,
+   pub value: String,
+}
+
+/// Asks the wasm plugin behind `name` for values of `parameter`.
+///
+/// `typed` is in the parameter and the other parameters hold `arguments`.
+/// `None` when no wasm plugin suggests for that parameter, or the plugin took
+/// too long.
+#[must_use]
+pub fn suggest(
+   name: &str,
+   parameter: &str,
+   typed: String,
+   arguments: Vec<arguments::Argument>,
+   channel: Option<u64>,
+) -> Option<Vec<Suggestion>> {
+   let clean = normalize_name(name)?;
+   let (session, tag) = lock(&COMMANDS)
+      .iter()
+      .find(|entry| entry.command.name == clean)
+      .filter(|entry| {
+         entry
+            .command
+            .parameters
+            .iter()
+            .flatten()
+            .any(|declared| declared.name == parameter && declared.suggested)
+      })
+      .and_then(|entry| Some((entry.session.upgrade()?, entry.tag)))?;
+   let guild = channel
+      .and_then(|channel| crate::store::channel_guild(&crate::state()?.files_dir(), channel));
+   let place = Place { channel, guild };
+   let parameter = parameter.to_owned();
+   let (tx, rx) = mpsc::sync_channel(1);
+   session.run(Box::new(move |accessor, instance| {
+      Box::pin(async move {
+         let Some(handler) = &instance.suggestions else {
+            let _ = tx.send(None);
+            return Ok(());
+         };
+         let arguments = arguments
+            .into_iter()
+            .map(commands::Argument::from)
+            .collect();
+         let result = handler
+            .call_suggest(accessor, tag, parameter, typed, arguments, place)
+            .await;
+         let _ = tx.send(result.as_ref().ok().cloned());
+         result.map(|_| ())
+      })
+   }));
+   let suggestions = rx.recv_timeout(SUGGEST_TIMEOUT).ok().flatten()?;
+   Some(
+      suggestions
+         .into_iter()
+         .take(MAX_SUGGESTIONS)
+         .map(|suggestion| {
+            Suggestion {
+               label: suggestion.label,
+               value: suggestion.value,
+            }
+         })
+         .collect(),
+   )
 }

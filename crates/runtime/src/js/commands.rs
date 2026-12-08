@@ -47,6 +47,7 @@ pub fn parameters<'js>(
             .unwrap_or_default(),
          kind,
          required: option.get::<_, Option<bool>>("required")?.unwrap_or(false),
+         suggested: false,
       });
    }
    arguments::validate(parameters)

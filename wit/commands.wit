@@ -50,7 +50,21 @@ interface commands {
       send(string),
    }
 
-   resource command;
+   /// One value `suggestions-handler.suggest` offers for a parameter.
+   record suggestion {
+      /// What the list shows.
+      label: string,
+      /// What the parameter takes when it is picked.
+      value: string,
+   }
+
+   resource command {
+      /// Has Discord ask `suggestions-handler.suggest` for values of the text parameter
+      /// `parameter` while it is typed. Desktop lists them over the chat bar; mobile has no
+      /// list and runs the command with what was typed. Call it right after `declare`, before
+      /// Discord fetches its command list.
+      suggest: func(parameter: string) -> result<_, string>;
+   }
 
    /// A command taking no parameters, run through `commands-handler.run` with whatever was typed
    /// after `/name`. Dropping the handle unregisters it.
@@ -73,4 +87,13 @@ interface arguments-handler {
    use commands.{argument, outcome};
 
    run: async func(tag: u32, arguments: list<argument>, place: place) -> outcome;
+}
+
+interface suggestions-handler {
+   use types.{place};
+   use commands.{argument, suggestion};
+
+   /// Values for `parameter` of the command `tag` names, while `typed` is in it and the other
+   /// parameters hold `arguments`. Discord lists the first 25.
+   suggest: async func(tag: u32, parameter: string, typed: string, arguments: list<argument>, place: place) -> list<suggestion>;
 }
