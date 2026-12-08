@@ -91,21 +91,68 @@ if [ -n "$discord" ] && [ ! -f "$discord" ]; then
    exit 1
 fi
 if [ -z "$discord" ]; then
-   # Package 2.0.2 renamed the executable.
-   discord=$({ command -v discord-phoenix || command -v DiscordDevelopment || true; } 2>/dev/null)
-fi
-if [ -z "$discord" ]; then
-   # The newest AppImage wins when an older download is still around.
-   discord=$(ls -t "$PWD"/*[Dd]iscord*.AppImage "$HOME"/Applications/*[Dd]iscord*.AppImage \
-      "$HOME"/AppImages/*[Dd]iscord*.AppImage "$HOME"/Downloads/*[Dd]iscord*.AppImage \
-      "$HOME"/Desktop/*[Dd]iscord*.AppImage \
-      2>/dev/null | head -n 1 || true)
+   # Every Discord Phoenix found, each once: on PATH (package 2.0.2 renamed the
+   # executable), in install-discord.sh's folder, then AppImages, newest first.
+   opt=$HOME/.local/opt/discord-phoenix/bin
+   found=$(
+      {
+         command -v discord-phoenix || true
+         command -v DiscordDevelopment || true
+         ls "$opt/discord-phoenix" "$opt/DiscordDevelopment" || true
+         ls -t "$PWD"/*[Dd]iscord*.AppImage "$HOME"/Applications/*[Dd]iscord*.AppImage \
+            "$HOME"/AppImages/*[Dd]iscord*.AppImage "$HOME"/Downloads/*[Dd]iscord*.AppImage \
+            "$HOME"/Desktop/*[Dd]iscord*.AppImage || true
+      } 2>/dev/null | while IFS= read -r path; do
+         [ ! -f "$path" ] || realpath "$path"
+      done | awk '!seen[$0]++'
+   )
+   count=$(printf '%s' "$found" | grep -c '' || true)
+   pick=1
+   # stdin is this script under `curl | sh`, so keys come from the terminal,
+   # as in install-discord.sh's menu. Without one, the first is taken.
+   if [ "$count" -gt 1 ] && true 2>/dev/null 3<>/dev/tty; then
+      exec 3<>/dev/tty
+      echo "Found $count Discord Phoenix installs (arrows to move, Enter to use one):"
+      tty_mode=$(stty -g <&3)
+      # Keys typed meanwhile are dropped instead of landing on the prompt.
+      restore() {
+         stty min 0 time 0 <&3
+         dd bs=4096 count=1 <&3 >/dev/null 2>&1
+         stty "$tty_mode" <&3
+         printf '\033[?25h' >&3
+      }
+      trap restore EXIT
+      trap 'exit 130' INT TERM
+      stty -icanon -echo min 1 <&3
+      esc=$(printf '\033')
+      printf '\033[?25l' >&3
+      while :; do
+         printf '%s\n' "$found" | awk -v c="$pick" '{
+            printf (NR == c ? "\033[1;36m> %s\033[0m" : "  %s"), $0; printf "\033[K\n"
+         }' >&3
+         key=$(dd bs=1 count=1 <&3 2>/dev/null)
+         case $key in
+            "$esc") key=$(dd bs=1 count=2 <&3 2>/dev/null) ;;
+         esac
+         case $key in
+            '') break ;;
+            '[A' | OA | k) [ "$pick" -gt 1 ] && pick=$((pick - 1)) || : ;;
+            '[B' | OB | j) [ "$pick" -lt "$count" ] && pick=$((pick + 1)) || : ;;
+            q) exit 1 ;;
+         esac
+         printf '\033[%dA' "$count" >&3
+      done
+      restore
+      trap - EXIT INT TERM
+      exec 3<&-
+   fi
+   discord=$(printf '%s\n' "$found" | sed -n "${pick}p")
 fi
 if [ -z "$discord" ]; then
    cat >&2 <<EOF
 Couldn't find Discord Phoenix. Looked for discord-phoenix and DiscordDevelopment
-on PATH and for a Discord AppImage in $PWD, ~/Applications, ~/AppImages,
-~/Downloads and ~/Desktop.
+on PATH and in ~/.local/opt/discord-phoenix, and for a Discord AppImage in $PWD,
+~/Applications, ~/AppImages, ~/Downloads and ~/Desktop.
 
 Download Discord Phoenix's AppImage, then run this again with its path:
   $script /path/to/discord-desktop.AppImage
