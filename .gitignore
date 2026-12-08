@@ -65,6 +65,7 @@
 
 !nix/
 !nix/*.nix
+!nix/*.nu
 
 !plugins/
 !plugins/*/
