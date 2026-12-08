@@ -19,6 +19,7 @@ members  = [
   "font-changer",
   "game-activity-toggle",
   "gif-names",
+  "gif-paste",
   "global-badges",
   "hide-composer-buttons",
   "member-count",
