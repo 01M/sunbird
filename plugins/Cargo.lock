@@ -298,6 +298,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-titlebar"
+version = "0.1.0"
+dependencies = [
+ "sunbird-sdk",
+]
+
+[[package]]
 name = "new-guild-settings"
 version = "0.1.0"
 dependencies = [
