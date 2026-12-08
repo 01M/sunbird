@@ -25,6 +25,7 @@ members  = [
   "more-quick-reactions",
   "new-guild-settings",
   "no-accidental-calls",
+  "no-ads",
   "no-animations",
   "no-blocked-messages",
   "no-f1",
