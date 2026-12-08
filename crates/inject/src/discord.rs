@@ -55,6 +55,53 @@ pub fn client(app: &Path) -> Option<PathBuf> {
    })
 }
 
+/// Phoenix's executable in `app`. Electron Discord shares its names, in
+/// `app-<version>` and as Squirrel's stub beside `Update.exe`, but keeps its
+/// media engine under `modules`, while every Phoenix build (2498 and
+/// 100825) has `discord_media.exe` beside the executable.
+pub fn phoenix(app: &Path) -> Option<PathBuf> {
+   let marked = app.join("discord_media.exe").is_file()
+      || app.join("discord-packaging.json").is_file();
+   if !marked || app.join("Update.exe").exists() {
+      return None;
+   }
+   client(app)
+}
+
+/// The folder holding Phoenix's executable in `dir`: its `app` for an install
+/// folder like the official installer's, else `dir` itself.
+pub fn app_in(dir: &Path) -> Option<PathBuf> {
+   let app = dir.join("app");
+   if phoenix(&app).is_some() {
+      Some(app)
+   } else {
+      phoenix(dir).map(|_| dir.to_owned())
+   }
+}
+
+/// Every Phoenix install directly under `local` or `local\Programs` (where
+/// `install-discord.sh` puts one), the official installer's first.
+pub fn installs(local: &Path) -> Vec<PathBuf> {
+   let mut found: Vec<PathBuf> = app_in(&local.join("DiscordPhoenix")).into_iter().collect();
+   for root in [local.to_owned(), local.join("Programs")] {
+      let Ok(entries) = fs::read_dir(&root) else { continue };
+      for entry in entries.flatten() {
+         if let Some(app) = app_in(&entry.path())
+            && !found.contains(&app)
+         {
+            found.push(app);
+         }
+      }
+   }
+   found
+}
+
+/// `exe`'s dotted version, for showing.
+pub fn version(exe: &Path) -> Option<String> {
+   let parts = installed(exe)?;
+   Some(parts.iter().map(ToString::to_string).collect::<Vec<_>>().join("."))
+}
+
 /// The executable `discord-packaging.json` names, when it is a file in `app`.
 fn packaged(app: &Path) -> Option<PathBuf> {
    let json = fs::read_to_string(app.join("discord-packaging.json")).ok()?;
@@ -228,6 +275,34 @@ mod tests {
       assert!(parts("2.0.100825") > parts("0.1.0.2498"));
       assert!(parts("2.0.131072") > parts("2.0.100825"));
       assert_eq!(parts("0.1.0.2498.partial"), None);
+   }
+
+   #[test]
+   fn finds_phoenix_installs_only() {
+      let local = std::env::temp_dir().join(format!("sunbird-installs-{}", std::process::id()));
+      let official = local.join(r"DiscordPhoenix\app");
+      let script = local.join(r"Programs\Discord Phoenix");
+      let squirrel = local.join("Discord");
+      let electron = squirrel.join("app-1.0.9200");
+      for dir in [&official, &script, &electron.join("resources")] {
+         fs::create_dir_all(dir).unwrap();
+      }
+      for exe in [
+         official.join("Discord.exe"),
+         official.join("discord_media.exe"),
+         script.join("DiscordDevelopment.exe"),
+         script.join("discord-packaging.json"),
+         squirrel.join("Discord.exe"),
+         squirrel.join("Update.exe"),
+         electron.join("Discord.exe"),
+         electron.join(r"resources\app.asar"),
+      ] {
+         fs::write(exe, "").unwrap();
+      }
+      assert_eq!(installs(&local), [official, script]);
+      assert_eq!(phoenix(&electron), None);
+      assert_eq!(phoenix(&squirrel), None);
+      fs::remove_dir_all(local).unwrap();
    }
 
    #[test]

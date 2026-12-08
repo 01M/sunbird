@@ -220,7 +220,7 @@ fn create(
 /// The Start Menu and Desktop shortcuts, and a Start Menu one for access gate
 /// only, for when the runtime crashes on a Discord build it doesn't know yet.
 /// Adds them when missing, or removes them.
-pub fn sync(local: &Path, launcher: &Path, remove: bool) -> misstep::Result<()> {
+pub fn sync(app: &Path, launcher: &Path, remove: bool) -> misstep::Result<()> {
    let programs = known_folder(&FOLDER_PROGRAMS)?;
    let desktop = known_folder(&FOLDER_DESKTOP)?;
    let links = [
@@ -232,8 +232,7 @@ pub fn sync(local: &Path, launcher: &Path, remove: bool) -> misstep::Result<()> 
          "Discord past the access gate, without plugins",
       ),
    ];
-   let app = local.join(r"DiscordPhoenix\app");
-   let icon = crate::discord::client(&app).unwrap_or_else(|| app.join("Discord.exe"));
+   let icon = crate::discord::client(app).unwrap_or_else(|| app.join("Discord.exe"));
    if remove {
       for (lnk, ..) in &links {
          let _ = fs::remove_file(lnk);
@@ -256,13 +255,12 @@ pub fn sync(local: &Path, launcher: &Path, remove: bool) -> misstep::Result<()> 
 
 /// Points Discord's own shortcuts at `launcher`. Runs on every start, since
 /// Discord's setup and a new pin write them again.
-pub fn route(local: &Path, launcher: &Path) -> misstep::Result<()> {
-   let app = local.join(r"DiscordPhoenix\app");
+pub fn route(app: &Path, launcher: &Path) -> misstep::Result<()> {
    init_com()?;
    // Every shortcut in these folders is read, so one that fails to load
    // leaves the rest to be routed.
    for lnk in discord_links()? {
-      let _ = retarget(&lnk, |path| crate::discord::is_client(&app, path), launcher);
+      let _ = retarget(&lnk, |path| crate::discord::is_client(app, path), launcher);
    }
    Ok(())
 }
