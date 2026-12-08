@@ -55,7 +55,7 @@ def upload [release: record, file: path] {
 
 # deploy-site.yml publishes both channels from their releases.
 def deploy [] {
-   send post actions/workflows/deploy-site.yml/dispatches {ref: main} | ignore
+   send post dispatches {event_type: deploy-site} | ignore
 }
 
 def main [] {

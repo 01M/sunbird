@@ -5,9 +5,13 @@ name: deploy-site
 # publishes the current state of both channels.
 #
 # Circus's release and prerelease effects (nix/publish.nu) start it once their
-# archive is attached, since a release is published before its archive is.
+# archive is attached, since a release is published before its archive is. They
+# send a repository dispatch, because their token can write contents and not
+# actions.
 on:
   workflow_dispatch:
+  repository_dispatch:
+    types: [deploy-site]
 permissions:
   contents: read
 jobs:
