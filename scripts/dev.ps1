@@ -18,7 +18,7 @@ Fast build, patch, install, hot-reload, and live debug CLI for Phoenix Unlock.
 .\scripts\dev.ps1 -Desktop -Events MESSAGE  # Gateway events, Discord's API requests and native hook hits on desktop
 .\scripts\dev.ps1 -Desktop -Eval "phoenix.native.strings('MESSAGE_CREATE')"
 .\scripts\dev.ps1 -Sigscan strings "some text"   # Offline Discord.exe lookups: check, strings, refs, dis
-.\scripts\dev.ps1 -Pr 470             # Run a PR's CI-built Windows loader in Desktop Phoenix (no local build)
+.\scripts\dev.ps1 -Change 1569        # Run a Gerrit change's circus-built Windows loader in Desktop Phoenix (no local build)
 #>
 [CmdletBinding()]
 param(
@@ -39,7 +39,7 @@ param(
    [switch]$Tree,
    [switch]$Clear,
    [switch]$Sigscan,
-   [int]$Pr,
+   [int]$Change,
    [Parameter(Position = 0)]
    [string]$Arg,
    [Parameter(Position = 1, ValueFromRemainingArguments = $true)]
@@ -187,23 +187,30 @@ if ($HotReload) {
    exit 0
 }
 
-# A PR's loader and injector from the Windows CI job, run with the installed
-# plugins. Only the run for the PR's current head counts, so a push after review
-# can't swap in a binary nobody read.
-if ($Pr) {
-   $repo = "sunbird-tools/sunbird"
-   $head = gh pr view $Pr --repo $repo --json headRefOid -q .headRefOid
-   if (-not $head) { throw "PR $Pr not found" }
-   $run = gh run list --repo $repo --workflow ci.yml --commit $head --limit 1 --json databaseId -q ".[0].databaseId"
-   if (-not $run) { throw "no CI run for $head yet (a fork's first run may need approval)" }
-   # One folder per run: a run's artifact never changes, and the running
+# A change's loader and injector from circus's windows-build check, run with
+# the installed plugins. Only the current patch set counts, so an upload after
+# review can't swap in a binary nobody read.
+if ($Change) {
+   $review = "https://review.sunbird.tools/changes/sunbird-tools%2Fsunbird~$Change"
+   # Gerrit prefixes its JSON with )]}' against script inclusion.
+   $info = (Invoke-WebRequest "$review`?o=CURRENT_REVISION" -UseBasicParsing).Content.Substring(4) | ConvertFrom-Json
+   $sha = $info.current_revision
+   # One folder per patch set: its output never changes, and the running
    # Discord may hold an earlier download's DLL open.
-   $outDir = Join-Path $TargetDir "pr\$run"
+   $outDir = Join-Path $TargetDir "change\$sha"
    if (-not (Test-Path (Join-Path $outDir "phoenix.dll"))) {
-      gh run download $run --repo $repo -n windows-x86_64-ci -D $outDir
-      if ($LASTEXITCODE -ne 0) { throw "no windows-x86_64-ci artifact in run $run (still building?)" }
+      New-Item -ItemType Directory -Force $outDir | Out-Null
+      foreach ($file in "lib/phoenix.dll", "bin/phoenix-inject.exe") {
+         $url = "$review/revisions/$sha/circus-checks~ci-artifact?check=windows-build&path=$file"
+         try {
+            Invoke-WebRequest $url -OutFile (Join-Path $outDir (Split-Path $file -Leaf)) -UseBasicParsing
+         } catch {
+            Remove-Item $outDir -Recurse -Force
+            throw "no $file from windows-build on change $Change (has it passed?): $($_.Exception.Message)"
+         }
+      }
    }
-   Write-Host "PR $Pr at $($head.Substring(0, 8)), CI run $run"
+   Write-Host "Change $Change at $($sha.Substring(0, 8))"
    Get-Process Discord -ErrorAction SilentlyContinue |
       Where-Object { $_.Path -like "*DiscordPhoenix*" } |
       Stop-Process -Force
