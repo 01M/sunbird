@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: ["review/**"]
   merge_group:
   workflow_dispatch:
   workflow_call:
@@ -12,7 +10,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  cancel-in-progress: true
 
 jobs:
   # The github-plugin deletes the branch of a replaced patch set, so a run that
