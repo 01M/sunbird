@@ -37,7 +37,7 @@ interface Packed {
 }
 
 // web/discord.json's `loaders`, a Discord build that this Sunbird no longer runs on mapped to the last release
-// that did, as version.json's `discord_loaders`: the build's release, that release's loader version, and the CRC-32
+// that did (and the sha256 of its site.tar.gz, for nix/release.nix to fetch), as version.json's `discord_loaders`: the build's release, that release's loader version, and the CRC-32
 // of each desktop loader in it by platform (`linux-x86_64`, `macos-arm64`, `windows-x86_64`). The loaders come from
 // the release's site.tar.gz, which scripts/old-loaders.sh unpacks into web/loaders/<release>/ for the site to serve
 // at loaders/<release>/<file>, and each must match the CRC-32 that release's own version.json listed.
@@ -51,14 +51,14 @@ const discordLoaders = (): Record<string, DiscordLoader> => {
   const builds: {
     desktop?: Record<string, string>;
     distros?: Record<string, { version: string; previous?: { version: string } }>;
-    loaders?: Record<string, string>;
+    loaders?: Record<string, { release: string; sha256: string }>;
   } = JSON.parse(readFileSync(`${web}discord.json`, 'utf8'));
   const tested = new Set([
     ...Object.values(builds.desktop ?? {}),
     ...Object.values(builds.distros ?? {}).flatMap((pin) => [pin.version, pin.previous?.version ?? []].flat()),
   ]);
   const map: Record<string, DiscordLoader> = {};
-  for (const [build, release] of Object.entries(builds.loaders ?? {})) {
+  for (const [build, { release }] of Object.entries(builds.loaders ?? {})) {
     if (!/^\d+(\.\d+)+$/.test(build)) throw new Error(`discord.json loaders: ${build} is not a dotted build`);
     if (!/^v\d+\.\d+\.\d+$/.test(release)) throw new Error(`discord.json loaders: ${release} is not a release tag`);
     if (tested.has(build)) throw new Error(`discord.json loaders: ${build} is pinned, so this release runs on it`);

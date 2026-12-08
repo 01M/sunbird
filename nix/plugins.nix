@@ -13,6 +13,8 @@
   natives ? null,
   # web/external.json's files under <host>/<path>, from release.nix.
   downloads ? null,
+  # web/discord.json's mapped releases' desktop loaders, as scripts/old-loaders.sh unpacks them.
+  loaders ? null,
 }:
 
 let
@@ -84,6 +86,9 @@ stdenv.mkDerivation {
   ''
   + lib.optionalString (natives != null) ''
     cp -r --no-preserve=mode ${natives}/. web/plugins/
+  ''
+  + lib.optionalString (loaders != null) ''
+    cp -r --no-preserve=mode ${loaders} web/loaders
   ''
   + ''
     node web/tools/bundle-plugins.ts

@@ -237,11 +237,37 @@ let
     ) (lib.importJSON ../web/external.json)
   );
 
-  site = packages.plugins.override { inherit natives downloads; };
+  # web/discord.json's `loaders`, unpacked like scripts/old-loaders.sh does from each release's
+  # site.tar.gz, whose sha256 the map pins.
+  loaders =
+    let
+      releases = lib.groupBy (entry: entry.release) (
+        lib.attrValues ((lib.importJSON ../web/discord.json).loaders or { })
+      );
+      unpack =
+        release: entries:
+        let
+          archive = pkgs.fetchurl {
+            url = "https://github.com/sunbird-tools/sunbird/releases/download/${release}/site.tar.gz";
+            inherit (lib.head entries) sha256;
+          };
+        in
+        assert lib.assertMsg (lib.all (
+          entry: entry.sha256 == (lib.head entries).sha256
+        ) entries) "web/discord.json maps ${release} with more than one sha256";
+        ''
+          mkdir -p work/${release} $out/${release}
+          tar xzf ${archive} -C work/${release} --wildcards version.json \
+            'plugins/libphoenix-linux-*.so' 'plugins/libphoenix-macos-*.dylib' 'plugins/phoenix-windows-*.dll'
+          cp work/${release}/plugins/* work/${release}/version.json $out/${release}/
+        '';
+    in
+    pkgs.runCommand "sunbird-old-loaders" { } (
+      "mkdir $out\n" + lib.concatStrings (lib.mapAttrsToList unpack releases)
+    );
+
+  site = packages.plugins.override { inherit natives downloads loaders; };
 in
-assert lib.assertMsg (
-  (lib.importJSON ../web/discord.json).loaders or { } == { }
-) "release.nix cannot fetch the loaders of older releases that web/discord.json maps";
 pkgs.runCommand "sunbird-site${lib.optionalString prerelease "-prerelease"}"
   {
     nativeBuildInputs = [ pkgs.gnutar ];
@@ -250,6 +276,7 @@ pkgs.runCommand "sunbird-site${lib.optionalString prerelease "-prerelease"}"
         parts
         natives
         downloads
+        loaders
         site
         ;
     };
