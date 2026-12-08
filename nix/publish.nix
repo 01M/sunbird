@@ -19,6 +19,8 @@ let
         step
       ]
       ++ lib.cli.toGNUCommandLine { } flags;
+      # nushell's rustls finds no certificates in the effect sandbox.
+      SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
       isEffect = true;
       secretsMap = builtins.toJSON { git.type = "GitToken"; };
     };
