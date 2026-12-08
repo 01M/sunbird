@@ -52,11 +52,21 @@ use crate::{
 /// (verified at `0x14a741c1f`: `mov edx, [r12 + 0x34]`).
 const ROW_COLORS_MUTED_DELTA: usize = 0x34;
 
-/// Three arguments before build 2383 and six from it ([`settings::DeleteIds`]).
-/// Passing six to older builds only hands them registers and stack slots they
-/// never read.
-type OptimisticDeleteFn =
-   unsafe extern "C" fn(store: *mut c_void, a1: u64, a2: u64, a3: u64, s0: u64, s1: u64) -> u8;
+/// Three arguments before build 2383, six from it and nine, the return slot
+/// first, from 2.0.100825 ([`settings::DeleteIds`]). Passing nine to older
+/// builds only hands them registers and stack slots they never read, and the
+/// return value goes back whole, a `bool` or the return slot.
+type OptimisticDeleteFn = unsafe extern "C" fn(
+   a0: u64,
+   a1: u64,
+   a2: u64,
+   a3: u64,
+   a4: u64,
+   a5: u64,
+   a6: u64,
+   a7: u64,
+   a8: u64,
+) -> u64;
 
 /// Six arguments up to build 2383, which adds a seventh. Passing it to older
 /// builds only hands them a stack slot they never read.
@@ -95,20 +105,37 @@ pub struct RenderedAccessory {
    /// Discord's own SVG icons with their colors, drawn in place of `text`
    /// where icons can be drawn.
    pub icons:    Vec<gpui::Icon>,
-   /// Drawn at the end of a channel row, from `side: "end"`.
-   pub end:      bool,
+   /// Where in a channel row it draws.
+   pub side:     Side,
+   /// From a `message-header` decorator: drawn after the author's name where
+   /// the message has a header, under its content where it has none.
+   pub header:   bool,
+}
+
+/// Where a channel decoration draws in its row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+   /// Before the channel's name, the default.
+   #[default]
+   Start,
+   /// At the row's left edge, before the channel's type icon, from
+   /// `side: "leading"`.
+   Leading,
+   /// At the row's right end, from `side: "end"`.
+   End,
 }
 
 impl RenderedAccessory {
    /// What a wasm decorator drew, with its icons registered for drawing.
-   pub fn from_wasm(rendered: &Rendered, end: bool) -> Self {
+   pub fn from_wasm(rendered: &Rendered, side: Side) -> Self {
       Self {
          priority: rendered.priority,
          text: rendered.text(),
          color: rendered.color(),
          tint: rendered.tint,
          icons: rendered.icons().take(8).filter_map(icon_of).collect(),
-         end,
+         side,
+         header: false,
       }
    }
 
@@ -141,10 +168,14 @@ fn icon_of(glyph: &Glyph) -> Option<gpui::Icon> {
       .map(|svg| crate::icons::register(svg))
       .collect::<Option<std::sync::Arc<[_]>>>()
       .filter(|frames| !frames.is_empty())?;
+   // A wasm glyph's `uri` stays undrawn: nothing here knows the plugin's
+   // permissions to check it against.
    Some(gpui::Icon {
       frames,
       frame_ms: glyph.frame_ms.clamp(16, 10_000),
       color: glyph.color,
+      uri: None,
+      radius: 0,
    })
 }
 
@@ -348,13 +379,15 @@ fn ensure_worker() -> &'static mpsc::Sender<u64> {
                         crate::js::ui::render_accessories(&engine, mid, revision)
                      })
                   };
-                  // Desktop draws header accessories under the content, like JS ones.
                   for decoration in [Decoration::MessageContent, Decoration::MessageHeader] {
-                     items.extend(
-                        phoenix_runtime::wasm_decorate(decoration, mid)
-                           .into_iter()
-                           .map(|rendered| RenderedAccessory::from_wasm(&rendered, false)),
-                     );
+                     items.extend(phoenix_runtime::wasm_decorate(decoration, mid).into_iter().map(
+                        |rendered| {
+                           RenderedAccessory {
+                              header: decoration == Decoration::MessageHeader,
+                              ..RenderedAccessory::from_wasm(&rendered, Side::Start)
+                           }
+                        },
+                     ));
                   }
                   let non_empty = !items.is_empty();
                   if complete(mid, items, revision) {
@@ -371,11 +404,17 @@ fn ensure_worker() -> &'static mpsc::Sender<u64> {
 }
 
 fn lookup_cached(message_id: u64, render: RenderContext) -> Option<Vec<RenderedAccessory>> {
-   let cached = || match CACHE.read().ok()?.get(message_id)? {
-      CacheEntry::Ready(items) | CacheEntry::Partial(items) if !items.is_empty() => {
-         Some(items.clone())
-      },
-      _ => None,
+   let in_header = crate::headers::has_header(message_id);
+   let cached = || {
+      let items = match CACHE.read().ok()?.get(message_id)? {
+         CacheEntry::Ready(items) | CacheEntry::Partial(items) => items
+            .iter()
+            .filter(|item| !(in_header && item.header))
+            .cloned()
+            .collect::<Vec<_>>(),
+         CacheEntry::Pending => return None,
+      };
+      (!items.is_empty()).then_some(items)
    };
    if CACHE.read().is_ok_and(|map| map.contains_key(message_id)) {
       return cached();
@@ -426,6 +465,16 @@ pub fn render_now<T>(slow: &AtomicBool, render: impl FnOnce(&Engine) -> T) -> Op
 /// What one inline render may cost Discord's frame before renders move to
 /// workers.
 const INLINE_BUDGET: Duration = Duration::from_millis(2);
+
+/// What `message-header` decorators drew for `message_id`, for its header.
+pub fn header_items(message_id: u64) -> Vec<RenderedAccessory> {
+   match CACHE.read().ok().as_deref().and_then(|map| map.get(message_id)) {
+      Some(CacheEntry::Ready(items) | CacheEntry::Partial(items)) => {
+         items.iter().filter(|item| item.header).cloned().collect()
+      },
+      _ => Vec::new(),
+   }
+}
 
 /// Fast read-only tint lookup for the body and header detours (called inside
 /// `MessageRow::render`). Cache misses are queued right afterward by
@@ -764,17 +813,21 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
    };
 
    let tint = items.iter().rev().find_map(|item| item.tint);
-   let lines = items
+   // A message without a header draws its `message-header` pieces as one row,
+   // icons included, under the content.
+   let (header, rest): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| item.header);
+   let header = header.iter().map(RenderedAccessory::piece).collect::<Vec<_>>();
+   let lines = rest
       .into_iter()
       .filter(|item| !item.text.is_empty())
       .map(|item| (item.text, item.color))
       .collect::<Vec<_>>();
-   if lines.is_empty() && tint.is_none() {
+   if lines.is_empty() && header.is_empty() && tint.is_none() {
       return;
    }
 
    let _ = std::panic::catch_unwind(|| {
-      gpui::wrap_with_accessories(sret, &lines, tint);
+      gpui::wrap_with_accessories(sret, &header, &lines, tint);
    });
 }
 
@@ -792,36 +845,66 @@ pub fn install_optimistic_delete(image: &Image<'static>, ix: &crate::located::La
       ix.func(del_fn)
          .and_then(|handler| settings::optimistic_delete(ix, handler))
    })
-   .map(|found| {
-         if crate::X86_CODE {
-            (vec![found.sibling], found.sibling_ids)
-         } else {
-            (found.deletes, found.deletes_ids)
-         }
-      });
+   .map(|found| found.hooked(crate::X86_CODE));
    let (funcs, ids) = match found {
-      Ok(found) => found,
+      Ok(Some(hooked)) => hooked,
+      // 2.0.100825 deletes a message once the server confirms it, so the
+      // `MESSAGE_DELETE` hooks see every delete and nothing is left to hook.
+      Ok(None) => {
+         log::info!(
+            "desktop accessories: no same-client optimistic delete outside ephemeral dismissals"
+         );
+         return;
+      },
       Err(err) => {
          log::warn!("desktop accessories: {err}, skipping optimistic delete hook");
          return;
       },
    };
+   if let settings::DeleteIds::Args {
+      channel, message, ..
+   } = ids
+      && usize::from(channel.max(message)) >= DELETE_ARGS
+   {
+      log::warn!(
+         "desktop accessories: delete ids past argument {DELETE_ARGS}, skipping optimistic delete"
+      );
+      return;
+   }
    for (index, &func) in funcs.iter().take(MAX_DELETES).enumerate() {
       // SAFETY: runs from `prepare` before Discord threads execute; each
-      // detour forwards every argument of the store delete, either form.
-      let Some(orig) = (unsafe {
-         crate::hook::<OptimisticDeleteFn>(
-            image,
-            func,
-            DETOURS[index] as *const () as usize,
-            "desktop accessories: optimistic delete hook failed",
-         )
-      }) else {
+      // detour forwards every argument of the store delete, in every form.
+      let Some(orig) = (unsafe { hook_delete(image, func, DETOURS[index], ids) }) else {
          continue;
       };
       let _ = ORIG_OPT_DELETE[index].set((orig, ids));
       log::info!("desktop accessories: hooked same-client optimistic delete @ {func:#x}");
    }
+}
+
+/// Hooks one delete. One returning through `x8` on arm64 goes through sret
+/// thunks that move the slot first and carry all eight argument registers.
+///
+/// # Safety
+///
+/// As for [`crate::hook`], with `func` taking `ids`' arguments.
+unsafe fn hook_delete(
+   image: &Image<'static>,
+   func: usize,
+   detour: OptimisticDeleteFn,
+   ids: settings::DeleteIds,
+) -> Option<OptimisticDeleteFn> {
+   const WHAT: &str = "desktop accessories: optimistic delete hook failed";
+   let detour = detour as *const () as usize;
+   #[cfg(arm64_desktop)]
+   if matches!(ids, settings::DeleteIds::Args { sret: true, .. }) {
+      // SAFETY: forwarded from the caller; the detour takes the slot first.
+      return unsafe { crate::typed(image.hook_sret_entry_full(func, detour), WHAT) };
+   }
+   #[cfg(not(arm64_desktop))]
+   let _ = ids;
+   // SAFETY: forwarded from the caller.
+   unsafe { crate::hook::<OptimisticDeleteFn>(image, func, detour, WHAT) }
 }
 
 /// The client's own message deletes, one detour and original each; arm64
@@ -832,29 +915,47 @@ const DETOURS: [OptimisticDeleteFn; MAX_DELETES] = [
    optimistic_delete_detour::<1>,
 ];
 
+/// Integer arguments each detour takes and forwards.
+const DELETE_ARGS: usize = 9;
+
+/// A message id no snowflake reaches, for a delete told to remove nothing.
+static NO_MESSAGE: u64 = u64::MAX;
+
 unsafe extern "C" fn optimistic_delete_detour<const N: usize>(
-   store: *mut c_void,
+   a0: u64,
    a1: u64,
    a2: u64,
    a3: u64,
-   s0: u64,
-   s1: u64,
-) -> u8 {
+   a4: u64,
+   a5: u64,
+   a6: u64,
+   a7: u64,
+   a8: u64,
+) -> u64 {
    let Some(&(orig, ids)) = ORIG_OPT_DELETE[N].get() else {
       return 0;
    };
+   let mut args = [a0, a1, a2, a3, a4, a5, a6, a7, a8];
    let (ch_ptr, msg_ptr) = match ids {
       settings::DeleteIds::Array => {
-         let args = a1 as *const *const u64;
-         if args.is_null() {
+         let ids = a1 as *const *const u64;
+         if ids.is_null() {
             (ptr::null(), ptr::null())
          } else {
-            // SAFETY: `args` points to `[&channel_id, &message_id]` in
+            // SAFETY: `ids` points to `[&channel_id, &message_id]` in
             // `Command::DeleteMessage`.
-            unsafe { (ptr::read(args), ptr::read(args.add(1))) }
+            unsafe { (ptr::read(ids), ptr::read(ids.add(1))) }
          }
       },
-      settings::DeleteIds::Args => (a3 as *const u64, s0 as *const u64),
+      settings::DeleteIds::Args {
+         channel, message, ..
+      } => {
+         (
+            args[usize::from(channel)] as *const u64,
+            args[usize::from(message)] as *const u64,
+         )
+      },
+      settings::DeleteIds::NoMessage => (ptr::null(), ptr::null()),
    };
    if !ch_ptr.is_null() && !msg_ptr.is_null() {
       // SAFETY: both point to the caller's live `u64` ids for this call.
@@ -866,11 +967,23 @@ unsafe extern "C" fn optimistic_delete_detour<const N: usize>(
          })
          .unwrap_or(false)
       {
-         return 0;
+         let settings::DeleteIds::Args {
+            message,
+            sret: true,
+            ..
+         } = ids
+         else {
+            return 0;
+         };
+         // A delete returning through a slot has to fill it, so it runs on
+         // an id it finds nothing under and returns that it removed nothing.
+         args[usize::from(message)] = ptr::from_ref(&NO_MESSAGE) as u64;
       }
    }
-   // SAFETY: forwards all arguments verbatim to the original optimistic delete.
-   unsafe { orig(store, a1, a2, a3, s0, s1) }
+   let [a0, a1, a2, a3, a4, a5, a6, a7, a8] = args;
+   // SAFETY: forwards every argument word to the original optimistic delete,
+   // the message id swapped only for one it never stored.
+   unsafe { orig(a0, a1, a2, a3, a4, a5, a6, a7, a8) }
 }
 
 #[cfg(test)]

@@ -49,6 +49,7 @@ use phoenix_sigs::{
 mod catalog;
 mod chrome;
 mod general;
+pub mod hosted;
 mod page;
 mod plugin_page;
 mod plugins;
@@ -168,6 +169,8 @@ impl<const N: usize> Scratch<N> {
 
 pub type RawDiv = Scratch<{ layout::DIV_CAP }>;
 type RawSwitch = Scratch<{ layout::SCRATCH_CAP }>;
+/// A GPUI `ElementId`, 0x28 bytes, padded to [`Scratch`]'s alignment.
+pub type ElementIdBuf = Scratch<0x30>;
 pub type RawButton = Scratch<{ layout::SCRATCH_CAP }>;
 
 #[repr(C, align(8))]
@@ -397,6 +400,16 @@ impl Tab {
       }
    }
 
+   /// Whether the tab is listed: Themes only while a theme plugin is on.
+   pub(crate) fn shown(self) -> bool {
+      self != Self::Themes || crate::looks::themes_shown()
+   }
+
+   /// The tab, or General in place of one that is hidden.
+   fn or_general(self) -> Self {
+      if self.shown() { self } else { Self::General }
+   }
+
    pub(crate) const fn id(self) -> &'static str {
       match self {
          Self::General => "sunbird-settings",
@@ -409,7 +422,11 @@ impl Tab {
 }
 
 pub fn selected_tab() -> Tab {
-   UI_STATE.lock().unwrap_or_else(PoisonError::into_inner).tab
+   UI_STATE
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .tab
+      .or_general()
 }
 
 pub fn select_tab(tab: Tab) {
@@ -483,6 +500,9 @@ enum Action {
    ToggleStaff,
    ToggleDeveloperMode,
    SetStartupSetting(fn(&mut crate::config::LauncherConfig, bool)),
+   /// The Prerelease Channel switch, which `channel_gate` may hold back.
+   SetPrerelease,
+   ChannelStep(ChannelStep),
    ReloadAll,
    SetAllPlugins(bool),
    OpenDevTools,
@@ -509,8 +529,16 @@ enum Action {
    ImportThemeUrl,
    DeleteTheme(String),
    OpenThemesFolder,
+   OpenPluginsFolder,
    /// A native `Select`'s options, picked by index.
    Choose(Vec<Self>),
+}
+
+/// What the channel switch's prompt buttons do.
+#[derive(Clone, Copy)]
+enum ChannelStep {
+   Download,
+   Cancel,
 }
 
 /// What the Discord row's button does.
@@ -581,6 +609,15 @@ unsafe fn switch_callback(
             // Discord's UI thread.
             std::thread::spawn(crate::config::save_or_report);
             // The channel switch shows a restart row once it differs.
+            crate::settings::refresh();
+         },
+         Action::SetPrerelease => {
+            crate::channel_gate::request(if on {
+               phoenix_runtime::update::Channel::Prerelease
+            } else {
+               phoenix_runtime::update::Channel::Stable
+            });
+            // Redrawn either way, so a held-back switch shows off again.
             crate::settings::refresh();
          },
          Action::TogglePlugin(name) => phoenix_runtime::set_enabled(&name, on),
@@ -669,6 +706,8 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
                log::warn!("sunbird: open invite: {err}");
             }
          },
+         Action::ChannelStep(ChannelStep::Download) => crate::channel_gate::download(),
+         Action::ChannelStep(ChannelStep::Cancel) => crate::channel_gate::cancel(),
          Action::CheckUpdates => update::check_now(),
          Action::ApplyUpdates => update::apply(),
          Action::RestartSunbird => crate::restart_after_update(),
@@ -726,6 +765,7 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
          Action::ImportThemeUrl => themes::import_url(),
          Action::DeleteTheme(file) => themes::delete(file),
          Action::OpenThemesFolder => themes::open_folder(),
+         Action::OpenPluginsFolder => plugins::open_folder(),
          Action::InstallCatalog(name) => {
             std::thread::spawn(move || announce_install(&name, update::install_listed(&name)));
          },
@@ -1783,6 +1823,7 @@ pub fn supports_accessories() -> bool {
 /// accessory lines underneath and an optional tinted left accent bar.
 pub fn wrap_with_accessories(
    sret: *mut RawAnyElement,
+   header: &[Piece],
    lines: &[(String, Option<u32>)],
    tint: Option<u32>,
 ) -> bool {
@@ -1823,7 +1864,7 @@ pub fn wrap_with_accessories(
       return false;
    }
 
-   if !lines.is_empty() {
+   if !header.is_empty() || !lines.is_empty() {
       let mut acc_box = b.v_stack(2.0);
       // Indent accessories under the message text column.
       b.style_div(&mut acc_box, |s| {
@@ -1832,6 +1873,9 @@ pub fn wrap_with_accessories(
          s.length(bottom, gpui_px(4.0));
          s.length(left, gpui_px(72.0));
       });
+      if !header.is_empty() {
+         acc_box = b.push_div(acc_box, inline_row(&b, header, 12.0));
+      }
       for (text, color) in lines {
          let hsla = color.map_or(muted, argb_to_hsla);
          for subline in text.lines() {
@@ -1871,6 +1915,12 @@ pub struct Icon {
    pub frames:   Arc<[&'static str]>,
    pub frame_ms: u32,
    pub color:    Option<u32>,
+   /// An image the plugin may load, drawn as it is in place of the frames
+   /// where [`inline_row`] can draw images.
+   pub uri:      Option<Arc<str>>,
+   /// The image's corner radius in pixels, at most half its size, which
+   /// draws it round.
+   pub radius:   u8,
 }
 
 impl Icon {
@@ -2274,30 +2324,38 @@ fn svg_icon(
 }
 
 /// `pieces` side by side in a row: each piece's icons when it has any and
-/// they can be drawn, else its text.
+/// they can be drawn, else its text. An icon's image is drawn in place of its
+/// SVG where the render's `App` is known ([`with_app`]) or not needed.
 fn inline_row(b: &Builder, pieces: &[Piece], font_px: f32) -> RawDiv {
    inline_row_weighted(b, pieces, font_px, None)
 }
 
 /// [`inline_row`] with its text at `weight`.
 fn inline_row_weighted(b: &Builder, pieces: &[Piece], font_px: f32, weight: Option<f32>) -> RawDiv {
+   let size = font_px + 3.0;
    let mut row = b.h_row(4.0, false);
    for piece in pieces {
       let hsla = piece.color.map_or_else(accessory_muted, argb_to_hsla);
       if let Some(svg) = SVG.get().filter(|_| !piece.icons.is_empty()) {
          let mut icons = b.h_row(2.0, false);
          for icon in &piece.icons {
-            if icon.frames.len() > 1 {
-               DREW_ANIMATED.set(true);
-            }
-            let mut icon = svg_icon(
-               b,
-               svg,
-               icon.path(),
-               gpui_px(font_px + 3.0),
-               icon.color.map_or(hsla, argb_to_hsla),
-            );
-            b.push_any(&mut icons, &mut icon);
+            let image = icon
+               .uri
+               .as_deref()
+               .and_then(|uri| image_any(uri, size, size, f32::from(icon.radius).min(size / 2.0)));
+            let mut element = image.unwrap_or_else(|| {
+               if icon.frames.len() > 1 {
+                  DREW_ANIMATED.set(true);
+               }
+               svg_icon(
+                  b,
+                  svg,
+                  icon.path(),
+                  gpui_px(size),
+                  icon.color.map_or(hsla, argb_to_hsla),
+               )
+            });
+            b.push_any(&mut icons, &mut element);
          }
          row = b.push_div(row, icons);
       } else if !piece.text.is_empty()
@@ -2531,10 +2589,11 @@ pub fn render_sunbird_page(
       .unwrap_or_else(PoisonError::into_inner)
       .clear();
 
-   let ui = UI_STATE
+   let mut ui = UI_STATE
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .clone();
+   ui.tab = ui.tab.or_general();
    let plugins = phoenix_runtime::plugins();
    page::render(&b, &ui, &plugins, sret, window, app);
    true

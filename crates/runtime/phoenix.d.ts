@@ -1164,10 +1164,11 @@ declare namespace Phoenix {
   /// A library exports `int sunbird_native_init(const SunbirdApi *api)` (0 on success) and may
   /// export `void sunbird_native_unload(void)`. `api` is `Api` in `crates/runtime/src/native.rs`
   /// (version 1): `u32 version`, `usize context`, then `log`, `hook`, `unhook`, `query`,
-  /// `observe_draw`, `redraw`, `index`, `cached`, `cache`, `keep_frames` and `present_again`,
-  /// each taking `context` first. Hooks go through Sunbird's ShadowHook, so they don't collide
-  /// with Sunbird's own, and come off when the plugin unloads. The library stays mapped after
-  /// that, and a reload calls `init` again.
+  /// `observe_draw`, `redraw`, `index`, `cached`, `cache`, `keep_frames`, `present_again` and
+  /// `backdrop` (ask `query("backdrop")` before reading it), each taking `context` first. Hooks
+  /// go through Sunbird's ShadowHook, so they don't collide with Sunbird's own, and come off
+  /// when the plugin unloads or reloads, after `unload`. The library stays mapped after that,
+  /// and a reload calls `init` again.
   /// A library may also export `int sunbird_native_early(const SunbirdApi *api)`: from the next
   /// start on, while its plugin stays on, it runs from Sunbird's constructor before Discord's own
   /// code, and the first `load` of such a library asks the user to restart.
@@ -1417,10 +1418,14 @@ declare namespace Phoenix {
 
   /// An SVG icon: its shape is filled with `color` (32-bit ARGB), whatever fills the source has.
   /// Android and iOS draw no SVG and show the image at `uri` (PNG, WebP or a `data:` URI) as it is,
-  /// so it carries its own color there. `frames` (up to 60) animates it in place of `svg`, each shown
+  /// so it carries its own color there. Desktop Phoenix shows a `uri` image in place of the SVG in
+  /// channel decorations and server tooltips, and keeps the SVG where the image cannot be drawn
+  /// there and everywhere else. `frames` (up to 60) animates it in place of `svg`, each shown
   /// for `frameMs` (default 100) in a loop: Desktop Phoenix plays them in channel decorations and
   /// shows whichever frame is due when it draws one elsewhere.
-  type RenderedIcon = { color?: number; uri?: string } & (
+  /// `radius` rounds a `uri` image's corners, in pixels (Desktop Phoenix only); half the icon's size
+  /// or more draws it round.
+  type RenderedIcon = { color?: number; uri?: string; radius?: number } & (
     | { svg: string }
     | { frames: string[]; frameMs?: number }
   );
@@ -1612,8 +1617,10 @@ declare namespace Phoenix {
     /// until `update(channelId)`.
     addChannelDecoration?(options: {
       priority?: number;
-      /// `"start"` (the default) draws before the name, `"end"` at the row's right end.
-      side?: "start" | "end";
+      /// `"start"` (the default) draws before the name, `"leading"` at the row's left edge before
+      /// the channel's type icon, and `"end"` at the row's right end. Builds where the type icon's
+      /// slot is not found draw `"leading"` like `"start"`.
+      side?: "start" | "leading" | "end";
       render(ctx: { channelId: string }): Rendered;
     }): Remover;
     /// Icons right after the author's name in message headers. Absent on runtimes from before it.
@@ -1712,8 +1719,9 @@ declare namespace Phoenix {
     openPage(options: { title: string; sections: PageSection[] }): PageHandle;
     /// Hides every Phoenix view matching `accessibilityId` (e.g. `"composer.gift"` or
     /// `"Record Voice Message"`) by omitting it from its parent's child list. Call the returned
-    /// function to restore it. Desktop only knows `"composer.gift"` and `"dm.call"`,
-    /// which there takes the DM header's video call button with it.
+    /// function to restore it. Desktop only knows `"composer.gift"`, `"dm.call"` (which there
+    /// takes the DM header's video call button with it), and the DM list's `"dm.nitro"`,
+    /// `"dm.shop"` and `"dm.quests"` rows.
     hide(accessibilityId: string): Remover;
     /// Hides the count of pending friend requests (the DM list's Friends row, the inbox's Friends
     /// tab, the Friends page's Pending tab and their share of the Home button's count) or message

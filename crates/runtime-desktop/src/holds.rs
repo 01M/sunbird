@@ -10,7 +10,7 @@ use std::sync::{
    },
 };
 
-#[cfg(target_os = "linux")] use crate::wheel;
+#[cfg(all(target_os = "linux", x86_desktop))] use crate::wheel;
 use crate::{
    avatar_viewer,
    call_buttons,
@@ -33,6 +33,7 @@ use crate::{
       Tweak,
    },
    stream,
+   super_reactions,
    user_link,
 };
 
@@ -47,14 +48,19 @@ pub enum Hold {
    ExpandRoles,
    StayAfterForward,
    OpenUnloadedUsers,
+   SuperReactions,
    QuickReactions(u8),
    SoundVolume(u8),
    HiddenGift,
    HiddenCalls,
+   HiddenRow(composer::Row),
    NoF1,
    Spotify(Tweak),
    WheelLineHeight,
+   NativeTitlebar,
    NoMessageFade,
+   CtrlEnterSend,
+   GifPaste,
 }
 
 struct Held {
@@ -73,14 +79,26 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
       Hold::ExpandRoles => roles::acquire(),
       Hold::StayAfterForward => forward::acquire(),
       Hold::OpenUnloadedUsers => user_link::acquire(),
-      #[cfg(target_os = "linux")]
+      #[cfg(all(target_os = "linux", x86_desktop))]
       Hold::WheelLineHeight => wheel::acquire(),
-      #[cfg(not(target_os = "linux"))]
+      #[cfg(not(all(target_os = "linux", x86_desktop)))]
       Hold::WheelLineHeight => false,
+      #[cfg(target_os = "linux")]
+      Hold::NativeTitlebar => crate::titlebar::ready(),
+      #[cfg(not(target_os = "linux"))]
+      Hold::NativeTitlebar => false,
       #[cfg(x86_desktop)]
       Hold::NoMessageFade => crate::message_fade::ready(),
       #[cfg(not(x86_desktop))]
       Hold::NoMessageFade => false,
+      #[cfg(any(x86_desktop, target_os = "macos"))]
+      Hold::CtrlEnterSend => crate::ctrl_enter::ready(),
+      #[cfg(not(any(x86_desktop, target_os = "macos")))]
+      Hold::CtrlEnterSend => false,
+      #[cfg(any(x86_desktop, arm64_desktop))]
+      Hold::GifPaste => crate::gif_paste::ready(),
+      #[cfg(not(any(x86_desktop, arm64_desktop)))]
+      Hold::GifPaste => false,
       Hold::QuickReactions(_) => reactions::ready(),
       Hold::SoundVolume(_) => sound_volume::ready(),
       Hold::HiddenGift => composer::hide_gift(true),
@@ -91,7 +109,9 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
       #[cfg(not(x86_desktop))]
       Hold::FavoriteMedia => false,
       Hold::StreamQuality => stream::ready(),
+      Hold::SuperReactions => super_reactions::ready(),
       Hold::HiddenCalls => call_buttons::ready(),
+      Hold::HiddenRow(_) => composer::buttons::ids_hooked(),
       Hold::HiddenCount(_) | Hold::CallIdleOff(_) | Hold::NoF1 => true,
    };
    if !taken {
@@ -139,9 +159,9 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
          Hold::StayAfterForward => forward::release(),
          Hold::OpenUnloadedUsers => user_link::release(),
          Hold::ExpandRoles => roles::release(),
-         #[cfg(target_os = "linux")]
+         #[cfg(all(target_os = "linux", x86_desktop))]
          Hold::WheelLineHeight => wheel::release(),
-         #[cfg(not(target_os = "linux"))]
+         #[cfg(not(all(target_os = "linux", x86_desktop)))]
          Hold::WheelLineHeight => {},
          Hold::HiddenGift => {
             composer::hide_gift(false);
@@ -151,8 +171,13 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
          Hold::AvatarViewer
          | Hold::FavoriteMedia
          | Hold::NoMessageFade
+         | Hold::NativeTitlebar
+         | Hold::CtrlEnterSend
+         | Hold::GifPaste
          | Hold::StreamQuality
+         | Hold::SuperReactions
          | Hold::HiddenCalls
+         | Hold::HiddenRow(_)
          | Hold::NoF1
          | Hold::SoundVolume(_)
          | Hold::HiddenCount(_)
@@ -187,9 +212,19 @@ fn apply(held: &[Held]) {
    avatar_viewer::unlock(held.iter().any(|entry| entry.hold == Hold::AvatarViewer));
    #[cfg(x86_desktop)]
    crate::favorite_media::enable(held.iter().any(|entry| entry.hold == Hold::FavoriteMedia));
+   #[cfg(target_os = "linux")]
+   crate::titlebar::enable(held.iter().any(|entry| entry.hold == Hold::NativeTitlebar));
    #[cfg(x86_desktop)]
    crate::message_fade::enable(held.iter().any(|entry| entry.hold == Hold::NoMessageFade));
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   crate::ctrl_enter::enable(held.iter().any(|entry| entry.hold == Hold::CtrlEnterSend));
+   #[cfg(any(x86_desktop, arm64_desktop))]
+   crate::gif_paste::enable(held.iter().any(|entry| entry.hold == Hold::GifPaste));
    stream::unlock(held.iter().any(|entry| entry.hold == Hold::StreamQuality));
+   super_reactions::enable(held.iter().any(|entry| entry.hold == Hold::SuperReactions));
    call_buttons::hide(held.iter().any(|entry| entry.hold == Hold::HiddenCalls));
+   composer::hide_rows(held.iter().filter_map(|entry| {
+      if let Hold::HiddenRow(row) = entry.hold { Some(row) } else { None }
+   }));
    phoenix_ui_desktop::take_f1(held.iter().any(|entry| entry.hold == Hold::NoF1));
 }

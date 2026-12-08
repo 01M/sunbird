@@ -42,42 +42,39 @@
       "size": 333262964
     }
   },
+  "loaders": {},
   "android": {
-    "versionCode": 358207,
-    "versionName": "358.7 - Alpha",
-    "verifiedWith": "v0.7.1",
-    "url": "https://tracker.vendetta.rocks/tracker/download/358207/",
+    "versionCode": 359201,
+    "versionName": "359.1 - Alpha",
+    "verifiedWith": "v0.7.2",
+    "url": "https://tracker.vendetta.rocks/tracker/download/359201/",
     "splits": {
       "base": {
-        "sha256": "61816c7e961ce946c5f6779353f735a831357e5f03c1b31881942f4b99b326aa",
-        "size": 71957662
+        "sha256": "c7b31696fbe8036ceeb3b66ce66f070e0b3d6d9255eb9b19ed0293e3e7ea396d",
+        "size": 71686076
       },
       "config.arm64_v8a": {
-        "sha256": "a97c0d9b1a68fb927cbe757a2cb79762e25ae642fc15147b2d9b094a4344d03e",
-        "size": 172310425
+        "sha256": "5664b0f4815be4e565dc123275aa1efeeb9e402a87551a26150df865f4a60104",
+        "size": 169475993
       },
       "config.armeabi_v7a": {
-        "sha256": "a98dbc252039ed1ee94f60083832101f51efc17bf7fc644a6a1720b56b7398aa",
-        "size": 117657589
+        "sha256": "82bd14a64a43784011939c719b4b615d87d457c3ebd92b92cfb51d4019f00707",
+        "size": 116002805
       },
       "config.x86_64": {
-        "sha256": "2c4fc7a3549dcb7da3e9967164d8cbcbc12a9a2572f11898d1685fc403cf23fa",
-        "size": 193912591
+        "sha256": "f176e0d4813a831bbdc6a220aa7fc868f9375ea82f4f855396965d0e8c5cd7ec",
+        "size": 189980431
       },
       "config.hdpi": {
-        "sha256": "3fc7c13eb5acd85d41315c3203f418c1aea017e11b527fb39649e218bb827995",
-        "size": 5150896
+        "sha256": "237db7ff536db7af28b38fd473c07503487fbe8b01e24e16ad40b7eb8b7f965b",
+        "size": 4510176
       },
       "config.xxhdpi": {
-        "sha256": "67d25c8a64bfe81715bfc274d13446fc6cf490fb259a474e9c3f993e656a5fb1",
-        "size": 7826794
-      },
-      "config.de": {
-        "sha256": "a2d700a6cc1fef2f11213c9bc7cb3a4fecc6c1e6c25ccbc4b2fb6ec6517f2971",
-        "size": 29081
+        "sha256": "73b745dbe005efea3b8e98592aea3260b9a9fe4bc8c44b3695139fd72586af10",
+        "size": 6489739
       },
       "config.en": {
-        "sha256": "4e1a113854c275836ff0da8126c67942370b7497fbe67512abfe9d314db18b31",
+        "sha256": "ff25fc788578b26edc14fca28c4d20fc76edb88907092cb476a39123c166f580",
         "size": 45465
       }
     }

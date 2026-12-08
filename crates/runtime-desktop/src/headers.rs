@@ -27,6 +27,7 @@ use std::{
 };
 
 use phoenix_hook::image::Image;
+use phoenix_runtime::Decoration;
 use phoenix_sigs::locate::{
    Frame,
    header,
@@ -436,15 +437,47 @@ fn resolver() -> &'static mpsc::Sender<u64> {
    })
 }
 
-/// What the header decorations drew for `message_id`'s author, queueing what
-/// is unknown.
+/// Messages whose header rendered while `message-header` decorators were on,
+/// so their decorations draw there and not under the content.
+static WITH_HEADER: LazyLock<RwLock<BoundedCache<()>>> =
+   LazyLock::new(|| RwLock::new(BoundedCache::new(MAX_AUTHORS)));
+
+/// Whether anything draws in message headers.
+fn active() -> bool {
+   HEADERS.active() || phoenix_runtime::wasm_decorates(Decoration::MessageHeader)
+}
+
+/// Whether `message_id`'s header rendered, which takes its `message-header`
+/// decorations.
+pub fn has_header(message_id: u64) -> bool {
+   WITH_HEADER
+      .read()
+      .is_ok_and(|seen| seen.contains_key(message_id))
+}
+
+/// What the header decorations drew for `message_id`'s author, then what
+/// `message-header` decorators drew for the message itself, queueing what is
+/// unknown.
 fn drawn_for_message(message_id: u64) -> Vec<RenderedAccessory> {
    if message_id < MIN_SNOWFLAKE {
       return Vec::new();
    }
-   author_of(message_id)
-      .and_then(|author| HEADERS.lookup(author))
-      .unwrap_or_default()
+   let mut drawn = if HEADERS.active() {
+      author_of(message_id)
+         .and_then(|author| HEADERS.lookup(author))
+         .unwrap_or_default()
+   } else {
+      Vec::new()
+   };
+   if phoenix_runtime::wasm_decorates(Decoration::MessageHeader) {
+      if !has_header(message_id)
+         && let Ok(mut seen) = WITH_HEADER.write()
+      {
+         seen.insert(message_id, ());
+      }
+      drawn.extend(accessories::header_items(message_id));
+   }
+   drawn
 }
 
 /// The icons the header decorations drew for `message_id`'s author.
@@ -551,7 +584,7 @@ unsafe extern "C" fn name_detour<const SITE: usize>(
    };
    // SAFETY: forwards `child_node`'s own arguments.
    let node = unsafe { (symbols.child_node)(node, child) };
-   if !HEADERS.active() || node.is_null() || frame.is_null() {
+   if !active() || node.is_null() || frame.is_null() {
       return node;
    }
    let Ok(drawn) = std::panic::catch_unwind(|| drawn(symbols, SITE, frame)) else {
@@ -577,8 +610,20 @@ fn append_drawn(
    drawn: Vec<RenderedAccessory>,
 ) -> *mut c_void {
    // The name keeps its own gap, so only text right after other text needs one.
+   // SVG leaves keep none, so icons right after any text get a space first.
    let mut after_text = false;
+   let mut first = true;
    for item in drawn {
+      if let Some(fns) = &symbols.text
+         && (first || after_text)
+         && (!item.icons.is_empty() || item.text.is_empty())
+      {
+         node = append_text(node, symbols.child_node, fns, " ", None);
+         if node.is_null() {
+            break;
+         }
+      }
+      first = false;
       node = match &symbols.text {
          Some(fns) if item.icons.is_empty() && !item.text.is_empty() => {
             let text = if after_text {
@@ -628,11 +673,11 @@ pub mod arm64 {
 
    use super::{
       ChildNodeFn,
-      HEADERS,
       LEAF_WORDS,
       PushSvgFn,
       SvgNewFn,
       accessories,
+      active,
       append_icons,
       icons_for_message,
       name_tint,
@@ -803,7 +848,7 @@ pub mod arm64 {
             s6, s7,
          )
       };
-      if HEADERS.active() && !ret.is_null() {
+      if active() && !ret.is_null() {
          LAST_NAME_NODE.set(ret as usize);
       }
       ret
@@ -837,7 +882,7 @@ pub mod arm64 {
          return node;
       }
       LAST_NAME_NODE.set(0);
-      if !HEADERS.active() || node.is_null() {
+      if !active() || node.is_null() {
          return node;
       }
       let message_id = accessories::current_rendering_message_id();

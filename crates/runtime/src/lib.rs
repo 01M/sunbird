@@ -75,6 +75,8 @@ pub use platform::{
    CommandRefusal,
    Completion,
    Decoration,
+   DialogSize,
+   DialogSpec,
    Face,
    Gesture,
    Glyph,
@@ -89,6 +91,7 @@ pub use platform::{
    Notice,
    PageEvent,
    PageKind,
+   PageControl,
    PageNode,
    PageSpec,
    PanelButtonSpec,
@@ -99,7 +102,9 @@ pub use platform::{
    Platform,
    ProgressSpec,
    Rendered,
+   SelectEntry,
    ShortcutSpec,
+   SliderMark,
    Space,
    TapModifiers,
    TextStyle,
@@ -800,9 +805,21 @@ fn try_set_enabled(name: &str, enabled: bool) -> Result<(), ToggleError> {
    if let Some(host) = wasm_owner(name) {
       host.set_enabled(name, enabled)?;
       save_choices();
-      return Ok(());
+   } else {
+      engine()
+         .ok_or(ToggleError::Missing)?
+         .set_enabled(name, enabled)?;
    }
-   engine().ok_or(ToggleError::Missing)?.set_enabled(name, enabled)
+   plugins_changed();
+   Ok(())
+}
+
+/// Tells the platform the plugin list or a plugin's switch changed. Callers
+/// hold no engine lock, as the platform may list the plugins.
+fn plugins_changed() {
+   if let Some(platform) = platform() {
+      platform.plugins_changed();
+   }
 }
 
 /// Sets one of a plugin's settings and remembers it across restarts.
@@ -926,6 +943,7 @@ fn save_wasm_locked(name: &str, bytes: Vec<u8>) -> Result<(), Error> {
       engine.hand_over(name);
    }
    host.load_checked(name, bytes, choices, checked, state.storage_path(name));
+   plugins_changed();
    std::fs::rename(&pending, &file).map_err(io_error(&file))?;
    let js = dir.join(format!("{name}.js"));
    if js.exists() {
@@ -965,6 +983,7 @@ fn save_source_locked(name: &str, source: String, enable_new: bool) -> Result<()
          error,
       });
    }
+   plugins_changed();
    std::fs::rename(&pending, &file).map_err(io_error(&file))?;
    if let Some(host) = wasm_owner(name) {
       host.unload(name);
@@ -1012,6 +1031,12 @@ pub enum Uninstalled {
 /// Deletes a plugin installed into `home/plugins` and unloads it, putting
 /// back the bundled plugin it replaced.
 pub fn uninstall(name: &str) -> Result<Uninstalled, Error> {
+   let uninstalled = remove_installed(name);
+   plugins_changed();
+   uninstalled
+}
+
+fn remove_installed(name: &str) -> Result<Uninstalled, Error> {
    let _guard = initial_plugins::file_lock();
    let state = STATE.get().ok_or(Error::NotStarted)?;
    initial_plugins::finish_pending(&state.home, name)?;

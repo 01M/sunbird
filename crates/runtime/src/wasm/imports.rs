@@ -53,6 +53,7 @@ use crate::{
    IconSpec,
    MenuEntry,
    MountSlot,
+   PageControl,
    PanelButtonSpec,
    PanelSpec,
    ProgressSpec,
@@ -116,6 +117,7 @@ use crate::{
       },
       pages::{
          self,
+         Made,
          NodeData,
       },
       picks::PickHook,
@@ -154,6 +156,54 @@ fn remember(links: &Links) {
    }
 }
 
+#[cfg(unix)]
+fn local_offset(at: u64) -> Option<i32> {
+   let secs = libc::time_t::try_from(at / 1000).ok()?;
+   // SAFETY: `tm` is plain integers and a pointer, all zero being valid.
+   let mut tm = unsafe { std::mem::zeroed::<libc::tm>() };
+   // SAFETY: both pointers are to live locals for the call.
+   if unsafe { libc::localtime_r(&raw const secs, &raw mut tm) }.is_null() {
+      return None;
+   }
+   #[allow(clippy::useless_conversion, reason = "`c_long` is 32 bits on armv7 and 64 elsewhere")]
+   i32::try_from(tm.tm_gmtoff).ok()
+}
+
+#[cfg(windows)]
+fn local_offset(at: u64) -> Option<i32> {
+   /// `SYSTEMTIME`, eight `WORD`s.
+   type SystemTime = [u16; 8];
+
+   #[link(name = "kernel32")]
+   unsafe extern "system" {
+      fn FileTimeToSystemTime(file: *const u64, system: *mut SystemTime) -> i32;
+      fn SystemTimeToTzSpecificLocalTime(
+         zone: *const std::ffi::c_void,
+         utc: *const SystemTime,
+         local: *mut SystemTime,
+      ) -> i32;
+      fn SystemTimeToFileTime(system: *const SystemTime, file: *mut u64) -> i32;
+   }
+
+   /// 100 ns ticks from 1601, where `FILETIME` counts from, to 1970.
+   const EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+
+   let utc_ticks = at.checked_mul(10_000)?.checked_add(EPOCH_TICKS)?;
+   let (mut utc, mut local, mut local_ticks) = ([0; 8], [0; 8], 0);
+   // SAFETY: every pointer is to a live local of the type the call takes, and
+   // a null zone is the current one with its daylight rules for that year.
+   let converted = unsafe {
+      FileTimeToSystemTime(&raw const utc_ticks, &raw mut utc) != 0
+         && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &raw const utc, &raw mut local) != 0
+         && SystemTimeToFileTime(&raw const local, &raw mut local_ticks) != 0
+   };
+   if !converted {
+      return None;
+   }
+   let delta = i64::try_from(local_ticks).ok()? - i64::try_from(utc_ticks).ok()?;
+   i32::try_from(delta / 10_000_000).ok()
+}
+
 fn snowflake(json: Option<&Json>) -> Option<u64> {
    json?.as_str()?.parse().ok()
 }
@@ -189,6 +239,10 @@ impl host::Host for Guest {
          .map_or(0, |since| {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
          })
+   }
+
+   fn local_offset(&mut self, at: u64) -> Option<i32> {
+      local_offset(at)
    }
 
    fn defer(&mut self, tag: u32, id: u64) {
@@ -1988,8 +2042,56 @@ impl ui::HostUserPanel for Guest {
    }
 }
 
+impl Guest {
+   /// A node drawing `made`, a control only the platform's own component
+   /// draws, where the platform has it.
+   fn create_control(
+      &mut self,
+      tag: u32,
+      control: PageControl,
+      made: Made,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      crate::platform()
+         .ok_or(ui::UiError::NotOnThisPlatform)?
+         .page_control(control)
+         .map_err(refusal)?;
+      self
+         .table
+         .push(Node(NodeData::new(tag, made)))
+         .map_err(|_| ui::UiError::NotOnThisPlatform)
+   }
+
+   /// Swaps what `node` draws for `made`, of the same kind of control. The
+   /// plugin's pick or state replaces the user's.
+   fn update_made(&self, node: &Resource<Node>, made: Made) -> Result<(), ui::UiError> {
+      let tree = self.tree(node)?;
+      let mut data = lock(&tree);
+      if std::mem::discriminant(&data.made) != std::mem::discriminant(&made) {
+         return Err(ui::UiError::WrongKind);
+      }
+      data.made = made;
+      data.typed = None;
+      drop(data);
+      pages::redraw(&tree);
+      Ok(())
+   }
+}
+
+/// Refuses a slider Discord's `SliderState::new` would panic on (a range
+/// running backwards) or that could never move.
+fn check_slider(slider: &ui::Slider) -> Result<(), ui::UiError> {
+   let finite = [slider.min, slider.max, slider.step, slider.value]
+      .into_iter()
+      .chain(slider.marks.iter().map(|mark| mark.value))
+      .all(f32::is_finite);
+   if !finite || slider.min >= slider.max || slider.step <= 0.0 {
+      return Err(ui::UiError::Invalid);
+   }
+   Ok(())
+}
+
 fn button_of(node: &NodeData) -> Option<ButtonSpec> {
-   let ui::Component::Button(button) = &node.component else {
+   let Some(ui::Component::Button(button)) = node.component() else {
       return None;
    };
    let menu = node
@@ -1997,7 +2099,7 @@ fn button_of(node: &NodeData) -> Option<ButtonSpec> {
       .iter()
       .filter_map(|child| {
          let child = lock(child);
-         let ui::Component::Toggle(toggle) = &child.component else {
+         let Some(ui::Component::Toggle(toggle)) = child.component() else {
             return None;
          };
          Some(MenuEntry {
@@ -2010,6 +2112,7 @@ fn button_of(node: &NodeData) -> Option<ButtonSpec> {
    Some(ButtonSpec {
       label:    button.label.clone(),
       icon:     button.icon.clone().map(IconSpec::from),
+      style:    button.style.into(),
       active:   button.active,
       disabled: button.disabled,
       menu,
@@ -2046,7 +2149,7 @@ impl ui::HostNode for Guest {
       self.allowed(&component)?;
       self
          .table
-         .push(Node(NodeData::new(tag, component)))
+         .push(Node(NodeData::new(tag, Made::Component(component))))
          .map_err(|_| ui::UiError::NotOnThisPlatform)
    }
 
@@ -2054,10 +2157,10 @@ impl ui::HostNode for Guest {
       self.allowed(&component)?;
       let tree = self.tree(&node)?;
       let mut data = lock(&tree);
-      if kind_of(&data.component) != kind_of(&component) {
+      if data.component().map(kind_of) != Some(kind_of(&component)) {
          return Err(ui::UiError::WrongKind);
       }
-      data.component = component;
+      data.made = Made::Component(component);
       drop(data);
       update_mounted(&tree);
       pages::redraw(&tree);
@@ -2129,10 +2232,118 @@ impl ui::HostNode for Guest {
       pages::redraw(&tree);
    }
 
+   fn create_select(
+      &mut self,
+      tag: u32,
+      select: ui::Select,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      self
+         .table
+         .push(Node(NodeData::new(tag, Made::Select(select))))
+         .map_err(|_| ui::UiError::NotOnThisPlatform)
+   }
+
+   fn update_select(
+      &mut self,
+      node: Resource<Node>,
+      select: ui::Select,
+   ) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Select(select))
+   }
+
+   fn create_segmented(
+      &mut self,
+      tag: u32,
+      select: ui::Select,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Segmented, Made::Segmented(select))
+   }
+
+   fn update_segmented(
+      &mut self,
+      node: Resource<Node>,
+      select: ui::Select,
+   ) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Segmented(select))
+   }
+
+   fn create_radio(
+      &mut self,
+      tag: u32,
+      select: ui::Select,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Radio, Made::Radio(select))
+   }
+
+   fn update_radio(&mut self, node: Resource<Node>, select: ui::Select) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Radio(select))
+   }
+
+   fn create_checkbox(
+      &mut self,
+      tag: u32,
+      checkbox: ui::Checkbox,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Checkbox, Made::Checkbox(checkbox))
+   }
+
+   fn update_checkbox(
+      &mut self,
+      node: Resource<Node>,
+      checkbox: ui::Checkbox,
+   ) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Checkbox(checkbox))
+   }
+
+   fn create_badge(&mut self, tag: u32, badge: ui::Badge) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Badge, Made::Badge(badge))
+   }
+
+   fn update_badge(&mut self, node: Resource<Node>, badge: ui::Badge) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Badge(badge))
+   }
+
+   fn create_progress(
+      &mut self,
+      tag: u32,
+      progress: ui::Progress,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Progress, Made::Progress(progress))
+   }
+
+   fn update_progress(
+      &mut self,
+      node: Resource<Node>,
+      progress: ui::Progress,
+   ) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Progress(progress))
+   }
+
+   fn create_slider(
+      &mut self,
+      tag: u32,
+      slider: ui::Slider,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      check_slider(&slider)?;
+      self.create_control(tag, PageControl::Slider, Made::Slider(slider))
+   }
+
+   fn update_slider(
+      &mut self,
+      node: Resource<Node>,
+      slider: ui::Slider,
+   ) -> Result<(), ui::UiError> {
+      check_slider(&slider)?;
+      self.update_made(&node, Made::Slider(slider))
+   }
+
    fn set_code_highlight(&mut self, node: Resource<Node>, enabled: bool) -> Result<(), ui::UiError> {
       let tree = self.tree(&node)?;
       let mut data = lock(&tree);
-      if !matches!(&data.component, ui::Component::Text(text) if text.style == ui::TextStyle::Code) {
+      let code = |component: &ui::Component| {
+         matches!(component, ui::Component::Text(text) if text.style == ui::TextStyle::Code)
+      };
+      if !data.component().is_some_and(code) {
          return Err(ui::UiError::WrongKind);
       }
       data.highlight = enabled;
@@ -2291,6 +2502,15 @@ impl ui::Host for Guest {
       root: Resource<Node>,
    ) -> Result<Resource<Mounted>, ui::UiError> {
       self.show_page(title, &root, None)
+   }
+
+   fn open_dialog(
+      &mut self,
+      dialog: ui::Dialog,
+      root: Resource<Node>,
+      footer: Option<Resource<Node>>,
+   ) -> Result<Resource<Mounted>, ui::UiError> {
+      self.show_dialog(dialog, &root, footer.as_ref())
    }
 
    fn decorate(

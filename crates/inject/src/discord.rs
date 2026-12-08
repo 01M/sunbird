@@ -6,15 +6,12 @@
 //! install swaps in regardless of version or channel.
 
 use std::{
-   ffi::c_void,
    fs,
    io,
-   os::windows::ffi::OsStrExt as _,
    path::{
       Path,
       PathBuf,
    },
-   ptr,
 };
 
 /// Phoenix's executable names before `discord-packaging.json` named it.
@@ -26,6 +23,20 @@ const CLIENTS: [&str; 4] = [
    "DiscordCanary.exe",
    "DiscordPTB.exe",
 ];
+
+/// Whether `path` is Phoenix's executable in `app`, by any of its names.
+pub fn is_client(app: &Path, path: &Path) -> bool {
+   let named = path.file_name().is_some_and(|name| {
+      CLIENTS.iter().any(|client| name.eq_ignore_ascii_case(client))
+         || client(app)
+            .and_then(|exe| exe.file_name().map(|exe| exe.eq_ignore_ascii_case(name)))
+            .unwrap_or(false)
+   });
+   named
+      && path
+         .parent()
+         .is_some_and(|dir| dir.as_os_str().eq_ignore_ascii_case(app.as_os_str()))
+}
 
 /// Directory name for a developer-picked manifest build that bypasses the
 /// downgrade guard.
@@ -42,6 +53,53 @@ pub fn client(app: &Path) -> Option<PathBuf> {
          .filter(|exe| exe.is_file())
          .max_by_key(|exe| installed(exe))
    })
+}
+
+/// Phoenix's executable in `app`. Electron Discord shares its names, in
+/// `app-<version>` and as Squirrel's stub beside `Update.exe`, but keeps its
+/// media engine under `modules`, while every Phoenix build (2498 and
+/// 100825) has `discord_media.exe` beside the executable.
+pub fn phoenix(app: &Path) -> Option<PathBuf> {
+   let marked = app.join("discord_media.exe").is_file()
+      || app.join("discord-packaging.json").is_file();
+   if !marked || app.join("Update.exe").exists() {
+      return None;
+   }
+   client(app)
+}
+
+/// The folder holding Phoenix's executable in `dir`: its `app` for an install
+/// folder like the official installer's, else `dir` itself.
+pub fn app_in(dir: &Path) -> Option<PathBuf> {
+   let app = dir.join("app");
+   if phoenix(&app).is_some() {
+      Some(app)
+   } else {
+      phoenix(dir).map(|_| dir.to_owned())
+   }
+}
+
+/// Every Phoenix install directly under `local` or `local\Programs` (where
+/// `install-discord.sh` puts one), the official installer's first.
+pub fn installs(local: &Path) -> Vec<PathBuf> {
+   let mut found: Vec<PathBuf> = app_in(&local.join("DiscordPhoenix")).into_iter().collect();
+   for root in [local.to_owned(), local.join("Programs")] {
+      let Ok(entries) = fs::read_dir(&root) else { continue };
+      for entry in entries.flatten() {
+         if let Some(app) = app_in(&entry.path())
+            && !found.contains(&app)
+         {
+            found.push(app);
+         }
+      }
+   }
+   found
+}
+
+/// `exe`'s dotted version, for showing.
+pub fn version(exe: &Path) -> Option<String> {
+   let parts = installed(exe)?;
+   Some(parts.iter().map(ToString::to_string).collect::<Vec<_>>().join("."))
 }
 
 /// The executable `discord-packaging.json` names, when it is a file in `app`.
@@ -78,16 +136,7 @@ pub fn apply(home: &Path, app: &Path) -> misstep::Result<()> {
       let _ = fs::remove_file(dir.join(MANUAL_LABEL));
       return Ok(());
    }
-   let Ok(entries) = fs::read_dir(&dir) else {
-      return Ok(());
-   };
-   // Unpacking writes `<version>.partial`, which doesn't parse.
-   let newest = entries
-      .flatten()
-      .filter(|entry| entry.path().is_dir())
-      .filter_map(|entry| Some((parts(entry.file_name().to_str()?)?, entry.path())))
-      .max_by(|a, b| a.0.cmp(&b.0));
-   let Some((version, staged)) = newest else {
+   let Some((version, staged)) = newest_staged(&dir) else {
       return Ok(());
    };
    let old = client(app);
@@ -106,6 +155,34 @@ pub fn apply(home: &Path, app: &Path) -> misstep::Result<()> {
    }
    let _ = fs::remove_dir_all(&staged);
    Ok(())
+}
+
+/// The newest build staged in `dir` and its version. Unpacking writes
+/// `<version>.partial`, which doesn't parse.
+fn newest_staged(dir: &Path) -> Option<(Vec<u32>, PathBuf)> {
+   fs::read_dir(dir)
+      .ok()?
+      .flatten()
+      .filter(|entry| entry.path().is_dir())
+      .filter_map(|entry| Some((parts(entry.file_name().to_str()?)?, entry.path())))
+      .max_by(|a, b| a.0.cmp(&b.0))
+}
+
+/// The Discord build this start runs once [`apply`] is done: a newer staged
+/// build, else the installed one. `None` for a developer-picked `manual`
+/// build, or when neither version reads, which the newest loader gets.
+pub fn effective(home: &Path, app: &Path) -> Option<String> {
+   let dir = home.join("discord");
+   if dir.join(MANUAL).is_dir() {
+      return None;
+   }
+   let installed = client(app).and_then(|exe| installed(&exe));
+   let staged = newest_staged(&dir).map(|(version, _)| version);
+   let version = match (installed, staged) {
+      (Some(installed), Some(staged)) => installed.max(staged),
+      (installed, staged) => installed.or(staged)?,
+   };
+   Some(crate::version_info::display(&version))
 }
 
 fn swap(staged: &Path, app: &Path) -> misstep::Result<()> {
@@ -182,59 +259,9 @@ fn parts(version: &str) -> Option<Vec<u32>> {
    version.split('.').map(|part| part.parse().ok()).collect()
 }
 
-/// `exe`'s file version, from its version resource.
+/// `exe`'s version, from its version resource's `FileVersion` string.
 fn installed(exe: &Path) -> Option<Vec<u32>> {
-   #[link(name = "version")]
-   unsafe extern "system" {
-      fn GetFileVersionInfoSizeW(name: *const u16, handle: *mut u32) -> u32;
-      fn GetFileVersionInfoW(name: *const u16, handle: u32, len: u32, data: *mut c_void) -> i32;
-      fn VerQueryValueW(
-         block: *const c_void,
-         sub_block: *const u16,
-         buffer: *mut *mut c_void,
-         len: *mut u32,
-      ) -> i32;
-   }
-
-   let name = exe
-      .as_os_str()
-      .encode_wide()
-      .chain([0])
-      .collect::<Vec<u16>>();
-   let root = [u16::from(b'\\'), 0];
-   // SAFETY: `name` is a NUL-terminated path, and a null handle is allowed.
-   let size = unsafe { GetFileVersionInfoSizeW(name.as_ptr(), ptr::null_mut()) };
-   if size == 0 {
-      return None;
-   }
-   let mut data = vec![0u8; size as usize];
-   // SAFETY: `data` holds the `size` bytes the call may write.
-   if unsafe { GetFileVersionInfoW(name.as_ptr(), 0, size, data.as_mut_ptr().cast()) } == 0 {
-      return None;
-   }
-   let mut fixed = ptr::null_mut::<c_void>();
-   let mut len = 0u32;
-   // SAFETY: `data` is the block filled above, `root` a NUL-terminated `\`,
-   // and the out pointers are live locals.
-   if unsafe {
-      VerQueryValueW(
-         data.as_ptr().cast(),
-         root.as_ptr(),
-         &raw mut fixed,
-         &raw mut len,
-      )
-   } == 0
-      || fixed.is_null()
-      || len < 16
-   {
-      return None;
-   }
-   // SAFETY: `VS_FIXEDFILEINFO` starts with signature, struct version, then
-   // the file version's high and low words, all inside the `len` bytes that
-   // `VerQueryValueW` pointed into `data`.
-   let [signature, _, high, low] =
-      std::array::from_fn(|at| unsafe { fixed.cast::<u32>().add(at).read_unaligned() });
-   (signature == 0xFEEF_04BD).then(|| vec![high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF])
+   crate::version_info::of(exe)
 }
 
 #[cfg(test)]
@@ -245,7 +272,37 @@ mod tests {
    fn orders_versions() {
       assert!(parts("0.1.0.2383") < parts("0.1.0.2498"));
       assert!(parts("0.1.1.0") > parts("0.1.0.2498"));
+      assert!(parts("2.0.100825") > parts("0.1.0.2498"));
+      assert!(parts("2.0.131072") > parts("2.0.100825"));
       assert_eq!(parts("0.1.0.2498.partial"), None);
+   }
+
+   #[test]
+   fn finds_phoenix_installs_only() {
+      let local = std::env::temp_dir().join(format!("sunbird-installs-{}", std::process::id()));
+      let official = local.join(r"DiscordPhoenix\app");
+      let script = local.join(r"Programs\Discord Phoenix");
+      let squirrel = local.join("Discord");
+      let electron = squirrel.join("app-1.0.9200");
+      for dir in [&official, &script, &electron.join("resources")] {
+         fs::create_dir_all(dir).unwrap();
+      }
+      for exe in [
+         official.join("Discord.exe"),
+         official.join("discord_media.exe"),
+         script.join("DiscordDevelopment.exe"),
+         script.join("discord-packaging.json"),
+         squirrel.join("Discord.exe"),
+         squirrel.join("Update.exe"),
+         electron.join("Discord.exe"),
+         electron.join(r"resources\app.asar"),
+      ] {
+         fs::write(exe, "").unwrap();
+      }
+      assert_eq!(installs(&local), [official, script]);
+      assert_eq!(phoenix(&electron), None);
+      assert_eq!(phoenix(&squirrel), None);
+      fs::remove_dir_all(local).unwrap();
    }
 
    #[test]

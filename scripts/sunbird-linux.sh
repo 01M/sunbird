@@ -91,21 +91,68 @@ if [ -n "$discord" ] && [ ! -f "$discord" ]; then
    exit 1
 fi
 if [ -z "$discord" ]; then
-   # Package 2.0.2 renamed the executable.
-   discord=$({ command -v discord-phoenix || command -v DiscordDevelopment || true; } 2>/dev/null)
-fi
-if [ -z "$discord" ]; then
-   # The newest AppImage wins when an older download is still around.
-   discord=$(ls -t "$PWD"/*[Dd]iscord*.AppImage "$HOME"/Applications/*[Dd]iscord*.AppImage \
-      "$HOME"/AppImages/*[Dd]iscord*.AppImage "$HOME"/Downloads/*[Dd]iscord*.AppImage \
-      "$HOME"/Desktop/*[Dd]iscord*.AppImage \
-      2>/dev/null | head -n 1 || true)
+   # Every Discord Phoenix found, each once: on PATH (package 2.0.2 renamed the
+   # executable), in install-discord.sh's folder, then AppImages, newest first.
+   opt=$HOME/.local/opt/discord-phoenix/bin
+   found=$(
+      {
+         command -v discord-phoenix || true
+         command -v DiscordDevelopment || true
+         ls "$opt/discord-phoenix" "$opt/DiscordDevelopment" || true
+         ls -t "$PWD"/*[Dd]iscord*.AppImage "$HOME"/Applications/*[Dd]iscord*.AppImage \
+            "$HOME"/AppImages/*[Dd]iscord*.AppImage "$HOME"/Downloads/*[Dd]iscord*.AppImage \
+            "$HOME"/Desktop/*[Dd]iscord*.AppImage || true
+      } 2>/dev/null | while IFS= read -r path; do
+         [ ! -f "$path" ] || realpath "$path"
+      done | awk '!seen[$0]++'
+   )
+   count=$(printf '%s' "$found" | grep -c '' || true)
+   pick=1
+   # stdin is this script under `curl | sh`, so keys come from the terminal,
+   # as in install-discord.sh's menu. Without one, the first is taken.
+   if [ "$count" -gt 1 ] && true 2>/dev/null 3<>/dev/tty; then
+      exec 3<>/dev/tty
+      echo "Found $count Discord Phoenix installs (arrows to move, Enter to use one):"
+      tty_mode=$(stty -g <&3)
+      # Keys typed meanwhile are dropped instead of landing on the prompt.
+      restore() {
+         stty min 0 time 0 <&3
+         dd bs=4096 count=1 <&3 >/dev/null 2>&1
+         stty "$tty_mode" <&3
+         printf '\033[?25h' >&3
+      }
+      trap restore EXIT
+      trap 'exit 130' INT TERM
+      stty -icanon -echo min 1 <&3
+      esc=$(printf '\033')
+      printf '\033[?25l' >&3
+      while :; do
+         printf '%s\n' "$found" | awk -v c="$pick" '{
+            printf (NR == c ? "\033[1;36m> %s\033[0m" : "  %s"), $0; printf "\033[K\n"
+         }' >&3
+         key=$(dd bs=1 count=1 <&3 2>/dev/null)
+         case $key in
+            "$esc") key=$(dd bs=1 count=2 <&3 2>/dev/null) ;;
+         esac
+         case $key in
+            '') break ;;
+            '[A' | OA | k) [ "$pick" -gt 1 ] && pick=$((pick - 1)) || : ;;
+            '[B' | OB | j) [ "$pick" -lt "$count" ] && pick=$((pick + 1)) || : ;;
+            q) exit 1 ;;
+         esac
+         printf '\033[%dA' "$count" >&3
+      done
+      restore
+      trap - EXIT INT TERM
+      exec 3<&-
+   fi
+   discord=$(printf '%s\n' "$found" | sed -n "${pick}p")
 fi
 if [ -z "$discord" ]; then
    cat >&2 <<EOF
 Couldn't find Discord Phoenix. Looked for discord-phoenix and DiscordDevelopment
-on PATH and for a Discord AppImage in $PWD, ~/Applications, ~/AppImages,
-~/Downloads and ~/Desktop.
+on PATH and in ~/.local/opt/discord-phoenix, and for a Discord AppImage in $PWD,
+~/Applications, ~/AppImages, ~/Downloads and ~/Desktop.
 
 Download Discord Phoenix's AppImage, then run this again with its path:
   $script /path/to/discord-desktop.AppImage
@@ -121,13 +168,14 @@ echo "Using Discord Phoenix at $discord"
 machine=$(od -An -tx1 -j18 -N2 "$discord" 2>/dev/null | tr -d ' \n')
 [ "$(head -c 4 "$discord" 2>/dev/null | od -An -c | tr -d ' ')" = '177ELF' ] || machine=
 case ${machine:-$(uname -m)} in
-   3e00 | x86_64 | amd64) loader=libphoenix-linux-x86_64.so ;;
-   b700 | aarch64 | arm64) loader=libphoenix-linux-aarch64.so ;;
+   3e00 | x86_64 | amd64) platform=linux-x86_64 ;;
+   b700 | aarch64 | arm64) platform=linux-aarch64 ;;
    *)
       echo "Sunbird has Linux loaders for x86-64 and arm64 only, and $discord is neither." >&2
       exit 1
       ;;
 esac
+loader=libphoenix-$platform.so
 
 # NixOS has no /usr/lib for the AppImage's libraries (libxkbcommon and the
 # rest), so it only starts inside appimage-run's FHS environment. A wrapper
@@ -160,9 +208,28 @@ home=$(q "$home")
 site=$(q "$site")
 discord=$(q "$discord")
 loader=$(q "$loader")
+platform=$(q "$platform")
 fetch() { curl -fsSL --proto $proto --proto-redir =https "\$@" 2>/dev/null; }
 # CRC-32 as version.json lists it: gzip's trailer holds it, little-endian.
 crc32() { gzip -c <"\$1" | tail -c8 | od -An -N4 -tu4 | tr -d ' \\n'; }
+# "<release> <version> <crc>" of the loader version.json's discord_loaders
+# keeps for Discord build \$1 on platform \$2, the last release that ran on a
+# build the newest no longer does. The map comes last in version.json and
+# pretty-printed (web/tools/bundle-plugins.ts), one key per line.
+mapped() {
+   printf '%s\n' "\$manifest" | awk -v build="\"\$1\":" -v key="\"\$2\":" '
+      { line = \$0; gsub(/[ \t\r]/, "", line) }
+      !map { if (line == "\"discord_loaders\":{") { map = 1; depth = 1 }; next }
+      {
+         if (depth == 1 && index(line, build) == 1) entry = 1
+         if (entry && depth == 2 && index(line, "\"release\":\"") == 1) { release = substr(line, 12); sub(/".*/, "", release) }
+         if (entry && depth == 2 && index(line, "\"version\":\"") == 1) { version = substr(line, 12); sub(/".*/, "", version) }
+         if (entry && depth == 3 && index(line, key) == 1) { crc = substr(line, length(key) + 1); sub(/[^0-9].*/, "", crc) }
+         depth += gsub(/[{]/, "", line) - gsub(/[}]/, "", line)
+         if ((entry && depth == 1) || depth <= 0) exit
+      }
+      END { if (release != "" && version != "" && crc != "") print release, version, crc }'
+}
 # Sunbird's settings write this into the runtime's home; a loader that is
 # already here is kept when they turn updates off. --update always checks.
 conf="\${LIBDISCORD_DATA_DIR:-\${XDG_DATA_HOME:-\$HOME/.local/share}/discord-phoenix}/sunbird/launcher.conf"
@@ -214,12 +281,50 @@ if [ -n "\$crc" ] && [ "\${1:-}" != --update ] && [ -z "\${SUNBIRD_SELF_UPDATED:
    rm -f "\$tmp"
 fi
 unset SUNBIRD_SELF_UPDATED
+# The Discord build this start runs: one Sunbird's Updater tab staged, which
+# the swap below moves in, else the one install-discord.sh recorded, else the
+# one Sunbird last saw in this AppImage (its runtime keys that by the file's
+# size and time).
+root=\${discord%/bin/*}
+build=
+if [ "\$root" != "\$discord" ] && [ -f "\$root/.install-discord" ]; then
+   for staged in "\$root.update"/*/; do
+      staged=\${staged%/}
+      case \$staged in *.partial) continue ;; esac
+      if [ -f "\$staged/.install-discord" ] && [ -x "\$staged\${discord#"\$root"}" ]; then
+         build=\$(cat "\$staged/.install-discord")
+         break
+      fi
+   done
+   [ -n "\$build" ] || build=\$(cat "\$root/.install-discord" 2>/dev/null)
+else
+   seen=\$(cat "\${conf%/*}/discord-build" 2>/dev/null)
+   [ "\${seen%% *}" = "\$(stat -Lc '%s-%Y' "\$discord" 2>/dev/null)" ] && build=\${seen#* }
+fi
+case \$build in *[!0-9.]* | .* | *.) build= ;; esac
+# A build the newest loader no longer runs on gets the last one that did,
+# which the site keeps at its root for every channel.
+from=\$base/plugins/\$loader
+want=\$(printf '%s\\n' "\$manifest" | sed -n "s/.*\"\$loader\": *\([0-9]*\).*/\1/p")
+old=
+[ -n "\$build" ] && [ -n "\$version" ] && old=\$(mapped "\$build" "\$platform")
+case \$old in
+   v[0-9]*' '*' '[0-9]*)
+      release=\${old%% *} rest=\${old#* }
+      case \$release\${rest%% *} in
+         *[!A-Za-z0-9.-]*) ;;
+         *)
+            version=\${rest%% *} want=\${rest#* }
+            from=\$site/loaders/\$release/\$loader
+            ;;
+      esac
+      ;;
+esac
 if [ -n "\$version" ] && [ "\$version" != "\$(cat "\$home/version" 2>/dev/null)" ]; then
    # A captive portal's page would otherwise replace the loader, and ld.so
    # skips a preload it can't map, starting Discord without Sunbird.
-   want=\$(printf '%s\\n' "\$manifest" | sed -n "s/.*\"\$loader\": *\([0-9]*\).*/\1/p")
    tmp=\$(mktemp "\$home/libphoenix.so.XXXXXX")
-   if fetch --max-time 60 -o "\$tmp" "\$base/plugins/\$loader" &&
+   if fetch --max-time 60 -o "\$tmp" "\$from" &&
       [ -n "\$want" ] && [ "\$(crc32 "\$tmp")" = "\$want" ]; then
       mv "\$tmp" "\$home/libphoenix.so"
       echo "\$version" >"\$home/version"

@@ -290,9 +290,10 @@ fn explain(ix: &Index<'_>, addr: usize, base: usize) {
    }
 }
 
-/// A string only the desktop clients carry, which tells arm64 Desktop Phoenix
-/// on macOS and Linux from the arm64 mobile clients.
-const DESKTOP_GATE: &[u8] = b"DESKTOP_ACCESS_GATE_TITLE";
+/// A crate path only the desktop clients carry, which tells arm64 Desktop
+/// Phoenix from the arm64 mobile clients. Windows arm64 2.0.100901 dropped the
+/// access gate's title, which this test read before.
+const DESKTOP_GATE: &[u8] = b"discord_desktop_chat::";
 
 /// Runs every locator for `machine` and prints what each found.
 #[expect(clippy::too_many_lines, reason = "one report per locator")]

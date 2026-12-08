@@ -7,6 +7,10 @@ use std::sync::{
    Mutex,
    OnceLock,
    PoisonError,
+   atomic::{
+      AtomicU8,
+      Ordering,
+   },
 };
 
 use phoenix_sigs::locate::{
@@ -57,6 +61,59 @@ pub fn hide_gift(hide: bool) -> bool {
    }
    *hiders = next;
    true
+}
+
+/// DM sidebar rows `phoenix.ui.hide` takes by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+   Nitro,
+   Shop,
+   Quests,
+}
+
+impl Row {
+   const ALL: [Self; 3] = [Self::Nitro, Self::Shop, Self::Quests];
+
+   pub fn named(name: &str) -> Option<Self> {
+      match name {
+         "dm.nitro" => Some(Self::Nitro),
+         "dm.shop" => Some(Self::Shop),
+         "dm.quests" => Some(Self::Quests),
+         _ => None,
+      }
+   }
+
+   /// The `Div::id`s that draw the row.
+   const fn ids(self) -> &'static [&'static [u8]] {
+      match self {
+         Self::Nitro => &[b"dm-nitro-row"],
+         Self::Shop => &[b"dm-shop-row", b"dm-shop-row-item"],
+         Self::Quests => &[b"dm-quests"],
+      }
+   }
+
+   const fn bit(self) -> u8 {
+      1 << self as u8
+   }
+}
+
+/// The [`Row`]s plugins hold hidden, one bit each.
+static HIDDEN_ROWS: AtomicU8 = AtomicU8::new(0);
+
+/// Hides exactly `rows`, redrawing when that changes what shows.
+pub fn hide_rows(rows: impl Iterator<Item = Row>) {
+   let bits = rows.fold(0, |bits, row| bits | row.bit());
+   if HIDDEN_ROWS.swap(bits, Ordering::AcqRel) != bits {
+      crate::accessories::invalidate_discord_windows();
+   }
+}
+
+fn row_hidden(id: &[u8]) -> bool {
+   let bits = HIDDEN_ROWS.load(Ordering::Acquire);
+   bits != 0
+      && Row::ALL
+         .into_iter()
+         .any(|row| bits & row.bit() != 0 && row.ids().contains(&id))
 }
 
 #[cfg(any(x86_desktop, target_os = "macos"))]
@@ -132,9 +189,11 @@ pub mod buttons {
       pub id:    u64,
       pub label: String,
       /// The plugin's ARGB tint.
-      pub tint:  Option<u32>,
+      pub tint:       Option<u32>,
+      /// An ARGB box behind the icon, like the account row's muted mic.
+      pub background: Option<u32>,
       /// The SVG the plugin passed as its icon, registered for drawing.
-      pub icon:  Option<&'static str>,
+      pub icon:       Option<&'static str>,
    }
 
    /// Where a plugin button goes.
@@ -258,6 +317,7 @@ pub mod buttons {
    const ACCOUNT_ANCHOR: &[u8] = b"account-input-pair";
    /// The account row's buttons are 2rem boxes around 1.25rem icons.
    const ACCOUNT_PAD_REMS: f32 = 0.375;
+   const ACCOUNT_GAP_REMS: f32 = 0.5;
    /// The chat bar's icons sit 2.5rem apart, so they follow Discord's zoom:
    /// 1.25rem boxes with 1.25rem between ours, and less before the emoji
    /// button, whose element is wider than its icon.
@@ -297,27 +357,37 @@ pub mod buttons {
       id: *const u8,
       len: usize,
    ) -> *mut RawDiv {
+      const DISPLAY_NONE: u8 = 3;
       let orig = *ORIG_ID
          .get()
          .expect("the detour only runs once ORIG_ID is set");
       // SAFETY: forwards `Div::id`'s own arguments.
       let out = unsafe { orig(out, div, id, len) };
+      if out.is_null() || id.is_null() {
+         return out;
+      }
+      // SAFETY: the id, `len` bytes.
+      let id = unsafe { std::slice::from_raw_parts(id, len) };
+      if super::row_hidden(id) {
+         // SAFETY: `out` holds the div `Div::id` just returned.
+         style_div(unsafe { &mut *out }, |s| s.set(s.at.display, DISPLAY_NONE));
+      }
       let in_bar = IN_BAR.get();
       let in_panel = crate::user_panel::inside();
-      if (in_bar || in_panel) && !out.is_null() && !id.is_null() {
-         // SAFETY: the id, `len` bytes.
-         let id = unsafe { std::slice::from_raw_parts(id, len) };
-         #[cfg(any(x86_desktop, arm64_desktop))]
-         if in_bar && id == b"composer-field" {
-            super::input::FIELD_DRAWN.set(true);
-         }
-         if in_bar && id == ANCHOR {
-            let _ = panic::catch_unwind(AssertUnwindSafe(|| join(out)));
-         } else if in_panel && id == crate::user_panel::ANCHOR {
-            crate::user_panel::join(out);
-         } else if in_panel && id == ACCOUNT_ANCHOR {
-            let _ = panic::catch_unwind(AssertUnwindSafe(|| join_account(out)));
-         }
+      #[cfg(any(x86_desktop, arm64_desktop))]
+      if in_bar && id == b"composer-field" {
+         super::input::FIELD_DRAWN.set(true);
+      }
+      #[cfg(any(x86_desktop, target_os = "macos"))]
+      if in_bar && id == b"autocomplete-listbox" {
+         super::input::LIST_DRAWN.set(true);
+      }
+      if in_bar && id == ANCHOR {
+         let _ = panic::catch_unwind(AssertUnwindSafe(|| join(out)));
+      } else if in_panel && id == crate::user_panel::ANCHOR {
+         crate::user_panel::join(out);
+      } else if in_panel && id == ACCOUNT_ANCHOR {
+         let _ = panic::catch_unwind(AssertUnwindSafe(|| join_account(out)));
       }
       out
    }
@@ -374,6 +444,11 @@ pub mod buttons {
       let Some(mut ours) = h_row(0.0, false) else {
          return;
       };
+      // Apart from each other and from Mute, so a boxed button reads as its own.
+      style_div(&mut ours, |s| {
+         s.lengths(&s.at.gap, gpui_rems(ACCOUNT_GAP_REMS));
+         s.length(s.at.padding[1], gpui_rems(ACCOUNT_GAP_REMS));
+      });
       for button in buttons.iter() {
          if let Some(cell) = icon_button(button, ACCOUNT_PAD_REMS) {
             ours = push_cell(ours, cell, button, "sunbird-account");
@@ -508,6 +583,10 @@ pub mod buttons {
          if pad_rems > 0.0 {
             s.lengths(&s.at.padding, gpui_rems(pad_rems));
          }
+         if let Some(background) = button.background {
+            s.solid_background(gpui::argb_to_hsla(background));
+            s.lengths(&s.at.corner_radii, gpui_rems(0.5));
+         }
       });
       if let Some(mut icon) = button
          .icon
@@ -573,6 +652,8 @@ pub mod buttons {
       #[cfg(any(x86_desktop, arm64_desktop))]
       let previous_field = super::input::FIELD_DRAWN.replace(false);
       #[cfg(any(x86_desktop, target_os = "macos"))]
+      let previous_list = super::input::LIST_DRAWN.replace(false);
+      #[cfg(any(x86_desktop, target_os = "macos"))]
       // SAFETY: these are the original arguments in the slots checked by view_notify.
       let previous_view = unsafe { scope_view(a3, a4) };
       // SAFETY: forwards every argument to the render.
@@ -586,6 +667,8 @@ pub mod buttons {
          // Window and Context stay live until this detour returns.
          unsafe { super::input::apply(a0, a1, a3, a4) };
       }
+      #[cfg(any(x86_desktop, target_os = "macos"))]
+      super::input::LIST_DRAWN.set(previous_list);
       let _ = panic::catch_unwind(AssertUnwindSafe(|| decorate(&raw mut out)));
       out
    }

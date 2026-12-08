@@ -33,6 +33,7 @@ use crate::{
       StoreError,
    },
    update::{
+      LoaderUpdates,
       Slot,
       Update,
    },
@@ -64,6 +65,8 @@ pub enum IconSpec {
 pub struct ButtonSpec {
    pub label:    String,
    pub icon:     Option<IconSpec>,
+   /// `Danger` draws an icon button in the theme's danger color.
+   pub style:    ButtonStyle,
    /// Drawn in the accent tint, like a toggle that is on.
    pub active:   bool,
    pub disabled: bool,
@@ -134,6 +137,10 @@ pub enum Tweak {
    NoF1,
    /// Pressing a mention of a user Discord has not loaded fetches their profile.
    OpenUnloadedUsers,
+   /// Every reaction added goes out as a super reaction.
+   SuperReactions,
+   /// The compositor draws the window's titlebar and frame.
+   NativeTitlebar,
    NoHaptics,
    SpotifyKeepPlayingInVoice,
    SpotifyKeepActivityWhenIdle,
@@ -143,6 +150,11 @@ pub enum Tweak {
    WheelLineHeight,
    /// New and deleted messages appear and disappear without fading.
    NoAnimationMessageFade,
+   /// In a message box Enter starts a new line and Ctrl+Enter sends.
+   CtrlEnterSend,
+   /// A GIF chosen in the picker goes into the message box instead of being
+   /// sent.
+   GifPaste,
    /// The message hover bar shows this many quick reactions.
    QuickReactions(u8),
    /// Discord's own sounds play at this percentage of their volume.
@@ -171,12 +183,16 @@ impl FromStr for Tweak {
          "stay-after-forward" => Self::StayAfterForward,
          "no-f1" => Self::NoF1,
          "open-unloaded-users" => Self::OpenUnloadedUsers,
+         "super-reactions" => Self::SuperReactions,
+         "native-titlebar" => Self::NativeTitlebar,
          "no-haptics" => Self::NoHaptics,
          "spotify-keep-playing-in-voice" => Self::SpotifyKeepPlayingInVoice,
          "spotify-keep-activity-when-idle" => Self::SpotifyKeepActivityWhenIdle,
          "unlock-stream-quality" => Self::UnlockStreamQuality,
          "wheel-line-height" => Self::WheelLineHeight,
          "no-animation-message-fade" => Self::NoAnimationMessageFade,
+         "ctrl-enter-send" => Self::CtrlEnterSend,
+         "gif-paste" => Self::GifPaste,
          _ => {
             if let Some(percent) = name.strip_prefix(SOUND_VOLUME) {
                return percent.parse().map(Self::SoundVolume).map_err(drop);
@@ -286,8 +302,26 @@ pub struct WasmTab {
 /// A wasm plugin's page: its title and the node tree it built.
 #[derive(Clone, Debug)]
 pub struct PageSpec {
-   pub title: String,
-   pub root:  PageNode,
+   pub title:  String,
+   pub root:   PageNode,
+   /// Set when the plugin opened it as a dialog.
+   pub dialog: Option<DialogSpec>,
+}
+
+/// What makes a page a dialog.
+#[derive(Clone, Debug)]
+pub struct DialogSpec {
+   pub subtitle: Option<String>,
+   pub size:     DialogSize,
+   /// Its buttons go in the footer in place of Close.
+   pub footer:   Option<PageNode>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogSize {
+   Small,
+   Medium,
+   Large,
 }
 
 /// One node of a page. `key` names it in [`PageEvent`]s.
@@ -296,6 +330,13 @@ pub struct PageNode {
    pub key:      u32,
    pub kind:     PageKind,
    pub children: Vec<Self>,
+}
+
+/// One entry of a select.
+#[derive(Clone, Debug)]
+pub struct SelectEntry {
+   pub value: String,
+   pub label: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -395,6 +436,65 @@ pub enum PageKind {
       on:    bool,
    },
    Divider,
+   /// Picks report [`PageEvent::Typed`] with the entry's value.
+   Select {
+      entries:  Vec<SelectEntry>,
+      selected: Option<String>,
+   },
+   /// Discord's segmented control. Picks report [`PageEvent::Typed`] like a
+   /// select.
+   Segmented {
+      entries:  Vec<SelectEntry>,
+      selected: Option<String>,
+   },
+   /// Discord's progress bar, `value` from 0 to 1, `label` for screen readers.
+   Progress {
+      value: f32,
+      label: String,
+   },
+   /// Discord's slider over `min..=max` in `step`s, at `value`. A drag
+   /// reports [`PageEvent::Typed`] with the value as a decimal.
+   Slider {
+      min:   f32,
+      max:   f32,
+      step:  f32,
+      value: f32,
+      marks: Vec<SliderMark>,
+   },
+   /// A radio group. Picks report [`PageEvent::Typed`] like a select.
+   Radio {
+      entries:  Vec<SelectEntry>,
+      selected: Option<String>,
+   },
+   /// A checkbox and its label. Clicks report [`PageEvent::Toggled`].
+   Checkbox {
+      label:   String,
+      checked: bool,
+   },
+   /// Discord's text badge, filled with `color` (0xRRGGBB) or the theme's.
+   Badge {
+      text:  String,
+      color: Option<u32>,
+   },
+}
+
+/// A tick under a [`PageKind::Slider`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SliderMark {
+   pub value: f32,
+   pub label: Option<String>,
+}
+
+/// A page control only the client's own component draws, which a platform
+/// offers where it has that component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageControl {
+   Segmented,
+   Progress,
+   Slider,
+   Radio,
+   Checkbox,
+   Badge,
 }
 
 /// What the user did on a wasm plugin's page.
@@ -668,6 +768,9 @@ pub trait Platform: Sync {
    /// saved choices yet.
    fn started(&self, first_run: bool, plugins: &[String]);
 
+   /// A plugin was turned on or off, installed, or removed after the start.
+   fn plugins_changed(&self) {}
+
    /// Redraws the settings pages, after what they show changed.
    fn refresh(&self);
 
@@ -690,13 +793,19 @@ pub trait Platform: Sync {
    ) {
    }
 
-   /// Whether the site's loader updates this install, so site plugins wait
-   /// for it.
-   fn updates_loader(&self) -> bool {
-      false
+   /// The Discord build this runs in, as `web/discord.json` and the site's
+   /// `discord_loaders` name it, when the platform reads one.
+   fn discord_build(&self) -> Option<String> {
+      None
    }
 
-   /// How the user gets a newer loader when [`Self::updates_loader`] is false.
+   /// What replaces the running loader with the site's newer one.
+   fn loader_updates(&self) -> LoaderUpdates {
+      LoaderUpdates::ByHand
+   }
+
+   /// How the user gets a newer loader when [`Self::loader_updates`] is
+   /// [`LoaderUpdates::ByHand`].
    fn loader_update_hint(&self) -> &'static str {
       "restart Sunbird to update"
    }
@@ -877,6 +986,11 @@ pub trait Platform: Sync {
    /// frame callback instead of waiting for a timer.
    fn present_again(&self, _pace_with_display: bool) {}
 
+   /// What `native::backdrop` answers or a plugin's native consent may have
+   /// changed, so a theme counting on a background shader can show opaque
+   /// while none draws. Runs off Discord's UI and render threads.
+   fn backdrop_changed(&self) {}
+
    /// Shows a picker of `options`, or with `message` a dialog, and waits for
    /// the index picked, `None` when dismissed. Blocks, so call it off
    /// Discord's UI threads.
@@ -886,6 +1000,11 @@ pub trait Platform: Sync {
       _message: Option<&str>,
       _options: &[ChoiceSpec],
    ) -> Result<Option<u32>, UiRefusal> {
+      Err(UiRefusal::NotOnThisPlatform)
+   }
+
+   /// Whether pages can hold `control`, drawn by the client's own component.
+   fn page_control(&self, _control: PageControl) -> Result<(), UiRefusal> {
       Err(UiRefusal::NotOnThisPlatform)
    }
 
