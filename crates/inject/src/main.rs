@@ -810,6 +810,8 @@ mod windows {
          // the user deleted stays deleted until they run the installer again.
          let _ = crate::shortcuts::sync(local, &launcher, false);
       }
+      // Discord's own shortcuts start it at the access gate while this fails.
+      let _ = crate::shortcuts::route(local, &launcher);
       let dll = home.join("phoenix.dll");
       let auto = auto_update(local);
       let installed = fs::read_to_string(home.join("version.txt")).unwrap_or_default();

@@ -24,6 +24,20 @@ const CLIENTS: [&str; 4] = [
    "DiscordPTB.exe",
 ];
 
+/// Whether `path` is Phoenix's executable in `app`, by any of its names.
+pub fn is_client(app: &Path, path: &Path) -> bool {
+   let named = path.file_name().is_some_and(|name| {
+      CLIENTS.iter().any(|client| name.eq_ignore_ascii_case(client))
+         || client(app)
+            .and_then(|exe| exe.file_name().map(|exe| exe.eq_ignore_ascii_case(name)))
+            .unwrap_or(false)
+   });
+   named
+      && path
+         .parent()
+         .is_some_and(|dir| dir.as_os_str().eq_ignore_ascii_case(app.as_os_str()))
+}
+
 /// Directory name for a developer-picked manifest build that bypasses the
 /// downgrade guard.
 const MANUAL: &str = "manual";
