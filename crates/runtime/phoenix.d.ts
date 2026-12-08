@@ -1418,10 +1418,14 @@ declare namespace Phoenix {
 
   /// An SVG icon: its shape is filled with `color` (32-bit ARGB), whatever fills the source has.
   /// Android and iOS draw no SVG and show the image at `uri` (PNG, WebP or a `data:` URI) as it is,
-  /// so it carries its own color there. `frames` (up to 60) animates it in place of `svg`, each shown
+  /// so it carries its own color there. Desktop Phoenix shows a `uri` image in place of the SVG in
+  /// channel decorations and server tooltips, and keeps the SVG where the image cannot be drawn
+  /// there and everywhere else. `frames` (up to 60) animates it in place of `svg`, each shown
   /// for `frameMs` (default 100) in a loop: Desktop Phoenix plays them in channel decorations and
   /// shows whichever frame is due when it draws one elsewhere.
-  type RenderedIcon = { color?: number; uri?: string } & (
+  /// `radius` rounds a `uri` image's corners, in pixels (Desktop Phoenix only); half the icon's size
+  /// or more draws it round.
+  type RenderedIcon = { color?: number; uri?: string; radius?: number } & (
     | { svg: string }
     | { frames: string[]; frameMs?: number }
   );
@@ -1613,8 +1617,10 @@ declare namespace Phoenix {
     /// until `update(channelId)`.
     addChannelDecoration?(options: {
       priority?: number;
-      /// `"start"` (the default) draws before the name, `"end"` at the row's right end.
-      side?: "start" | "end";
+      /// `"start"` (the default) draws before the name, `"leading"` at the row's left edge before
+      /// the channel's type icon, and `"end"` at the row's right end. Builds where the type icon's
+      /// slot is not found draw `"leading"` like `"start"`.
+      side?: "start" | "leading" | "end";
       render(ctx: { channelId: string }): Rendered;
     }): Remover;
     /// Icons right after the author's name in message headers. Absent on runtimes from before it.

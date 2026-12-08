@@ -1908,6 +1908,12 @@ pub struct Icon {
    pub frames:   Arc<[&'static str]>,
    pub frame_ms: u32,
    pub color:    Option<u32>,
+   /// An image the plugin may load, drawn as it is in place of the frames
+   /// where [`inline_row`] can draw images.
+   pub uri:      Option<Arc<str>>,
+   /// The image's corner radius in pixels, at most half its size, which
+   /// draws it round.
+   pub radius:   u8,
 }
 
 impl Icon {
@@ -2311,30 +2317,38 @@ fn svg_icon(
 }
 
 /// `pieces` side by side in a row: each piece's icons when it has any and
-/// they can be drawn, else its text.
+/// they can be drawn, else its text. An icon's image is drawn in place of its
+/// SVG where the render's `App` is known ([`with_app`]) or not needed.
 fn inline_row(b: &Builder, pieces: &[Piece], font_px: f32) -> RawDiv {
    inline_row_weighted(b, pieces, font_px, None)
 }
 
 /// [`inline_row`] with its text at `weight`.
 fn inline_row_weighted(b: &Builder, pieces: &[Piece], font_px: f32, weight: Option<f32>) -> RawDiv {
+   let size = font_px + 3.0;
    let mut row = b.h_row(4.0, false);
    for piece in pieces {
       let hsla = piece.color.map_or_else(accessory_muted, argb_to_hsla);
       if let Some(svg) = SVG.get().filter(|_| !piece.icons.is_empty()) {
          let mut icons = b.h_row(2.0, false);
          for icon in &piece.icons {
-            if icon.frames.len() > 1 {
-               DREW_ANIMATED.set(true);
-            }
-            let mut icon = svg_icon(
-               b,
-               svg,
-               icon.path(),
-               gpui_px(font_px + 3.0),
-               icon.color.map_or(hsla, argb_to_hsla),
-            );
-            b.push_any(&mut icons, &mut icon);
+            let image = icon
+               .uri
+               .as_deref()
+               .and_then(|uri| image_any(uri, size, size, f32::from(icon.radius).min(size / 2.0)));
+            let mut element = image.unwrap_or_else(|| {
+               if icon.frames.len() > 1 {
+                  DREW_ANIMATED.set(true);
+               }
+               svg_icon(
+                  b,
+                  svg,
+                  icon.path(),
+                  gpui_px(size),
+                  icon.color.map_or(hsla, argb_to_hsla),
+               )
+            });
+            b.push_any(&mut icons, &mut element);
          }
          row = b.push_div(row, icons);
       } else if !piece.text.is_empty()

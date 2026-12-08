@@ -43,6 +43,7 @@ use crate::redraw::{self, Target};
 use crate::{
    accessories::{
       RenderedAccessory,
+      Side,
       render_now,
    },
    cache::{
@@ -92,12 +93,14 @@ impl Place {
       }
    }
 
-   /// The wasm decorations drawn here, and whether each goes at the row's end.
-   const fn wasm(self) -> &'static [(Decoration, bool)] {
+   /// The wasm decorations drawn here, and where in the row each goes.
+   const fn wasm(self) -> &'static [(Decoration, Side)] {
       match self {
-         Self::Members => &[(Decoration::MemberName, false)],
-         Self::Headers => &[(Decoration::AuthorName, false)],
-         Self::Channels => &[(Decoration::ChannelStart, false), (Decoration::ChannelEnd, true)],
+         Self::Members => &[(Decoration::MemberName, Side::Start)],
+         Self::Headers => &[(Decoration::AuthorName, Side::Start)],
+         Self::Channels => {
+            &[(Decoration::ChannelStart, Side::Start), (Decoration::ChannelEnd, Side::End)]
+         },
       }
    }
 
@@ -254,11 +257,11 @@ impl Decorations {
                            crate::js::ui::render_decorations(&engine, self.place, uid)
                         })
                      };
-                     for &(decoration, end) in self.place.wasm() {
+                     for &(decoration, side) in self.place.wasm() {
                         items.extend(
                            phoenix_runtime::wasm_decorate(decoration, uid)
                               .into_iter()
-                              .map(|rendered| RenderedAccessory::from_wasm(&rendered, end)),
+                              .map(|rendered| RenderedAccessory::from_wasm(&rendered, side)),
                         );
                      }
                      let drawn = !items.is_empty();

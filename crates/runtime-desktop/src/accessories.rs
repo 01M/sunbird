@@ -105,20 +105,33 @@ pub struct RenderedAccessory {
    /// Discord's own SVG icons with their colors, drawn in place of `text`
    /// where icons can be drawn.
    pub icons:    Vec<gpui::Icon>,
-   /// Drawn at the end of a channel row, from `side: "end"`.
-   pub end:      bool,
+   /// Where in a channel row it draws.
+   pub side:     Side,
+}
+
+/// Where a channel decoration draws in its row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+   /// Before the channel's name, the default.
+   #[default]
+   Start,
+   /// At the row's left edge, before the channel's type icon, from
+   /// `side: "leading"`.
+   Leading,
+   /// At the row's right end, from `side: "end"`.
+   End,
 }
 
 impl RenderedAccessory {
    /// What a wasm decorator drew, with its icons registered for drawing.
-   pub fn from_wasm(rendered: &Rendered, end: bool) -> Self {
+   pub fn from_wasm(rendered: &Rendered, side: Side) -> Self {
       Self {
          priority: rendered.priority,
          text: rendered.text(),
          color: rendered.color(),
          tint: rendered.tint,
          icons: rendered.icons().take(8).filter_map(icon_of).collect(),
-         end,
+         side,
       }
    }
 
@@ -151,10 +164,14 @@ fn icon_of(glyph: &Glyph) -> Option<gpui::Icon> {
       .map(|svg| crate::icons::register(svg))
       .collect::<Option<std::sync::Arc<[_]>>>()
       .filter(|frames| !frames.is_empty())?;
+   // A wasm glyph's `uri` stays undrawn: nothing here knows the plugin's
+   // permissions to check it against.
    Some(gpui::Icon {
       frames,
       frame_ms: glyph.frame_ms.clamp(16, 10_000),
       color: glyph.color,
+      uri: None,
+      radius: 0,
    })
 }
 
@@ -363,7 +380,7 @@ fn ensure_worker() -> &'static mpsc::Sender<u64> {
                      items.extend(
                         phoenix_runtime::wasm_decorate(decoration, mid)
                            .into_iter()
-                           .map(|rendered| RenderedAccessory::from_wasm(&rendered, false)),
+                           .map(|rendered| RenderedAccessory::from_wasm(&rendered, Side::Start)),
                      );
                   }
                   let non_empty = !items.is_empty();

@@ -1492,6 +1492,18 @@ pub const LOCATORS: &[Locator] = &[
          ))
       },
    },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "channel row start slot",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.isa != (crate::index::Isa::X86_64 { win64: true }) {
+            return Ok("unsupported desktop target".to_owned());
+         }
+         let start = channel::channel_row_start(ix)?;
+         Ok(format!("call {:#x}, slot +{:#x}", start.site, start.slot))
+      },
+   },
    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
    Locator {
       name:     "channel toolbar",

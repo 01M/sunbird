@@ -649,6 +649,18 @@ pub struct ChannelRow {
    /// Where the row keeps its `window` and `cx`, when its prologue spills
    /// them as decoded.
    pub args:    Option<RenderArgs>,
+   /// Where the row sets the item's start slot, which holds the channel's
+   /// type icon, when found. Win64 only.
+   pub start:   Option<StartSlot>,
+}
+
+/// The row's call to the `ListItem` setter that stores the start slot,
+/// `(sret, item, &element) -> ListItem` like the label's, after the label.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct StartSlot {
+   pub site: usize,
+   /// The slot's `AnyElement` in the list item the setter returns.
+   pub slot: usize,
 }
 
 /// Where the row's prologue spills `RenderOnce::render(self, window, cx)`'s
@@ -756,6 +768,7 @@ fn frame_row(ix: &Index<'_>, func: Func<'_>) -> Found<ChannelRow> {
       name: usize::try_from(name).map_err(|_| "the name sits below the frame")?,
       label,
       args: render_args(ix, &steps, call_at),
+      start: start_slot_call(ix, &steps, call_at, setter, label).ok(),
    })
 }
 
@@ -852,6 +865,7 @@ fn stack_row(ix: &Index<'_>, func: Func<'_>) -> Found<ChannelRow> {
       name: from_sp(name).ok_or("the name sits below the stack pointer")?,
       label,
       args,
+      start: None,
    })
 }
 
@@ -1099,6 +1113,20 @@ fn label_slot(ix: &Index<'_>, setter: usize) -> Option<usize> {
    if ix.isa != (Isa::X86_64 { win64: true }) {
       return item_field(ix, &func);
    }
+   win64_field(ix, &func).map(|setter| setter.field)
+}
+
+/// The field a Win64 `ListItem` setter stores in, and the function it drops
+/// the field's old value with where it calls one.
+struct SetterField {
+   field: usize,
+   drop:  Option<usize>,
+}
+
+/// A Win64 `ListItem` setter's field: a function that saves the item it
+/// gets, takes the address of one field of it, drops what the field held,
+/// and returns the `sret` it was handed.
+fn win64_field(ix: &Index<'_>, func: &Func<'_>) -> Option<SetterField> {
    let steps = func.steps();
    if !returns_sret(ix, &steps) {
       return None;
@@ -1121,13 +1149,14 @@ fn label_slot(ix: &Index<'_>, setter: usize) -> Option<usize> {
    let (base, offset) = one("saved list item", &saves).ok()?;
    let mut fields = steps
       .windows(2)
-      .filter_map(|pair| {
+      .enumerate()
+      .filter_map(|(at, pair)| {
          match (pair[0].op, pair[1].op) {
             (
                Op::Load {
                   reg,
                   base: from,
-                  offset: at,
+                  offset: slot,
                   size: 8,
                },
                Op::Offset {
@@ -1135,13 +1164,74 @@ fn label_slot(ix: &Index<'_>, setter: usize) -> Option<usize> {
                   offset: field,
                   ..
                },
-            ) if from == base && at == offset && field_of == reg => usize::try_from(field).ok(),
+            ) if from == base && slot == offset && field_of == reg => {
+               Some((at + 1, usize::try_from(field).ok()?))
+            },
             _ => None,
          }
       })
       .collect::<Vec<_>>();
-   fields.dedup();
-   one("list item label field", &fields).ok()
+   fields.dedup_by_key(|&mut (_, field)| field);
+   let (at, field) = one("list item field", &fields).ok()?;
+   let drop = steps[at + 1..].iter().find_map(|step| {
+      match step.op {
+         Op::Call(callee) => Some(callee),
+         _ => None,
+      }
+   });
+   Some(SetterField { field, drop })
+}
+
+/// The Win64 channel row's start slot, or why it is not found, which
+/// [`channel_row`] leaves out of its result: the row works without it.
+pub fn channel_row_start(ix: &Index<'_>) -> Found<StartSlot> {
+   let row = channel_row(ix)?;
+   let steps = ix.func(row.func)?.steps();
+   let label_at = steps
+      .iter()
+      .position(|step| step.at == row.site)
+      .ok_or("the label call is not in the row")?;
+   start_slot_call(ix, &steps, label_at, row.setter, row.label)
+}
+
+/// The row's one call after the label's at `label_at` to a `ListItem` setter
+/// that stores an element like the label's, by dropping its field's old value
+/// with the function the label setter uses, into another field: the start
+/// slot holding the channel's type icon. Its site and the field.
+fn start_slot_call(
+   ix: &Index<'_>,
+   steps: &[Step],
+   label_at: usize,
+   label_setter: usize,
+   label: usize,
+) -> Found<StartSlot> {
+   let func = ix.func(label_setter)?;
+   let element_drop = win64_field(ix, &func)
+      .and_then(|setter| setter.drop)
+      .ok_or("the label setter's drop is not found")?;
+   let calls = steps[label_at + 1..]
+      .iter()
+      .filter_map(|step| {
+         let Op::Call(callee) = step.op else {
+            return None;
+         };
+         let func = ix.func(callee).ok()?;
+         if func.size() > MAX_LABEL_SETTER {
+            return None;
+         }
+         let setter = win64_field(ix, &func)?;
+         (setter.drop == Some(element_drop) && setter.field != label)
+            .then_some((*step, setter.field))
+      })
+      .collect::<Vec<_>>();
+   let (call, slot) = one("channel row start slot setter call", &calls)?;
+   if !rows::hookable(ix, &call) {
+      return Err(format!("the start slot call at {:#x} cannot be hooked", call.at));
+   }
+   Ok(StartSlot {
+      site: call.at,
+      slot,
+   })
 }
 
 /// Whether the one `ret` in `steps` returns the `sret` the function got,
