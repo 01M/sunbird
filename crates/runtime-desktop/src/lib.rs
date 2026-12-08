@@ -1309,8 +1309,6 @@ impl Platform for Desktop {
             phoenix_ui_desktop::notify("Sunbird ready", Some(&ready_body));
          }
       }
-      #[cfg(any(windows, target_os = "linux"))]
-      discord_prompt::install();
       std::thread::spawn(discord_version::check);
       match phoenix_ui_desktop::claim_links() {
          Ok(()) | Err(phoenix_ui_desktop::Error::Unsupported) => {},
