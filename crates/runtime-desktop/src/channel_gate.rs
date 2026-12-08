@@ -39,8 +39,11 @@ use crate::{
 
 /// The tag of the switch's OS notification, whose presses
 /// `discord_prompt` routes here.
+#[cfg(any(windows, target_os = "linux"))]
 pub const TAG: &str = "channel-gate";
+#[cfg(any(windows, target_os = "linux"))]
 const DOWNLOAD: &str = "download";
+#[cfg(any(windows, target_os = "linux"))]
 const CANCEL: &str = "cancel";
 /// In Sunbird's home, the last prerelease pin a start asked to download.
 /// Apart from `discord_prompt`'s record, so a stable offer never hides it.
@@ -63,6 +66,10 @@ pub enum Updater {
    Sunbird,
    /// Linux outside such a folder, like an `AppImage`, which can't be
    /// replaced in place.
+   #[cfg_attr(
+      not(any(windows, target_os = "linux", test)),
+      expect(dead_code, reason = "only Windows and Linux stage Discord builds")
+   )]
    Unmanaged,
    /// Discord's own updater (macOS).
    #[cfg_attr(
@@ -174,34 +181,38 @@ fn update_first(updater: Updater, version: &str) -> String {
    }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 fn updater() -> Updater {
-   #[cfg(any(windows, target_os = "linux"))]
-   let updater = if crate::discord_update::can_download() {
+   if crate::discord_update::can_download() {
       Updater::Sunbird
    } else {
       Updater::Unmanaged
-   };
-   #[cfg(not(any(windows, target_os = "linux")))]
-   let updater = Updater::Discord;
-   updater
+   }
 }
 
+#[cfg(not(any(windows, target_os = "linux")))]
+const fn updater() -> Updater {
+   Updater::Discord
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 fn is_staged(version: &str) -> bool {
-   #[cfg(any(windows, target_os = "linux"))]
-   let staged = crate::discord_update::is_staged(version);
-   #[cfg(not(any(windows, target_os = "linux")))]
-   let staged = {
-      let _ = version;
-      false
-   };
-   staged
+   crate::discord_update::is_staged(version)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+const fn is_staged(_version: &str) -> bool {
+   false
 }
 
 /// Removes a staged build the channel switched away from needed.
+#[cfg(any(windows, target_os = "linux"))]
 fn discard_staged() {
-   #[cfg(any(windows, target_os = "linux"))]
    crate::discord_update::discard_staged();
 }
+
+#[cfg(not(any(windows, target_os = "linux")))]
+const fn discard_staged() {}
 
 /// Where the switch is, for the Updater tab.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -213,6 +224,10 @@ pub enum Gate {
    /// Prerelease needs this build: Download or Cancel.
    Offer(Pin),
    /// Downloading it, as `discord_update`'s state shows.
+   #[cfg_attr(
+      not(any(windows, target_os = "linux")),
+      expect(dead_code, reason = "only Windows and Linux stage Discord builds")
+   )]
    Staging(Pin),
    /// The switch didn't happen, and why.
    Refused(String),
@@ -393,10 +408,10 @@ fn ask_download(title: &str, body: &str) {
 const fn ask_download(_title: &str, _body: &str) {}
 
 /// A press on the switch's OS notification.
+#[cfg(any(windows, target_os = "linux"))]
 pub fn pressed(button: &str) {
    match button {
       DOWNLOAD => {
-         #[cfg(any(windows, target_os = "linux"))]
          if matches!(gate(), Gate::Offer(_)) {
             crate::discord_prompt::follow();
          }
@@ -445,6 +460,7 @@ pub fn cancel() {
 
 /// How the download for a switch to `channel` ended. Runs on its thread,
 /// before `discord_update` shows the outcome.
+#[cfg(any(windows, target_os = "linux"))]
 pub fn staged(channel: Channel, version: &str, result: &Result<(), String>, canceled: bool) {
    let generation = lock().0;
    let gate = match result {
@@ -663,10 +679,13 @@ fn download_for_start(pin: Pin) {
 #[cfg(not(any(windows, target_os = "linux")))]
 fn download_for_start(_pin: Pin) {}
 
+#[cfg(any(windows, target_os = "linux"))]
 fn restart_for_discord() {
-   #[cfg(any(windows, target_os = "linux"))]
    crate::discord_update::restart();
 }
+
+#[cfg(not(any(windows, target_os = "linux")))]
+const fn restart_for_discord() {}
 
 /// Saves stable from a start's banner, and offers the restart that puts
 /// the stable loader back.
