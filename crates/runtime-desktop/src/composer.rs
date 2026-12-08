@@ -378,6 +378,10 @@ pub mod buttons {
       if in_bar && id == b"composer-field" {
          super::input::FIELD_DRAWN.set(true);
       }
+      #[cfg(any(x86_desktop, target_os = "macos"))]
+      if in_bar && id == b"autocomplete-listbox" {
+         super::input::LIST_DRAWN.set(true);
+      }
       if in_bar && id == ANCHOR {
          let _ = panic::catch_unwind(AssertUnwindSafe(|| join(out)));
       } else if in_panel && id == crate::user_panel::ANCHOR {
@@ -648,6 +652,8 @@ pub mod buttons {
       #[cfg(any(x86_desktop, arm64_desktop))]
       let previous_field = super::input::FIELD_DRAWN.replace(false);
       #[cfg(any(x86_desktop, target_os = "macos"))]
+      let previous_list = super::input::LIST_DRAWN.replace(false);
+      #[cfg(any(x86_desktop, target_os = "macos"))]
       // SAFETY: these are the original arguments in the slots checked by view_notify.
       let previous_view = unsafe { scope_view(a3, a4) };
       // SAFETY: forwards every argument to the render.
@@ -661,6 +667,8 @@ pub mod buttons {
          // Window and Context stay live until this detour returns.
          unsafe { super::input::apply(a0, a1, a3, a4) };
       }
+      #[cfg(any(x86_desktop, target_os = "macos"))]
+      super::input::LIST_DRAWN.set(previous_list);
       let _ = panic::catch_unwind(AssertUnwindSafe(|| decorate(&raw mut out)));
       out
    }

@@ -568,6 +568,12 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "rich text focus",
+      families: DESKTOP,
+      run:      |ix| gpui::composer_input::focus(ix).map(|found| format!("{found:x?}")),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "message header",
       families: DESKTOP,
       run:      |ix| header::message_header(ix).map(|found| format!("{found:x?}")),

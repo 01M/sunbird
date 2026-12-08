@@ -121,6 +121,97 @@ fn active_window(ix: &Index<'_>) -> Found<usize> {
    unique(offsets, "rich-text window activation cell")
 }
 
+/// Where Discord's rich-text editors keep their focus and entity, for telling
+/// a focused message box from other inputs while a key is dispatched.
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+pub struct RichTextFocus {
+   /// The caret's focus observer, `fn(&Captures, &mut RichTextState, ..)`,
+   /// which runs on every focus change of its editor.
+   pub observer: usize,
+   /// Where the observer's captures hold `&WeakEntity<RichTextState>`, whose
+   /// entity id opens the struct as it opens an `Entity`.
+   pub entity:   usize,
+   /// `RichTextState`'s `FocusHandle`, which opens with its 8-byte `FocusId`.
+   pub handle:   usize,
+   /// `Window`'s focused `FocusId`, which reads 0 while nothing has focus.
+   pub focused:  usize,
+}
+
+/// The caret observer clones its editor's `WeakEntity`, then tests
+/// `FocusHandle::is_focused(&state.handle, window)`, which compares the
+/// handle's id with the window's.
+pub fn focus(ix: &Index<'_>) -> Found<RichTextFocus> {
+   let observer = ix
+      .literal(b"caret focus state changed")
+      .one("rich-text caret focus change")?;
+   let window = parameter(ix, 0).field(0, 8).field(0, 8);
+   let mut clones = Vec::new();
+   let mut tests = Vec::new();
+   trace(ix, &steps(ix, &observer), |step, regs| {
+      let Op::Call(target) = step.op else { return };
+      if argument(ix, regs, 1) == window
+         && let Expr::Offset(state, handle) = argument(ix, regs, 0)
+         && *state == parameter(ix, 1)
+         && let Ok(handle) = usize::try_from(handle)
+      {
+         tests.push((handle, target));
+      } else {
+         // arm64 returns the clone through x8, so its source comes first.
+         for source in [0, 1] {
+            if let Expr::Field(captures, entity, 8) = argument(ix, regs, source)
+               && *captures == parameter(ix, 0)
+               && entity > 0
+               && let Ok(entity) = usize::try_from(entity)
+            {
+               clones.push((entity, target, usize::from(source)));
+            }
+         }
+      }
+   });
+   let (handle, test) = unique(tests, "rich-text focus test")?;
+   let (entity, clone, source) = clones
+      .first()
+      .copied()
+      .ok_or("rich-text weak entity clone")?;
+   if !loads(ix, clone, source, 8) {
+      return Err("the weak entity's id no longer opens it".into());
+   }
+   let mut focused = None;
+   trace(ix, &steps(ix, &ix.func(test)?), |step, regs| {
+      if focused.is_none()
+         && let Op::Load {
+            base,
+            offset,
+            size: 4,
+            ..
+         } = step.op
+         && regs.get(base) == parameter(ix, 1)
+      {
+         focused = usize::try_from(offset).ok();
+      }
+   });
+   Ok(RichTextFocus {
+      observer: observer.start,
+      entity,
+      handle,
+      focused: focused.ok_or("window focus read")?,
+   })
+}
+
+/// Whether `func` reads the word at `offset` of its argument `source`, where
+/// a `WeakEntity` clone finds the `Weak` it counts.
+fn loads(ix: &Index<'_>, func: usize, source: usize, offset: isize) -> bool {
+   let Ok(func) = ix.func(func) else {
+      return false;
+   };
+   let mut found = false;
+   trace(ix, &steps(ix, &func), |step, regs| {
+      found |= matches!(step.op, Op::Load { base, offset: at, size: 8, .. }
+         if at == offset && regs.get(base) == parameter(ix, source));
+   });
+   found
+}
+
 fn parameter(ix: &Index<'_>, n: usize) -> Expr {
    ix.isa.arg(n).map_or(Expr::Unknown, Expr::Arg)
 }

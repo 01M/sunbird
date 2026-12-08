@@ -293,7 +293,8 @@ impl Platform for Mobile {
          | Tweak::SpotifyKeepActivityWhenIdle
          | Tweak::UnlockStreamQuality
          | Tweak::WheelLineHeight
-         | Tweak::NoAnimationMessageFade => Err(UiRefusal::NotOnThisPlatform),
+         | Tweak::NoAnimationMessageFade
+         | Tweak::CtrlEnterSend => Err(UiRefusal::NotOnThisPlatform),
       }
    }
 

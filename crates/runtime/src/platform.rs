@@ -146,6 +146,8 @@ pub enum Tweak {
    WheelLineHeight,
    /// New and deleted messages appear and disappear without fading.
    NoAnimationMessageFade,
+   /// In a message box Enter starts a new line and Ctrl+Enter sends.
+   CtrlEnterSend,
    /// The message hover bar shows this many quick reactions.
    QuickReactions(u8),
    /// Discord's own sounds play at this percentage of their volume.
@@ -180,6 +182,7 @@ impl FromStr for Tweak {
          "unlock-stream-quality" => Self::UnlockStreamQuality,
          "wheel-line-height" => Self::WheelLineHeight,
          "no-animation-message-fade" => Self::NoAnimationMessageFade,
+         "ctrl-enter-send" => Self::CtrlEnterSend,
          _ => {
             if let Some(percent) = name.strip_prefix(SOUND_VOLUME) {
                return percent.parse().map(Self::SoundVolume).map_err(drop);
