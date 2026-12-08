@@ -107,6 +107,9 @@ pub struct RenderedAccessory {
    pub icons:    Vec<gpui::Icon>,
    /// Where in a channel row it draws.
    pub side:     Side,
+   /// From a `message-header` decorator: drawn after the author's name where
+   /// the message has a header, under its content where it has none.
+   pub header:   bool,
 }
 
 /// Where a channel decoration draws in its row.
@@ -132,6 +135,7 @@ impl RenderedAccessory {
          tint: rendered.tint,
          icons: rendered.icons().take(8).filter_map(icon_of).collect(),
          side,
+         header: false,
       }
    }
 
@@ -375,13 +379,15 @@ fn ensure_worker() -> &'static mpsc::Sender<u64> {
                         crate::js::ui::render_accessories(&engine, mid, revision)
                      })
                   };
-                  // Desktop draws header accessories under the content, like JS ones.
                   for decoration in [Decoration::MessageContent, Decoration::MessageHeader] {
-                     items.extend(
-                        phoenix_runtime::wasm_decorate(decoration, mid)
-                           .into_iter()
-                           .map(|rendered| RenderedAccessory::from_wasm(&rendered, Side::Start)),
-                     );
+                     items.extend(phoenix_runtime::wasm_decorate(decoration, mid).into_iter().map(
+                        |rendered| {
+                           RenderedAccessory {
+                              header: decoration == Decoration::MessageHeader,
+                              ..RenderedAccessory::from_wasm(&rendered, Side::Start)
+                           }
+                        },
+                     ));
                   }
                   let non_empty = !items.is_empty();
                   if complete(mid, items, revision) {
@@ -398,11 +404,17 @@ fn ensure_worker() -> &'static mpsc::Sender<u64> {
 }
 
 fn lookup_cached(message_id: u64, render: RenderContext) -> Option<Vec<RenderedAccessory>> {
-   let cached = || match CACHE.read().ok()?.get(message_id)? {
-      CacheEntry::Ready(items) | CacheEntry::Partial(items) if !items.is_empty() => {
-         Some(items.clone())
-      },
-      _ => None,
+   let in_header = crate::headers::has_header(message_id);
+   let cached = || {
+      let items = match CACHE.read().ok()?.get(message_id)? {
+         CacheEntry::Ready(items) | CacheEntry::Partial(items) => items
+            .iter()
+            .filter(|item| !(in_header && item.header))
+            .cloned()
+            .collect::<Vec<_>>(),
+         CacheEntry::Pending => return None,
+      };
+      (!items.is_empty()).then_some(items)
    };
    if CACHE.read().is_ok_and(|map| map.contains_key(message_id)) {
       return cached();
@@ -453,6 +465,16 @@ pub fn render_now<T>(slow: &AtomicBool, render: impl FnOnce(&Engine) -> T) -> Op
 /// What one inline render may cost Discord's frame before renders move to
 /// workers.
 const INLINE_BUDGET: Duration = Duration::from_millis(2);
+
+/// What `message-header` decorators drew for `message_id`, for its header.
+pub fn header_items(message_id: u64) -> Vec<RenderedAccessory> {
+   match CACHE.read().ok().as_deref().and_then(|map| map.get(message_id)) {
+      Some(CacheEntry::Ready(items) | CacheEntry::Partial(items)) => {
+         items.iter().filter(|item| item.header).cloned().collect()
+      },
+      _ => Vec::new(),
+   }
+}
 
 /// Fast read-only tint lookup for the body and header detours (called inside
 /// `MessageRow::render`). Cache misses are queued right afterward by
@@ -791,17 +813,21 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
    };
 
    let tint = items.iter().rev().find_map(|item| item.tint);
-   let lines = items
+   // A message without a header draws its `message-header` pieces as one row,
+   // icons included, under the content.
+   let (header, rest): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| item.header);
+   let header = header.iter().map(RenderedAccessory::piece).collect::<Vec<_>>();
+   let lines = rest
       .into_iter()
       .filter(|item| !item.text.is_empty())
       .map(|item| (item.text, item.color))
       .collect::<Vec<_>>();
-   if lines.is_empty() && tint.is_none() {
+   if lines.is_empty() && header.is_empty() && tint.is_none() {
       return;
    }
 
    let _ = std::panic::catch_unwind(|| {
-      gpui::wrap_with_accessories(sret, &lines, tint);
+      gpui::wrap_with_accessories(sret, &header, &lines, tint);
    });
 }
 

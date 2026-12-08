@@ -207,6 +207,7 @@ fn parse_rendered(
          tint: None,
          icons: Vec::new(),
          side: Side::Start,
+         header: false,
       });
    }
    if let Some(obj) = value.as_object() {
@@ -236,6 +237,7 @@ fn parse_rendered(
          tint,
          icons,
          side: Side::Start,
+         header: false,
       });
    }
    None

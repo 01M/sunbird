@@ -1820,6 +1820,7 @@ pub fn supports_accessories() -> bool {
 /// accessory lines underneath and an optional tinted left accent bar.
 pub fn wrap_with_accessories(
    sret: *mut RawAnyElement,
+   header: &[Piece],
    lines: &[(String, Option<u32>)],
    tint: Option<u32>,
 ) -> bool {
@@ -1860,7 +1861,7 @@ pub fn wrap_with_accessories(
       return false;
    }
 
-   if !lines.is_empty() {
+   if !header.is_empty() || !lines.is_empty() {
       let mut acc_box = b.v_stack(2.0);
       // Indent accessories under the message text column.
       b.style_div(&mut acc_box, |s| {
@@ -1869,6 +1870,9 @@ pub fn wrap_with_accessories(
          s.length(bottom, gpui_px(4.0));
          s.length(left, gpui_px(72.0));
       });
+      if !header.is_empty() {
+         acc_box = b.push_div(acc_box, inline_row(&b, header, 12.0));
+      }
       for (text, color) in lines {
          let hsla = color.map_or(muted, argb_to_hsla);
          for subline in text.lines() {
