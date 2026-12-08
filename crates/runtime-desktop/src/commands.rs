@@ -311,8 +311,8 @@ impl Answer {
    /// Tells the client the app took the interaction, and removes its pending
    /// row: Phoenix keys that row by the nonce and keeps it after
    /// `INTERACTION_SUCCESS`, "thinking" until the app's message arrives, and a
-   /// plugin command answers with none. The removal goes to Phoenix alone,
-   /// ahead of the events, so plugins never see a deleted message.
+   /// plugin command answers with none. The removal goes to Phoenix alone, so
+   /// plugins never see a deleted message.
    pub fn deliver(self) {
       const DISCORD_EPOCH_MS: u128 = 1_420_070_400_000;
 
