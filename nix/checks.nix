@@ -1,4 +1,3 @@
-# The gate of ci.yml, minus iOS and the WIT check, which needs the target branch's wit/.
 {
   pkgs,
   crane,
