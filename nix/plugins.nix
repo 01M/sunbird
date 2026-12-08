@@ -25,7 +25,7 @@ let
     name = "plugin-rust-std-deps";
     src = fenix.latest.rust-src;
     cargoRoot = "lib/rustlib/src/rust/library";
-    hash = "sha256-/GgvEULBTkb/mznbBJ/dF9WRHDh9wBoM5/rwtoFSbXw=";
+    hash = "sha256-l2p6tJTG+SWjn8Aw5WA6jKKWT/FKIAVPW2+K1f4OU0g=";
   };
 in
 stdenv.mkDerivation {
