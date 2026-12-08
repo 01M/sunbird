@@ -288,6 +288,7 @@ impl Platform for Mobile {
          | Tweak::StayAfterForward
          | Tweak::NoF1
          | Tweak::SuperReactions
+         | Tweak::NativeTitlebar
          | Tweak::QuickReactions(_)
          | Tweak::SoundVolume(_)
          | Tweak::SpotifyKeepPlayingInVoice

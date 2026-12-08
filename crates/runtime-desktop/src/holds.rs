@@ -57,6 +57,7 @@ pub enum Hold {
    NoF1,
    Spotify(Tweak),
    WheelLineHeight,
+   NativeTitlebar,
    NoMessageFade,
    CtrlEnterSend,
    GifPaste,
@@ -82,6 +83,10 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
       Hold::WheelLineHeight => wheel::acquire(),
       #[cfg(not(all(target_os = "linux", x86_desktop)))]
       Hold::WheelLineHeight => false,
+      #[cfg(target_os = "linux")]
+      Hold::NativeTitlebar => crate::titlebar::ready(),
+      #[cfg(not(target_os = "linux"))]
+      Hold::NativeTitlebar => false,
       #[cfg(x86_desktop)]
       Hold::NoMessageFade => crate::message_fade::ready(),
       #[cfg(not(x86_desktop))]
@@ -166,6 +171,7 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
          Hold::AvatarViewer
          | Hold::FavoriteMedia
          | Hold::NoMessageFade
+         | Hold::NativeTitlebar
          | Hold::CtrlEnterSend
          | Hold::GifPaste
          | Hold::StreamQuality
@@ -206,6 +212,8 @@ fn apply(held: &[Held]) {
    avatar_viewer::unlock(held.iter().any(|entry| entry.hold == Hold::AvatarViewer));
    #[cfg(x86_desktop)]
    crate::favorite_media::enable(held.iter().any(|entry| entry.hold == Hold::FavoriteMedia));
+   #[cfg(target_os = "linux")]
+   crate::titlebar::enable(held.iter().any(|entry| entry.hold == Hold::NativeTitlebar));
    #[cfg(x86_desktop)]
    crate::message_fade::enable(held.iter().any(|entry| entry.hold == Hold::NoMessageFade));
    #[cfg(any(x86_desktop, target_os = "macos"))]

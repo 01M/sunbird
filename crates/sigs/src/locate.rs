@@ -97,6 +97,8 @@ pub mod video;
 #[cfg(desktop_locators)]
 pub mod views;
 #[cfg(desktop_locators)]
+pub mod titlebar;
+#[cfg(desktop_locators)]
 pub mod wheel;
 
 #[cfg(desktop_locators)]
@@ -891,6 +893,22 @@ pub const LOCATORS: &[Locator] = &[
          } else {
             wheel::wheel(ix).map(|found| format!("{found:x?}"))
          }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "window decorations",
+      families: DESKTOP,
+      run:      |ix| {
+         if ix.image.format != phoenix_hook::image::Format::Elf {
+            return Ok(titlebar::LINUX_ONLY.to_owned());
+         }
+         let found = titlebar::decorations(ix)?;
+         Ok(format!(
+            "wayland {}, x11 {}",
+            hookable(ix, found.wayland)?,
+            hookable(ix, found.x11)?
+         ))
       },
    },
    #[cfg(desktop_locators)]

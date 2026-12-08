@@ -121,6 +121,9 @@ names! {
       /// Wheel scrolling in the message and DM lists goes as far per line as in Settings,
       /// following Discord's zoom. Linux only.
       WheelLineHeight = "wheel-line-height",
+      /// The compositor draws the window's titlebar and frame, and Discord drops its own window
+      /// buttons. Applies to windows opened after it is taken, so from the next start. Linux only.
+      NativeTitlebar = "native-titlebar",
       /// New and deleted messages appear and disappear without fading.
       /// x86-64 only.
       NoAnimationMessageFade = "no-animation-message-fade",

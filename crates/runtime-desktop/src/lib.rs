@@ -86,6 +86,8 @@ mod staff;
 mod sticker;
 mod stream;
 mod super_reactions;
+#[cfg(target_os = "linux")]
+mod titlebar;
 mod toolbar;
 mod user_link;
 mod user_panel;
@@ -463,6 +465,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("user_link", || user_link::install(&ix));
    feature("reactions", || reactions::install(&ix));
    feature("super_reactions", || super_reactions::install(&image, &ix));
+   #[cfg(target_os = "linux")]
+   feature("titlebar", || titlebar::install(&image, &ix));
    feature("toolbar", || toolbar::install(&image, &ix));
    feature("badges", || badges::install(&image, &ix));
    feature("emoji", || emoji::install(&image, &ix));
@@ -976,6 +980,7 @@ impl Platform for Desktop {
          Tweak::WheelLineHeight if cfg!(all(target_os = "linux", x86_desktop)) => {
             Hold::WheelLineHeight
          },
+         Tweak::NativeTitlebar if cfg!(target_os = "linux") => Hold::NativeTitlebar,
          Tweak::NoAnimationMessageFade if cfg!(x86_desktop) => Hold::NoMessageFade,
          Tweak::CtrlEnterSend if cfg!(any(x86_desktop, target_os = "macos")) => Hold::CtrlEnterSend,
          Tweak::GifPaste => Hold::GifPaste,
@@ -986,6 +991,7 @@ impl Platform for Desktop {
          Tweak::QuickReactions(_) | Tweak::SoundVolume(_) => return Err(UiRefusal::Failed),
          Tweak::NoHaptics
          | Tweak::WheelLineHeight
+         | Tweak::NativeTitlebar
          | Tweak::NoAnimationMessageFade
          | Tweak::CtrlEnterSend => {
             return Err(UiRefusal::NotOnThisPlatform);
