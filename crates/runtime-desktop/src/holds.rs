@@ -51,6 +51,7 @@ pub enum Hold {
    SoundVolume(u8),
    HiddenGift,
    HiddenCalls,
+   HiddenRow(composer::Row),
    NoF1,
    Spotify(Tweak),
    WheelLineHeight,
@@ -92,6 +93,7 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
       Hold::FavoriteMedia => false,
       Hold::StreamQuality => stream::ready(),
       Hold::HiddenCalls => call_buttons::ready(),
+      Hold::HiddenRow(_) => composer::buttons::ids_hooked(),
       Hold::HiddenCount(_) | Hold::CallIdleOff(_) | Hold::NoF1 => true,
    };
    if !taken {
@@ -153,6 +155,7 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
          | Hold::NoMessageFade
          | Hold::StreamQuality
          | Hold::HiddenCalls
+         | Hold::HiddenRow(_)
          | Hold::NoF1
          | Hold::SoundVolume(_)
          | Hold::HiddenCount(_)
@@ -191,5 +194,8 @@ fn apply(held: &[Held]) {
    crate::message_fade::enable(held.iter().any(|entry| entry.hold == Hold::NoMessageFade));
    stream::unlock(held.iter().any(|entry| entry.hold == Hold::StreamQuality));
    call_buttons::hide(held.iter().any(|entry| entry.hold == Hold::HiddenCalls));
+   composer::hide_rows(held.iter().filter_map(|entry| {
+      if let Hold::HiddenRow(row) = entry.hold { Some(row) } else { None }
+   }));
    phoenix_ui_desktop::take_f1(held.iter().any(|entry| entry.hold == Hold::NoF1));
 }

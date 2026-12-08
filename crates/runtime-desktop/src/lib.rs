@@ -985,7 +985,10 @@ impl Platform for Desktop {
       let hold = match id {
          "composer.gift" => Hold::HiddenGift,
          "dm.call" => Hold::HiddenCalls,
-         _ => return Err(UiRefusal::NotOnThisPlatform),
+         _ => {
+            let row = composer::Row::named(id).ok_or(UiRefusal::NotOnThisPlatform)?;
+            Hold::HiddenRow(row)
+         },
       };
       holds::take(plugin, hold)
          .map(Holding::Hidden)

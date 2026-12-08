@@ -1535,7 +1535,12 @@ fn hide<'js>(ctx: &Ctx<'js>, plugin: &str, id: &str) -> rquickjs::Result<Functio
    match id {
       "composer.gift" => hold_handle(ctx, plugin, Hold::HiddenGift),
       "dm.call" => hold_handle(ctx, plugin, Hold::HiddenCalls),
-      _ => noop_handle(ctx),
+      _ => {
+         let Some(row) = crate::composer::Row::named(id) else {
+            return noop_handle(ctx);
+         };
+         hold_handle(ctx, plugin, Hold::HiddenRow(row))
+      },
    }
 }
 
