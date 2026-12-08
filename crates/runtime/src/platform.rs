@@ -148,6 +148,9 @@ pub enum Tweak {
    NoAnimationMessageFade,
    /// In a message box Enter starts a new line and Ctrl+Enter sends.
    CtrlEnterSend,
+   /// A GIF chosen in the picker goes into the message box instead of being
+   /// sent.
+   GifPaste,
    /// The message hover bar shows this many quick reactions.
    QuickReactions(u8),
    /// Discord's own sounds play at this percentage of their volume.
@@ -183,6 +186,7 @@ impl FromStr for Tweak {
          "wheel-line-height" => Self::WheelLineHeight,
          "no-animation-message-fade" => Self::NoAnimationMessageFade,
          "ctrl-enter-send" => Self::CtrlEnterSend,
+         "gif-paste" => Self::GifPaste,
          _ => {
             if let Some(percent) = name.strip_prefix(SOUND_VOLUME) {
                return percent.parse().map(Self::SoundVolume).map_err(drop);

@@ -125,6 +125,9 @@ names! {
       /// In a message box Enter starts a new line and Ctrl+Enter (Command+Enter on macOS)
       /// sends. x86-64 and macOS.
       CtrlEnterSend = "ctrl-enter-send",
+      /// A GIF chosen in the picker goes into the message box as its link instead of being
+      /// sent. Desktop.
+      GifPaste = "gif-paste",
    }
 }
 

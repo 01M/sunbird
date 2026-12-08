@@ -85,9 +85,23 @@ pub fn insert(desktop: &Desktop, text: &str) -> Result<(), UiRefusal> {
    )
 }
 
-#[cfg(any(x86_desktop, target_os = "macos"))]
 pub fn located() -> bool {
    INPUT.get().is_some()
+}
+
+/// Inserts `text` into `channel`'s message box when it next draws, for
+/// GPUI's own thread, which [`insert`] refuses since it waits on that draw.
+pub fn queue(channel: u64, text: &str) {
+   let (done, _) = mpsc::channel();
+   PENDING
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .push(Edit {
+         channel,
+         text: Arc::new(text.to_owned()),
+         done,
+      });
+   super::buttons::invalidate_composers();
 }
 
 /// [`DRAWN`], once a message box was drawn.

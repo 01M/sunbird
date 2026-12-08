@@ -38,6 +38,8 @@ mod forward;
 mod frames;
 mod gateway_send;
 mod gif_menu;
+#[cfg(any(x86_desktop, arm64_desktop))]
+mod gif_paste;
 mod gif_picker;
 mod gpui;
 #[cfg(any(x86_desktop, target_os = "macos"))]
@@ -463,6 +465,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("badges", || badges::install(&image, &ix));
    feature("emoji", || emoji::install(&image, &ix));
    feature("sticker", || sticker::install(&image, &ix));
+   #[cfg(any(x86_desktop, arm64_desktop))]
+   feature("gif_paste", || gif_paste::install(&image, &ix));
    feature("stream", || stream::install(&image, &ix));
    #[cfg(all(target_os = "linux", x86_desktop))]
    feature("wheel", || wheel::install(&image, &ix));
@@ -971,6 +975,7 @@ impl Platform for Desktop {
          },
          Tweak::NoAnimationMessageFade if cfg!(x86_desktop) => Hold::NoMessageFade,
          Tweak::CtrlEnterSend if cfg!(any(x86_desktop, target_os = "macos")) => Hold::CtrlEnterSend,
+         Tweak::GifPaste => Hold::GifPaste,
          Tweak::QuickReactions(count) if (1..=reactions::MOST).contains(&count) => {
             Hold::QuickReactions(count)
          },

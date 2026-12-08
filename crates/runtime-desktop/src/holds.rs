@@ -57,6 +57,7 @@ pub enum Hold {
    WheelLineHeight,
    NoMessageFade,
    CtrlEnterSend,
+   GifPaste,
 }
 
 struct Held {
@@ -87,6 +88,10 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
       Hold::CtrlEnterSend => crate::ctrl_enter::ready(),
       #[cfg(not(any(x86_desktop, target_os = "macos")))]
       Hold::CtrlEnterSend => false,
+      #[cfg(any(x86_desktop, arm64_desktop))]
+      Hold::GifPaste => crate::gif_paste::ready(),
+      #[cfg(not(any(x86_desktop, arm64_desktop)))]
+      Hold::GifPaste => false,
       Hold::QuickReactions(_) => reactions::ready(),
       Hold::SoundVolume(_) => sound_volume::ready(),
       Hold::HiddenGift => composer::hide_gift(true),
@@ -159,6 +164,7 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
          | Hold::FavoriteMedia
          | Hold::NoMessageFade
          | Hold::CtrlEnterSend
+         | Hold::GifPaste
          | Hold::StreamQuality
          | Hold::HiddenCalls
          | Hold::HiddenRow(_)
@@ -200,6 +206,8 @@ fn apply(held: &[Held]) {
    crate::message_fade::enable(held.iter().any(|entry| entry.hold == Hold::NoMessageFade));
    #[cfg(any(x86_desktop, target_os = "macos"))]
    crate::ctrl_enter::enable(held.iter().any(|entry| entry.hold == Hold::CtrlEnterSend));
+   #[cfg(any(x86_desktop, arm64_desktop))]
+   crate::gif_paste::enable(held.iter().any(|entry| entry.hold == Hold::GifPaste));
    stream::unlock(held.iter().any(|entry| entry.hold == Hold::StreamQuality));
    call_buttons::hide(held.iter().any(|entry| entry.hold == Hold::HiddenCalls));
    composer::hide_rows(held.iter().filter_map(|entry| {

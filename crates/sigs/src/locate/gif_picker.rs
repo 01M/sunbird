@@ -361,3 +361,16 @@ pub fn gif_picker(ix: &Index<'_>) -> Found<GifPicker> {
       header_row,
    })
 }
+
+/// `<ChatPaneView as PanePickers>::chat_send_gif_link`, which sends the link
+/// of the GIF the picker chose.
+///
+/// Its async block's span is entered by one function, called only by the
+/// entity update that runs it, called only by the send itself.
+pub fn gif_send(ix: &Index<'_>) -> Found<usize> {
+   let span = ix
+      .literal(b"::chat_send_gif_link::{{closure}}")
+      .one("GIF send span")?;
+   let update = span.callers().one("GIF send update")?;
+   update.callers().one("GIF send").map(|func| func.start)
+}
