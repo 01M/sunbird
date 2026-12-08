@@ -2330,9 +2330,17 @@ fn inline_row(b: &Builder, pieces: &[Piece], font_px: f32) -> RawDiv {
    inline_row_weighted(b, pieces, font_px, None)
 }
 
+/// The text size of pieces after a member's or DM recipient's name, in px.
+pub const NAME_PIECE_PX: f32 = 13.0;
+
+/// The box an icon gets in a row of `font_px` text, in px.
+pub const fn icon_px(font_px: f32) -> f32 {
+   font_px + 3.0
+}
+
 /// [`inline_row`] with its text at `weight`.
 fn inline_row_weighted(b: &Builder, pieces: &[Piece], font_px: f32, weight: Option<f32>) -> RawDiv {
-   let size = font_px + 3.0;
+   let size = icon_px(font_px);
    let mut row = b.h_row(4.0, false);
    for piece in pieces {
       let hsla = piece.color.map_or_else(accessory_muted, argb_to_hsla);
@@ -2399,7 +2407,7 @@ pub fn append_pieces(div: *mut c_void, pieces: &[Piece], lead: f32) -> bool {
       return false;
    }
    let b = Builder::new(sym);
-   let mut row = inline_row(&b, pieces, 13.0);
+   let mut row = inline_row(&b, pieces, NAME_PIECE_PX);
    if lead > 0.0 {
       b.style_div(&mut row, |s| s.length(s.at.padding[3], gpui_px(lead)));
    }
