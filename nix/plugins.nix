@@ -9,6 +9,10 @@
   fenix,
   pluginPack,
   version,
+  # The site's other files, copied into web/plugins first so version.json lists them.
+  natives ? null,
+  # web/external.json's files under <host>/<path>, from release.nix.
+  downloads ? null,
 }:
 
 let
@@ -40,6 +44,9 @@ stdenv.mkDerivation {
       ../wit
       ../web/plugins/platform-indicators
       ../web/tools/bundle-plugins.ts
+      ../web/external.json
+      ../web/discord.json
+      ../crates/runtime/src/fetch.rs
     ];
   };
 
@@ -63,13 +70,22 @@ stdenv.mkDerivation {
   CARGO_NET_OFFLINE = "true";
   PLUGIN_PACK = lib.getExe pluginPack;
   dontConfigure = true;
-  # The sandbox has no network for web/external.json's downloads, so this package ships only in-tree plugins.
-  postPatch = ''
+  # version.json lists the CRC-32 of every file as bundle-plugins.ts wrote it.
+  dontFixup = true;
+  # The sandbox has no network for web/external.json's downloads, so without them this package ships only
+  # in-tree plugins.
+  postPatch = lib.optionalString (downloads == null) ''
     echo '[]' > web/external.json
   '';
+  DOWNLOADS = downloads;
 
   buildPhase = ''
     runHook preBuild
+  ''
+  + lib.optionalString (natives != null) ''
+    cp -r --no-preserve=mode ${natives}/. web/plugins/
+  ''
+  + ''
     node web/tools/bundle-plugins.ts
     runHook postBuild
   '';
@@ -78,6 +94,7 @@ stdenv.mkDerivation {
     runHook preInstall
     mkdir -p "$out"
     cp -r web/plugins "$out/plugins"
+    if [ -e web/version.json ]; then cp web/version.json web/discord.json "$out/"; fi
     runHook postInstall
   '';
 }

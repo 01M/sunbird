@@ -170,6 +170,17 @@ interface ExternalPin {
   sha256: string;
 }
 const sha256Hex = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+// Nix builds have no network, so nix/release.nix fetches each file into DOWNLOADS/<host>/<path> first.
+const download = async (url: string, what: string): Promise<Buffer> => {
+  const mirror = process.env.DOWNLOADS;
+  if (mirror) {
+    const { host, pathname } = new URL(url);
+    return readFileSync(`${mirror}/${host}${decodeURIComponent(pathname)}`);
+  }
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${what}: ${url} answered ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+};
 const releases: { repo: string; tag: string; sha256: string }[] = JSON.parse(
   readFileSync(fileURLToPath(new URL('../external.json', import.meta.url)), 'utf8'),
 );
@@ -178,9 +189,7 @@ const externals: ExternalPin[] = [];
 for (const { repo, tag, sha256 } of needExternals ? releases : []) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[\w.-]+$/.test(tag)) throw new Error(`invalid external release: ${repo} ${tag}`);
   const assets = `https://github.com/${repo}/releases/download/${tag}/`;
-  const response = await fetch(`${assets}external.json`);
-  if (!response.ok) throw new Error(`${repo}: ${assets}external.json answered ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = await download(`${assets}external.json`, repo);
   const hash = sha256Hex(bytes);
   if (hash !== sha256) throw new Error(`${repo}: ${assets}external.json has sha256 ${hash}, web/external.json pins ${sha256}`);
   const items: unknown = JSON.parse(bytes.toString('utf8'));
@@ -202,9 +211,7 @@ for (const { name, url, sha256 } of externals) {
   if (seenExternals.has(name)) throw new Error(`${name} appears more than once in web/external.json`);
   seenExternals.add(name);
   if (existsSync(`${root}plugins/${name}`)) throw new Error(`${name} is in both web/external.json and plugins/`);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${name}: ${url} answered ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = await download(url, name);
   const hash = sha256Hex(bytes);
   if (hash !== sha256.toLowerCase()) throw new Error(`${name}: ${url} has sha256 ${hash}, external.json lists ${sha256}`);
   const isWasm = bytes.subarray(0, 4).equals(Buffer.from([0x00, 0x61, 0x73, 0x6d]));

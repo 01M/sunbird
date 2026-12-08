@@ -12,6 +12,7 @@
 
   outputs =
     {
+      self,
       nixpkgs,
       fenix,
       crane,
@@ -26,13 +27,42 @@
       forAllSystems = nixpkgs.lib.genAttrs systems;
     in
     {
-      packages = forAllSystems (
-        system:
-        import ./nix/packages.nix {
-          pkgs = nixpkgs.legacyPackages.${system};
-          fenix = fenix.packages.${system};
-        }
-      );
+      packages =
+        nixpkgs.lib.recursiveUpdate
+          (forAllSystems (
+            system:
+            import ./nix/packages.nix {
+              pkgs = nixpkgs.legacyPackages.${system};
+              fenix = fenix.packages.${system};
+            }
+          ))
+          {
+            x86_64-linux = nixpkgs.lib.genAttrs [ "site" "site-prerelease" ] (
+              name:
+              let
+                pkgsFor = forAllSystems (
+                  system:
+                  import nixpkgs {
+                    inherit system;
+                    config = {
+                      allowUnfree = true;
+                      android_sdk.accept_license = true;
+                    };
+                  }
+                );
+              in
+              import ./nix/release.nix {
+                pkgs = pkgsFor.x86_64-linux;
+                inherit pkgsFor crane;
+                fenix = fenix.packages;
+                commit = {
+                  inherit (self) lastModified lastModifiedDate;
+                  rev = self.rev or self.dirtyRev;
+                };
+                prerelease = name == "site-prerelease";
+              }
+            );
+          };
 
       devShells = forAllSystems (
         system:
