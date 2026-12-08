@@ -29,10 +29,6 @@ const DOMAIN_SEED: &str = "READY_SUPPLEMENTAL";
 /// flat table apart from the domain tables, which is walked only when the
 /// walks above miss it.
 const SPLIT_SEED: &str = "MESSAGE_UPDATE";
-const STRIDE: usize = 3 * size_of::<usize>();
-/// Stride of a `libdiscord` domain reducer descriptor:
-/// `{domain_name_ptr, domain_name_len, domain_id, slice_ptr, slice_len}`.
-const DOMAIN_STRIDE: usize = 5 * size_of::<usize>();
 const MAX_NAME: usize = 64;
 
 /// The layouts of a `libdiscord` domain reducer descriptor.
@@ -514,9 +510,9 @@ fn domain_entries(image: &Image<'_>, addr: usize, layout: Descriptor) -> Option<
    let ptr_size = image.pointer_width;
    let name_ptr = image.read_usize(addr)?;
    let name_len = image.read_usize(addr + ptr_size)?;
-   let domain_id = match layout {
-      Descriptor::WithId => image.read_usize(addr + 2 * ptr_size)?,
-      Descriptor::WithoutId => 0,
+   let known_id = match layout {
+      Descriptor::WithId => image.read_usize(addr + 2 * ptr_size)? <= 1024,
+      Descriptor::WithoutId => true,
    };
    let slice = addr + layout.slice_word() * ptr_size;
    let slice_ptr = image.read_usize(slice)?;
@@ -524,7 +520,7 @@ fn domain_entries(image: &Image<'_>, addr: usize, layout: Descriptor) -> Option<
 
    // The hooks swap handlers through these slots as aligned words.
    if !(1..=MAX_NAME).contains(&name_len)
-      || domain_id > 1024
+      || !known_id
       || slice_len > 256
       || slice_ptr % ptr_size != 0
    {
@@ -571,7 +567,5 @@ fn table_entries(image: &Image<'_>, key: &str, field: usize) -> Vec<(usize, usiz
          break;
       }
    }
-   // Keep compile-time constants referenced on 64-bit targets.
-   let _ = (STRIDE, DOMAIN_STRIDE);
    out
 }
