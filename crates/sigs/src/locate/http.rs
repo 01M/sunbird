@@ -391,7 +391,7 @@ impl RequestWalk {
                Some(Held::Frame(slot)) => self.frame.get(&slot).copied(),
                held => held.and_then(Held::loaded),
             };
-            self.load(isa, reg, held);
+            self.set(reg, held);
          },
          Op::LoadPair {
             regs: [first, second],
@@ -399,9 +399,8 @@ impl RequestWalk {
             offset,
             size,
          } => {
-            self.load(isa, first, at(base, offset).and_then(Held::loaded));
-            self.load(
-               isa,
+            self.set(first, at(base, offset).and_then(Held::loaded));
+            self.set(
                second,
                at(base, offset + isize::from(size)).and_then(Held::loaded),
             );
@@ -439,21 +438,12 @@ impl RequestWalk {
       {
          let next = at(rn, imm);
          self.set(rn, next);
-         self.load(isa, rt, next.and_then(Held::loaded));
+         self.set(rt, next.and_then(Held::loaded));
       } else if let Some((reg, by)) = step.writeback {
          self.set(reg, at(reg, by));
       }
       if before[usize::from(sp)].is_some() && self.reg(sp).is_none() {
          self.set(sp, Some(Held::MOVED_FRAME));
-      }
-   }
-
-   /// Sets `reg` to a loaded value, unless it is arm64's zero register, which
-   /// a stack probe's `ldr xzr, [sp]` loads into and which shares `sp`'s
-   /// number.
-   fn load(&mut self, isa: Isa, reg: Reg, held: Option<Held>) {
-      if isa.zero() != Some(reg) {
-         self.set(reg, held);
       }
    }
 
