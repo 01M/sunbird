@@ -1,7 +1,7 @@
 # VolumeBooster status
 
-Updated 2026-12-09. Research baseline: 2d890f5; upstream main 14bc5ea (Sunbird 0.8.0) integrated at 0ca4afe. Merge tree verified; compilation/runtime not yet verified. Last tested stock baseline remains ef39975 (upstream 30b2793).
-Last accepted task: [VB-N26-03](https://github.com/01M/sunbird/blob/bfd9ae4e03660f949450dfb93763dac582f3fac0/docs/volume-booster/TASK.md) (reviewed 472c0a6, not independently rerun). Current assignment: [VB-W02](TASK.md), stock build and getter readiness before the pending A/B test, based on the [independent review](INDEPENDENT_REVIEW_2026-12-06.md).
+Updated 2026-12-09. Upstream main 14bc5ea (Sunbird 0.8.0) integrated at 0ca4afe. Stock baseline verified offline at 1d46d909. Live runtime verification remains pending.
+Last accepted task: [VB-N26-03](https://github.com/01M/sunbird/blob/bfd9ae4e03660f949450dfb93763dac582f3fac0/docs/volume-booster/TASK.md) (reviewed 472c0a6, not independently rerun). [VB-W02](TASK.md) is in REVIEW.
 Windows x86-64 only. Native First; no production architecture selected.
 
 ## Baseline
@@ -10,7 +10,13 @@ Windows x86-64 only. Native First; no production architecture selected.
   `30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898`.
   Recheck on-disk executable before native work; installed host version is not
   an executable fingerprint.
-- Latest offline baseline: ef39975 (upstream 30b2793 integrated), stock locked GNU dev-fast,
+- Latest offline baseline: 1d46d909, stock locked GNU dev-fast,
+  18 targeted tests passed and loader/injector built in `target-volume-lab`.
+  The explicit Phoenix 2498 reference matched before and after the workflow.
+  See [VB-W02](TASK.md#execution-handoff-2026-12-09) for commands and hashes.
+  The getter v4 PowerShell parser reported zero errors. The local shadow DLL's
+  build provenance and eligibility for the pending trial remain unverified.
+- Previous offline baseline: ef39975 (upstream 30b2793 integrated), stock locked GNU dev-fast,
   18 targeted tests passed and loader/injector built in `target-volume-lab`.
   Artifact and scanner hashes are recorded in [VB-N26-03](https://github.com/01M/sunbird/blob/bfd9ae4e03660f949450dfb93763dac582f3fac0/docs/volume-booster/TASK.md). Previous baseline: ad00d3e (11 tests).
   The on-disk Phoenix 2498 hash matched when the executable was supplied
@@ -40,7 +46,7 @@ Windows x86-64 only. Native First; no production architecture selected.
 N0 frozen. N1 sufficient for N2 research but not closed. N2.5 unresolved.
 N2.6 offline Rust final-body decision accepted at 1ada4d1 after source
 review ([handoff](https://github.com/01M/sunbird/blob/1ada4d17c9a53febecef96f4b8a10401c06506be/docs/volume-booster/TASK.md)). The earlier Node run reported 29/29 cases.
-VB-N26-02 accepted at 80c7810 after source review ([handoff](https://github.com/01M/sunbird/blob/80c7810b77b4a6fd7d2f7d57f0e92ca23389ea12/docs/volume-booster/TASK.md)). Codex-reported 6/6 ownership and 18/18 route-origin tests, ordinary Clippy passed, strict Clippy blocked by two baseline locator warnings. Not independently rerun. No production transport changes. The Rust-owned adapter is feasible only in its synthetic subset; native cleanup and full export coverage remain unproven. VB-N25-01 accepted at c15ec5c: reported bounded resolver decode confirms conditional shared context for named getter and deferred readback, not account/session ownership or live map publication. No independent rerun. Stock online restart protocol cannot discriminate local persistence from server reload; defer as redundant to operator-reported stock retention. VB-N26-03 verified ef39975 with 18 targeted stock tests and a locked offline GNU dev-fast loader/injector build after the approved locked fetch. Current sigscan on fingerprinted Phoenix 2498 parsed 93 events and 80 handlers, with READY and MESSAGE_CREATE present and both incoming settings events absent. Send and poll resolved statically. Ordinary WASM interception lacks the entries required for both incoming events. Live response rewrite, native merge and complete export protection remain unverified (see [handoff](https://github.com/01M/sunbird/blob/bfd9ae4e03660f949450dfb93763dac582f3fac0/docs/volume-booster/TASK.md)). Capability census closed. Getter A/B script revision 4 adds manual original-value restoration and readback verification; source-reviewed only, requires local validation and consenting participants before execution. VB-W02 is assigned for current stock build and offline readiness only.
+VB-N26-02 accepted at 80c7810 after source review ([handoff](https://github.com/01M/sunbird/blob/80c7810b77b4a6fd7d2f7d57f0e92ca23389ea12/docs/volume-booster/TASK.md)). Codex-reported 6/6 ownership and 18/18 route-origin tests, ordinary Clippy passed, strict Clippy blocked by two baseline locator warnings. Not independently rerun. No production transport changes. The Rust-owned adapter is feasible only in its synthetic subset; native cleanup and full export coverage remain unproven. VB-N25-01 accepted at c15ec5c: reported bounded resolver decode confirms conditional shared context for named getter and deferred readback, not account/session ownership or live map publication. No independent rerun. Stock online restart protocol cannot discriminate local persistence from server reload; defer as redundant to operator-reported stock retention. VB-N26-03 verified ef39975 with 18 targeted stock tests and a locked offline GNU dev-fast loader/injector build after the approved locked fetch. Current sigscan on fingerprinted Phoenix 2498 parsed 93 events and 80 handlers, with READY and MESSAGE_CREATE present and both incoming settings events absent. Send and poll resolved statically. Ordinary WASM interception lacks the entries required for both incoming events. Live response rewrite, native merge and complete export protection remain unverified (see [handoff](https://github.com/01M/sunbird/blob/bfd9ae4e03660f949450dfb93763dac582f3fac0/docs/volume-booster/TASK.md)). Capability census closed. Getter A/B script revision 4 adds manual original-value restoration and readback verification; syntax-checked and source-reviewed. The trial still requires a proven compatible diagnostic DLL and consenting participants.
 N3 blocked on native evidence, complete containment and rollback. N4/N5 not
 started. VB-W01 accepted after source review of be5b2e3; operator/Codex-reported Windows checks, not independently rerun. The lab target marker identifies intended stock build directory, not individual DLL provenance; explicitly specify reference executable for future native work. Further wrapper migration and CI automation deferred until concrete repeatable needs.
 
