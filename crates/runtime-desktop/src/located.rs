@@ -63,7 +63,6 @@ use phoenix_sigs::{
       },
       commands::{
          self,
-         BuiltinAnalytics,
          BuiltinChoices,
          BuiltinCode,
          BuiltinLookup,
@@ -332,10 +331,9 @@ pub static BUILTIN_LOOKUP: Locator<BuiltinLookup> =
          SUBMIT.get(ix)?,
       )
    });
-pub static BUILTIN_ANALYTICS: Locator<BuiltinAnalytics> =
-   Locator::new("commands::builtin_analytics", |ix| {
-      commands::builtin_analytics(ix, &BUILTIN_LOOKUP.get(ix)?)
-   });
+pub static BUILTIN_ANALYTICS: Locator<Callee> = Locator::new("commands::builtin_analytics", |ix| {
+   commands::builtin_analytics(ix, &BUILTIN_LOOKUP.get(ix)?)
+});
 pub static BUILTIN_CHOICES: Locator<BuiltinChoices> =
    Locator::new("commands::builtin_choices", |ix| {
       commands::builtin_choices(ix, &BUILTIN_CODE.get(ix)?)

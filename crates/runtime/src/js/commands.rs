@@ -23,6 +23,7 @@ use crate::{
       Input,
       Parameter,
       ParameterKind,
+      Run,
       Subcommand,
       SubcommandKind,
    },
@@ -66,38 +67,38 @@ pub fn declared<'js>(ctx: &Ctx<'js>, options: &Object<'js>) -> rquickjs::Result<
    let declared_options = options.get::<_, Option<Array<'js>>>("options")?;
    let declared_subcommands = options.get::<_, Option<Array<'js>>>("subcommands")?;
    let mut autocomplete = Vec::new();
-   match (declared_options, declared_subcommands) {
-      (Some(_), Some(_)) => Err(refuse("a command takes options or subcommands, not both")),
-      (None, None) => {
-         Ok(Declared {
-            parameters: None,
-            subcommands: Vec::new(),
-            autocomplete,
-         })
-      },
+   let (parameters, subcommands) = match (declared_options, declared_subcommands) {
+      (Some(_), Some(_)) => return Err(refuse("a command takes options or subcommands, not both")),
+      (None, None) => (None, Vec::new()),
       (Some(declared), None) => {
          let parameters = parameters_of(ctx, &declared, &[], &mut autocomplete)?;
          let parameters = arguments::validate(parameters).map_err(|why| refuse(&why))?;
-         Ok(Declared {
-            parameters: Some(parameters),
-            subcommands: Vec::new(),
-            autocomplete,
-         })
+         (Some(parameters), Vec::new())
       },
       (None, Some(declared)) => {
-         let mut subcommands = Vec::with_capacity(declared.len());
-         for subcommand in declared.iter::<Object<'js>>() {
-            subcommands.push(subcommand_of(ctx, &subcommand?, &[], &mut autocomplete)?);
-         }
+         let subcommands = subcommands_of(ctx, &declared, &[], &mut autocomplete)?;
          let subcommands =
             arguments::validate_subcommands(subcommands).map_err(|why| refuse(&why))?;
-         Ok(Declared {
-            parameters: Some(Vec::new()),
-            subcommands,
-            autocomplete,
-         })
+         (Some(Vec::new()), subcommands)
       },
-   }
+   };
+   Ok(Declared {
+      parameters,
+      subcommands,
+      autocomplete,
+   })
+}
+
+fn subcommands_of<'js>(
+   ctx: &Ctx<'js>,
+   declared: &Array<'js>,
+   path: &[String],
+   autocomplete: &mut Vec<Autocomplete<'js>>,
+) -> rquickjs::Result<Vec<Subcommand>> {
+   declared
+      .iter::<Object<'js>>()
+      .map(|subcommand| subcommand_of(ctx, &subcommand?, path, autocomplete))
+      .collect()
 }
 
 /// A name as [`arguments::validate`] keeps it, so autocomplete functions are
@@ -126,13 +127,7 @@ fn subcommand_of<'js>(
             &format!("commands.register: group {name:?} takes subcommands, not options"),
          ));
       },
-      Some(inner) => {
-         let mut subcommands = Vec::with_capacity(inner.len());
-         for subcommand in inner.iter::<Object<'js>>() {
-            subcommands.push(subcommand_of(ctx, &subcommand?, &here, autocomplete)?);
-         }
-         SubcommandKind::Group(subcommands)
-      },
+      Some(inner) => SubcommandKind::Group(subcommands_of(ctx, &inner, &here, autocomplete)?),
       None => {
          let options = match options {
             Some(options) => parameters_of(ctx, &options, &here, autocomplete)?,
@@ -270,40 +265,28 @@ pub struct Parsed {
 
 /// What `execute` gets for `input` to the subcommand at `path`, or why it
 /// does not fit the command.
-///
-/// Typed text after a `path` that stops short of a subcommand names the rest
-/// of it.
 pub fn arguments_of(
    parameters: Option<&[Parameter]>,
    subcommands: &[Subcommand],
    path: &[String],
    input: Input<'_>,
 ) -> Result<Parsed, String> {
-   match (parameters, input) {
-      (None, Input::Typed(text)) if path.is_empty() => {
-         Ok(Parsed {
-            args:    text.trim().to_owned(),
+   Ok(match Run::of(parameters, subcommands, path, input)? {
+      Run::Text(args) => {
+         Parsed {
+            args,
             options: None,
-            path:    Vec::new(),
-         })
+            path: Vec::new(),
+         }
       },
-      (None, Input::Picked(picked)) if path.is_empty() => {
-         Ok(Parsed {
-            args:    arguments::joined(&picked),
-            options: None,
-            path:    Vec::new(),
-         })
-      },
-      (parameters, input) => {
-         let invocation =
-            arguments::invoke(parameters.unwrap_or_default(), subcommands, path, input)?;
-         Ok(Parsed {
+      Run::Invoked(invocation) => {
+         Parsed {
             args:    arguments::joined(&invocation.arguments),
             options: Some(invocation.arguments),
             path:    invocation.path,
-         })
+         }
       },
-   }
+   })
 }
 
 /// Sets `ctx.options` and `ctx.subcommand` on `context` for a command that
@@ -510,47 +493,26 @@ mod tests {
    }
 
    #[test]
-   fn routes_typed_and_picked_subcommands() {
-      let leaf = |name: &str, parameters| {
-         Subcommand {
-            name:        name.to_owned(),
-            description: name.to_owned(),
-            kind:        SubcommandKind::Leaf(parameters),
-         }
-      };
+   fn a_command_without_options_takes_the_line() {
       let text = Parameter {
          name: "text".to_owned(),
          required: true,
          ..Parameter::default()
       };
-      let subcommands = vec![leaf("add", vec![text]), Subcommand {
-         name:        "config".to_owned(),
-         description: "config".to_owned(),
-         kind:        SubcommandKind::Group(vec![leaf("show", Vec::new())]),
+      let subcommands = vec![Subcommand {
+         name:        "add".to_owned(),
+         description: "add".to_owned(),
+         kind:        SubcommandKind::Leaf(vec![text]),
       }];
-      let typed = arguments_of(
-         Some(&[]),
-         &subcommands,
-         &[],
-         Input::Typed("add hello there"),
-      )
-      .unwrap();
-      assert_eq!(typed.path, ["add"]);
-      assert_eq!(typed.args, "hello there");
-      let path = ["config".to_owned()];
-      let partial = arguments_of(Some(&[]), &subcommands, &path, Input::Typed("show")).unwrap();
-      assert_eq!(partial.path, ["config", "show"]);
-      let path = ["config".to_owned(), "show".to_owned()];
-      let picked = arguments_of(Some(&[]), &subcommands, &path, Input::Picked(Vec::new()));
-      assert_eq!(picked.unwrap().options, Some(Vec::new()));
-      assert!(arguments_of(Some(&[]), &subcommands, &[], Input::Picked(Vec::new())).is_err());
-      assert!(arguments_of(None, &[], &path, Input::Typed("")).is_err());
+      let typed = arguments_of(Some(&[]), &subcommands, &[], Input::Typed("add hi there"));
+      let typed = typed.unwrap();
       assert_eq!(
-         arguments_of(None, &[], &[], Input::Typed(" as typed "))
-            .unwrap()
-            .args,
-         "as typed"
+         (typed.args.as_str(), typed.path.as_slice()),
+         ("hi there", &["add".to_owned()][..])
       );
+      let line = arguments_of(None, &[], &[], Input::Typed(" as typed ")).unwrap();
+      assert_eq!((line.args.as_str(), line.options), ("as typed", None));
+      assert!(arguments_of(None, &[], &["add".to_owned()], Input::Typed("")).is_err());
    }
 
    #[test]

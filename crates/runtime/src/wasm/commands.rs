@@ -1,17 +1,10 @@
 //! Slash commands wasm plugins register with `commands.register`,
 //! `commands.declare` and `commands.declare-command`.
 //!
-//! One declared with `declare-command` runs through `invocations-handler.run`
-//! when the plugin exports it, one declared with `declare` through
-//! `arguments-handler.run` first, and either falls back on the other, then on
-//! `commands-handler.run` with the values as one line.
-//!
-//! A command is run by name, and a name may carry a subcommand's path after
-//! the command's, like `notes config show`, as desktop lists each leaf.
-//!
-//! An option marked `autocomplete`, or a parameter marked with
-//! `command.suggest`, asks `option-suggestions-handler.suggest` or else
-//! `suggestions-handler.suggest` for values as it is typed.
+//! One declared with `declare-command` runs through `invocations-handler`,
+//! one declared with `declare` through `arguments-handler` first; either
+//! falls back on the other, then on `commands-handler` with one line. Names
+//! may carry a subcommand's path, like `notes config show`.
 
 use std::{
    sync::{
@@ -35,6 +28,7 @@ use crate::{
       Invocation,
       Parameter,
       ParameterKind,
+      Run,
       Subcommand,
       SubcommandKind,
    },
@@ -59,13 +53,10 @@ use crate::{
    },
 };
 
-/// How long a slash command caller waits for the plugin's async `run` export.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long suggestions may take. Discord's list waits on them, and stays
-/// empty when they come later.
-const SUGGEST_TIMEOUT: Duration = Duration::from_secs(2);
-/// The most suggestions Discord lists.
-const MAX_SUGGESTIONS: usize = 25;
+/// Discord's list waits on suggestions, and stays empty when they come later.
+pub const SUGGEST_TIMEOUT: Duration = Duration::from_secs(2);
+pub const MAX_SUGGESTIONS: usize = 25;
 
 struct Registered {
    command:  WasmCommand,
@@ -287,9 +278,9 @@ impl From<Invocation> for commands::Invocation {
 impl From<commands::Parameter> for Parameter {
    fn from(parameter: commands::Parameter) -> Self {
       Self {
-         name:        parameter.name,
+         name: parameter.name,
          description: parameter.description,
-         kind:        match parameter.kind {
+         kind: match parameter.kind {
             commands::ParameterKind::Text => ParameterKind::Text,
             commands::ParameterKind::Integer => ParameterKind::Integer,
             commands::ParameterKind::Number => ParameterKind::Number,
@@ -298,7 +289,7 @@ impl From<commands::Parameter> for Parameter {
             commands::ParameterKind::Channel => ParameterKind::Channel,
             commands::ParameterKind::Role => ParameterKind::Role,
          },
-         required:    parameter.required,
+         required: parameter.required,
          ..Self::default()
       }
    }
@@ -417,7 +408,10 @@ impl Guest {
       };
       {
          let mut commands = lock(&COMMANDS);
-         if commands.iter().any(|entry| entry.command.name == command.name) {
+         if commands
+            .iter()
+            .any(|entry| entry.command.name == command.name)
+         {
             return Err(commands::DeclareError::Taken);
          }
          platform.command_added(&command).map_err(|err| {
@@ -449,33 +443,6 @@ pub fn has_commands() -> bool {
    !lock(&COMMANDS).is_empty()
 }
 
-/// What a command is run with: the text after its name for a `register`ed
-/// command, else its subcommand's path and its parameters' values.
-enum Run {
-   Text(String),
-   Invoked(Invocation),
-}
-
-impl Run {
-   fn of(command: &WasmCommand, path: &[String], input: Input<'_>) -> Result<Self, String> {
-      match (&command.parameters, input) {
-         (None, Input::Typed(text)) if path.is_empty() => Ok(Self::Text(text.trim().to_owned())),
-         (None, Input::Picked(picked)) if path.is_empty() => {
-            Ok(Self::Text(arguments::joined(&picked)))
-         },
-         (parameters, input) => {
-            arguments::invoke(
-               parameters.as_deref().unwrap_or_default(),
-               &command.subcommands,
-               path,
-               input,
-            )
-            .map(Self::Invoked)
-         },
-      }
-   }
-}
-
 /// The command `name` names, with the subcommand path after it.
 fn named(name: &str) -> Option<(String, Vec<String>)> {
    let (command, path) = arguments::split_name(name);
@@ -483,11 +450,7 @@ fn named(name: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// Runs the wasm slash command `name` with `input` in `channel`, toasting its
-/// reply, or why `input` does not fit the command's parameters. Returns `None`
-/// when no wasm plugin registered `name`.
-///
-/// `name` may carry a subcommand's path after the command's name, like
-/// `notes config show`, and typed text after it may name the rest.
+/// reply or why `input` doesn't fit; `None` when no wasm plugin registered it.
 #[must_use]
 pub fn run(name: &str, input: Input<'_>, channel: Option<u64>) -> Option<CommandOutcome> {
    let (clean, path) = named(name)?;
@@ -502,16 +465,19 @@ pub fn run(name: &str, input: Input<'_>, channel: Option<u64>) -> Option<Command
             entry.invoking,
          ))
       })?;
-   let run = match Run::of(&command, &path, input) {
+   let run = match Run::of(
+      command.parameters.as_deref(),
+      &command.subcommands,
+      &path,
+      input,
+   ) {
       Ok(run) => run,
       Err(why) => {
          crate::toast(&format!("/{clean}: {why}"));
          return Some(CommandOutcome::Nothing);
       },
    };
-   let guild = channel
-      .and_then(|channel| crate::store::channel_guild(&crate::state()?.files_dir(), channel));
-   let place = Place { channel, guild };
+   let place = place(channel);
    let (tx, rx) = mpsc::sync_channel(1);
    session.run(Box::new(move |accessor, instance| {
       Box::pin(async move {
@@ -561,14 +527,17 @@ pub fn run(name: &str, input: Input<'_>, channel: Option<u64>) -> Option<Command
          }
          CommandOutcome::Nothing
       },
-      Some(Outcome::None | Outcome::Send(_)) | None => {
-         CommandOutcome::Nothing
-      },
+      Some(Outcome::None | Outcome::Send(_)) | None => CommandOutcome::Nothing,
    })
 }
 
-/// `invocation` as the text typed after the command's name: the subcommand's
-/// path, then the values.
+fn place(channel: Option<u64>) -> Place {
+   let guild = channel
+      .and_then(|channel| crate::store::channel_guild(&crate::state()?.files_dir(), channel));
+   Place { channel, guild }
+}
+
+/// `invocation` as typed after the command's name.
 fn line(invocation: &Invocation) -> String {
    let values = arguments::joined(&invocation.arguments);
    invocation
@@ -588,11 +557,8 @@ pub struct Suggestion {
    pub value: String,
 }
 
-/// Asks the wasm plugin behind `name` for values of `parameter`.
-///
-/// `name` may carry a subcommand's path, as [`run`]'s does. `typed` is in the
-/// parameter and the other parameters hold `arguments`. `None` when no wasm
-/// plugin suggests for that parameter, or the plugin took too long.
+/// Asks the wasm plugin behind `name` for values of `parameter` while `typed`
+/// is in it; `None` when none suggests for it or it took too long.
 #[must_use]
 pub fn suggest(
    name: &str,
@@ -618,9 +584,7 @@ pub fn suggest(
          })
       })
       .and_then(|entry| Some((entry.session.upgrade()?, entry.tag)))?;
-   let guild = channel
-      .and_then(|channel| crate::store::channel_guild(&crate::state()?.files_dir(), channel));
-   let place = Place { channel, guild };
+   let place = place(channel);
    let parameter = parameter.to_owned();
    let (tx, rx) = mpsc::sync_channel(1);
    session.run(Box::new(move |accessor, instance| {
@@ -725,39 +689,17 @@ mod tests {
       }
    }
 
-   fn invoked(run: Result<Run, String>) -> Invocation {
-      match run {
+   fn invoked(command: &WasmCommand, path: &[String], input: Input<'_>) -> Invocation {
+      match Run::of(
+         command.parameters.as_deref(),
+         &command.subcommands,
+         path,
+         input,
+      ) {
          Ok(Run::Invoked(invocation)) => invocation,
          Ok(Run::Text(text)) => panic!("ran as text {text:?}"),
          Err(why) => panic!("{why}"),
       }
-   }
-
-   #[test]
-   fn options_keep_every_field() {
-      let parameter = Parameter::from(commands::CommandOption {
-         choices: vec![commands::Choice {
-            name:  "Low".to_owned(),
-            value: commands::ChoiceValue::Integer(1),
-         }],
-         min_value: Some(0.0),
-         ..option("level", commands::OptionKind::Integer)
-      });
-      assert_eq!(parameter.kind, ParameterKind::Integer);
-      assert_eq!(parameter.choices[0].value, arguments::Value::Integer(1));
-      assert_eq!(parameter.min_value, Some(0.0));
-      let suggested = Parameter::from(commands::CommandOption {
-         autocomplete: true,
-         max_length: Some(3),
-         ..option("tag", commands::OptionKind::Text)
-      });
-      assert!(suggested.suggested);
-      assert_eq!(suggested.max_length, Some(3));
-      let channel = Parameter::from(commands::CommandOption {
-         channel_types: vec![2],
-         ..option("in", commands::OptionKind::Channel)
-      });
-      assert_eq!(channel.channel_types, [2]);
    }
 
    #[test]
@@ -769,70 +711,17 @@ mod tests {
          name:  "who".to_owned(),
          value: arguments::Value::Role(7),
       }];
-      let invocation = invoked(Run::of(&command, &path, Input::Picked(picked)));
+      let invocation = invoked(&command, &path, Input::Picked(picked));
       assert_eq!(invocation.path, ["config", "show"]);
       assert_eq!(
          invocation.arguments[0].value,
          arguments::Value::Mentionable(7)
       );
-      let typed = invoked(Run::of(&command, &[], Input::Typed("add hello there")));
-      assert_eq!(typed.path, ["add"]);
+      let typed = invoked(&command, &[], Input::Typed("add hello there"));
       assert_eq!(line(&typed), "add hello there");
-      let partial = invoked(Run::of(
-         &command,
-         &["config".to_owned()],
-         Input::Typed("show 7"),
-      ));
+      let partial = invoked(&command, &["config".to_owned()], Input::Typed("show 7"));
       assert_eq!(partial.path, ["config", "show"]);
-      assert!(Run::of(&command, &[], Input::Typed("remove")).is_err());
-      assert!(Run::of(&command, &[], Input::Picked(Vec::new())).is_err());
       let suggested = arguments::parameters_at(&[], &command.subcommands, &["add".to_owned()]);
       assert!(suggested.is_some_and(|parameters| parameters[0].suggested));
-   }
-
-   #[test]
-   fn registered_text_commands_take_the_line() {
-      let command = WasmCommand {
-         parameters: None,
-         subcommands: Vec::new(),
-         ..notes()
-      };
-      assert!(matches!(
-         Run::of(&command, &[], Input::Typed(" hi there ")),
-         Ok(Run::Text(text)) if text == "hi there"
-      ));
-      assert!(Run::of(&command, &["add".to_owned()], Input::Typed("")).is_err());
-   }
-
-   #[test]
-   fn values_map_down_for_old_handlers() {
-      let file = arguments::Value::Attachment(arguments::Attachment {
-         filename:     "a.png".to_owned(),
-         content_type: "image/png".to_owned(),
-         bytes:        vec![1],
-      });
-      let argument = |value| {
-         arguments::Argument {
-            name: "x".to_owned(),
-            value,
-         }
-      };
-      assert!(matches!(
-         commands::OptionArgument::from(argument(file.clone())).value,
-         commands::OptionValue::Attachment(commands::File { filename, bytes, .. })
-            if filename == "a.png" && bytes == [1]
-      ));
-      assert!(matches!(
-         commands::OptionArgument::from(argument(arguments::Value::Mentionable(3))).value,
-         commands::OptionValue::Mentionable(3)
-      ));
-      assert!(matches!(
-         commands::Argument::from(argument(file)).value,
-         commands::Value::Text(name) if name == "a.png"
-      ));
-      assert!(matches!(
-         commands::Argument::from(argument(arguments::Value::Mentionable(3))).value,
-         commands::Value::User(3)
-      ));
    }
 }

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-#[cfg(desktop_locators)] use phoenix_hook::arm64::Insn;
+use phoenix_hook::arm64::Insn;
 
 use crate::{
    Found,
@@ -86,92 +86,67 @@ pub fn commands(ix: &Index<'_>) -> Found<Commands> {
    })
 }
 
-/// `/shrug` and `/tableflip` with their descriptions' intl keys, which find
-/// the built-in command table.
+/// Two built-ins and their description keys, which place the table.
 const BUILTIN_ANCHORS: [(&[u8], &[u8]); 2] = [
    (b"shrug", b"COMMAND_SHRUG_DESCRIPTION"),
    (b"tableflip", b"COMMAND_TABLEFLIP_DESCRIPTION"),
 ];
-/// How far an entry's name may sit from its description key.
 const NAME_REACH: usize = 0x40;
-/// The largest table entry tried. 100825's is 0x58 bytes.
 const MAX_ENTRY: usize = 0x100;
-/// Discord's longest command name.
 const MAX_NAME: usize = 32;
-/// The longest intl key read.
 const MAX_KEY: usize = 128;
-/// The longest description read.
 const MAX_TEXT: usize = 256;
-/// Discord's limit on a command's options.
 const MAX_OPTIONS: usize = 25;
 
-/// Where a built-in entry keeps its fields past its description key, in words.
-///
-/// The English description's `&str` comes first, then the options'
-/// `&[BuiltinOption]`, then a flag byte and the kind byte that names the
-/// command's id (`-{kind}`).
+/// A built-in entry's fields past its description key, in words: the
+/// description, the options' `&[BuiltinOption]`, a flag byte, then the kind
+/// byte that names its id (`-{kind}`).
 pub mod entry {
    pub const DESCRIPTION: usize = 2;
    pub const OPTIONS: usize = 4;
    pub const FLAGS: usize = 6;
-   /// The kind, a byte past [`FLAGS`].
    pub const KIND: usize = 1;
 }
 
-/// A built-in command's option, 0x58 bytes on 100825. Every option of every
-/// built-in is checked against it before the runtime writes one.
+/// A built-in's static option, checked on every built-in before one is written.
 pub mod option {
    pub const SIZE: usize = 0x58;
-   /// Past the value limits Discord's own options set, which are none when
-   /// zero, as are the bytes past [`NAMED`].
    pub const NAME: usize = 0x20;
    pub const KEY: usize = 0x30;
    pub const DESCRIPTION: usize = 0x40;
    pub const REQUIRED: usize = 0x50;
-   /// Set where the composer shows the option as a `name:` pill, which
-   /// `/me` does and `/shrug` leaves as plain text.
+   /// Shows the option as a `name:` pill, as `/me` does.
    pub const NAMED: usize = 0x51;
-   /// Which of Discord's fixed choice sets the option lists, none when zero.
+   /// Which of Discord's fixed choice sets it lists, none when zero.
    pub const CHOICES: usize = 0x53;
-   /// Discord's application command option type, as a `u32`.
    pub const TYPE: usize = 0x54;
-   /// The option types Discord defines, sub-commands to attachments.
    pub const TYPES: std::ops::RangeInclusive<u32> = 1..=11;
 }
 
-/// Discord's built-in slash commands (`/gif`, `/shrug`, ...), which the `/`
-/// list shows beside the apps' commands and runs itself.
+/// Discord's built-in slash commands (`/shrug`, `/me`, ...).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BuiltinTable {
-   /// The first entry.
    pub table:   usize,
    pub count:   usize,
    pub stride:  usize,
-   /// Where an entry keeps its name's `&str`.
    pub name_at: usize,
-   /// Where an entry keeps its description's intl key, the fields in
-   /// [`entry`] following it.
+   /// The description key, which the fields in [`entry`] follow.
    pub key_at:  usize,
    /// `/shrug`'s entry, which every channel lists.
    pub shrug:   usize,
    pub names:   Vec<String>,
 }
 
-/// The table, from `state-core/src/builtin_commands.rs`, each entry holding
-/// the command's name and its description's intl key as `&str`s, the name a
-/// fixed distance from the key:
+/// The table in `state-core/src/builtin_commands.rs`, each entry holding its
+/// name and description key as `&str`s a fixed distance apart:
 ///
 /// ```text
 /// entry: .., name: &str, .., key: &str, description: &str,
 ///        options: &[BuiltinOption], flags: u8, kind: u8, ..
-///        {"shrug", 5}, {"COMMAND_SHRUG_DESCRIPTION", 25}
 /// ```
 ///
-/// `/shrug`'s and `/tableflip`'s keys place two entries and the name's
-/// distance, the entry size is what walks from one to the other over entries
-/// alone, and the table is every entry on either side with a name and key.
-/// An entry starts where code takes most entries' addresses, and every entry
-/// must hold the fields [`entry`] and [`option`] describe.
+/// Two anchors give the name's distance and the stride; an entry starts where
+/// most of them are loaded.
 pub fn builtin_table(ix: &Index<'_>) -> Found<BuiltinTable> {
    let anchors = BUILTIN_ANCHORS.map(|(name, key)| builtin_entry(ix, name, key));
    let [Some((shrug, name_at)), Some((tableflip, tableflip_name_at))] = anchors else {
@@ -230,7 +205,10 @@ pub fn builtin_table(ix: &Index<'_>) -> Found<BuiltinTable> {
       builtin_fields(ix, first + at * stride).map_err(|err| format!("built-in {name:?}: {err}"))?;
    }
    let kinds = (0..count)
-      .filter_map(|at| ix.image.read(first + at * stride + kind_at(width), 1))
+      .filter_map(|at| {
+         ix.image
+            .read(first + at * stride + entry::FLAGS * width + entry::KIND, 1)
+      })
       .map(|kind| kind[0])
       .collect::<std::collections::HashSet<_>>();
    if kinds.len() != count {
@@ -252,13 +230,7 @@ pub fn builtin_table(ix: &Index<'_>) -> Found<BuiltinTable> {
    })
 }
 
-/// Where the kind byte sits past an entry's description key.
-const fn kind_at(width: usize) -> usize {
-   entry::FLAGS * width + entry::KIND
-}
-
-/// Checks the fields past the description key at `key`: a description and
-/// options shaped as [`option`] says.
+/// Checks the description and options past the key at `key` against [`option`].
 fn builtin_fields(ix: &Index<'_>, key: usize) -> Found<()> {
    let width = ix.image.pointer_width;
    read_slice(ix, key + entry::DESCRIPTION * width, MAX_TEXT)
@@ -305,9 +277,8 @@ fn builtin_fields(ix: &Index<'_>, key: usize) -> Found<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Callee {
    pub func:    usize,
-   /// Whether it takes its return slot in `x8`, as arm64 passes one, rather
-   /// than as its first argument. Some of these functions write their result
-   /// through a pointer argument even on arm64.
+   /// Takes its return slot in `x8` rather than as its first argument, which
+   /// some arm64 functions don't.
    pub slot_x8: bool,
 }
 
@@ -318,55 +289,47 @@ impl Callee {
          slot_x8: slot_in_x8(ix, func),
       }
    }
+
+   fn slot(self, ix: &Index<'_>) -> Found<Reg> {
+      if self.slot_x8 {
+         ix.isa.slot()
+      } else {
+         ix.isa.arg(0)
+      }
+      .ok_or_else(|| "no return slot register".to_owned())
+   }
 }
 
-/// The code that lists and matches the built-in commands.
+/// The code that lists and matches the built-ins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BuiltinCode {
-   /// `collect(out, iter) -> Vec<Command>`, where `iter` starts with the
-   /// table's start and end, which every listing of the built-ins collects.
+   /// `collect(out, iter) -> Vec<Command>`, `iter` opening with the table's
+   /// start and end.
    pub collect:      Callee,
    /// `convert(out, state, entry, intl, intl_vtable) -> Command`.
    pub convert:      Callee,
    /// `matcher(out, state, channel, text, len, intl, intl_vtable) ->
-   /// Option<Matched>`: the built-in the composer's text (after its `/`)
-   /// names, which the composer shows the options of.
+   /// Option<Matched>`, `Matched` being the command, the section's `String`,
+   /// a flag byte, then the `&str` after the name.
    pub matcher:      Callee,
    /// `by_id(out, state, channel, id, len, intl, intl_vtable) ->
-   /// Option<Command>`: the built-in a `-{kind}` id names, which picking one
-   /// from the list looks up.
+   /// Option<Command>` for a `-{kind}` id.
    pub by_id:        Callee,
-   /// A `Command`'s size. `Matched` is the command, the section's `String`,
-   /// a flag byte a word later, then the `&str` after the name.
    pub command_size: usize,
    /// Where a `Command` keeps its id's `String`.
    pub id_at:        usize,
 }
 
-/// The code that lists, matches and looks up built-ins.
-///
-/// The listing, `getBuiltInCommands`, loads the table's start and hands an
-/// iterator over it to `collect` last; `convert` is the function in
-/// `builtin_commands.rs` that `collect` calls, `matcher` the other code
-/// loading the table that calls `convert`, which writes its result as
+/// `getBuiltInCommands` hands `collect` an iterator over the table, `convert`
+/// is what `collect` calls in `builtin_commands.rs`, `matcher` the other
+/// loader of the table calling it, and `by_id` its one other caller:
 ///
 /// ```text
-/// memcpy(out, command, size); out.section = ..; memcpy(out, .., size + 0x18)
-/// out[size + 0x18] = 0; out[size + 0x20] = rest.ptr; out[size + 0x28] = rest.len
-/// ```
-///
-/// and `by_id` the one other caller of `convert` that `collect` does not
-/// call. The matcher's caller compares the id of the command it matched with
-/// the one picked, its pointer the first word it loads from the match:
-///
-/// ```text
-/// matcher(&match, ..); if match.tag != NONE && match.id.len == len && bcmp(match.id.ptr, ..)
+/// matcher: memcpy(out, command, size); ..; out[size + 0x18] = 0; out[size + 0x20..] = rest
+/// caller:  matcher(&m, ..); if m.tag != NONE && m.id.len == len && bcmp(m.id.ptr, ..)
 /// ```
 pub fn builtin_code(ix: &Index<'_>, table: &BuiltinTable) -> Found<BuiltinCode> {
-   let listing = ix
-      .literal(b"getBuiltInCommands")
-      .and(&ix.loaders(table.table..table.table + 1))
-      .one("getBuiltInCommands")?;
+   let listing = listing(ix, table)?;
    let collect = ix.func(
       *listing
          .calls()
@@ -391,7 +354,6 @@ pub fn builtin_code(ix: &Index<'_>, table: &BuiltinTable) -> Found<BuiltinCode> 
          ![collect.start, matcher.func].contains(&func.start) && !collected.contains(&func.start)
       })
       .one("built-in command by id")?;
-   // What each detour forwards and `convert` is called with.
    for (func, most, what) in [
       (collect.start, 2, "collect"),
       (convert.start, 5, "convert"),
@@ -410,20 +372,19 @@ pub fn builtin_code(ix: &Index<'_>, table: &BuiltinTable) -> Found<BuiltinCode> 
    })
 }
 
-/// Where a command keeps its id's pointer, as the matcher's callers read it
-/// back: past where the call's result sits, the nearest word loaded from it
-/// before the next call, which the tag and the id's length come before and
-/// after. A `String` is its capacity, pointer and length, so the id starts a
-/// word earlier.
+/// `getBuiltInCommands`, the listing that loads the table.
+fn listing<'ix>(ix: &'ix Index<'_>, table: &BuiltinTable) -> Found<Func<'ix>> {
+   ix.literal(b"getBuiltInCommands")
+      .and(&ix.loaders(table.table..table.table + 1))
+      .one("getBuiltInCommands")
+}
+
+/// Where a command keeps its id: the matcher's callers load the id's pointer
+/// first from the match, a word into its `String`.
 fn id_field(ix: &Index<'_>, matcher: Callee, command_size: usize) -> Found<usize> {
    let width = isize::try_from(ix.image.pointer_width).map_err(|err| err.to_string())?;
    let size = isize::try_from(command_size).map_err(|err| err.to_string())?;
-   let slot = if matcher.slot_x8 {
-      ix.isa.slot()
-   } else {
-      ix.isa.arg(0)
-   }
-   .ok_or("no return slot register")?;
+   let slot = matcher.slot(ix)?;
    let mut found = Vec::new();
    for caller in ix.funcs(ix.call_sites(matcher.func)).iter() {
       let steps = caller.flat_steps();
@@ -461,17 +422,14 @@ fn id_field(ix: &Index<'_>, matcher: Callee, command_size: usize) -> Found<usize
          }
       }
    }
-   found.sort_unstable();
-   found.dedup();
-   match found.as_slice() {
+   match dedup(found).as_slice() {
       [id] => usize::try_from(*id).map_err(|err| err.to_string()),
       ids => Err(format!("built-in command ids at {ids:x?}")),
    }
 }
 
-/// The command size whose `Matched` tail `steps` write: a zero byte at
-/// `size + 0x18` and two words after it on the same base, with `size` and
-/// `size + 0x18` both copy lengths.
+/// The command size whose `Matched` tail `steps` write, both `size` and
+/// `size + 0x18` being copy lengths.
 fn matched_layout(steps: &[Step]) -> Found<usize> {
    const SECTION: isize = 0x18;
    let imms = steps
@@ -516,10 +474,8 @@ fn matched_layout(steps: &[Step]) -> Found<usize> {
    }
 }
 
-/// The composer's submit, `submit(out, client, channel, text, len, flag)`.
-///
-/// It reads the text to send through `expressions`'s compose and returns a
-/// `Submit` saying what to do with it: send it, run a command, or drop it.
+/// The composer's submit, `submit(out, client, channel, text, len, flag)`,
+/// which composes the text through `expressions`.
 pub fn submit(ix: &Index<'_>) -> Found<Callee> {
    let compose = ix.source("expressions/src/compose.rs");
    let submit = ix
@@ -535,8 +491,7 @@ pub fn submit(ix: &Index<'_>) -> Found<Callee> {
    Ok(Callee::of(ix, &submit))
 }
 
-/// Whether `func` reads `x8`, arm64's return slot register, before writing
-/// it. Elsewhere the slot is the first argument.
+/// Whether `func` reads arm64's `x8` before writing it.
 fn slot_in_x8(ix: &Index<'_>, func: &Func<'_>) -> bool {
    const X8: Reg = 8;
    if ix.isa != Isa::Aarch64 {
@@ -616,7 +571,7 @@ fn read_slice<'a>(ix: &'a Index<'_>, slot: usize, max: usize) -> Option<&'a [u8]
    ix.image.read(ix.image.read_usize(slot)?, len)
 }
 
-fn dedup(mut found: Vec<usize>) -> Vec<usize> {
+fn dedup<T: Ord>(mut found: Vec<T>) -> Vec<T> {
    found.sort_unstable();
    found.dedup();
    found
@@ -761,45 +716,31 @@ pub fn client_new(ix: &Index<'_>) -> Found<usize> {
       .map(|func| func.start)
 }
 
-/// What runs a built-in the composer submits, and the parts of the UI's
-/// runner a hook needs.
+/// What runs a submitted built-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BuiltinRun {
-   /// `execute(out, client, state, name, name_len, matched, options) ->
-   /// Result`: the built-in's behaviour, chosen by its name. It takes the
-   /// parsed options (a `Vec` of name and value pairs) and drops them.
+   /// `execute(out, client, state, name, name_len, matched, options)`, which
+   /// owns the parsed options' `Vec`.
    pub execute:     Callee,
-   /// `runner(ui, client, text, len, draft, cx)`: the UI's run of a submitted
-   /// built-in, which resolves it, runs it through `execute` and acts on
-   /// the result.
+   /// `runner(ui, client, text, len, draft, cx)`, which resolves the draft
+   /// through `execute` and acts on the result.
    pub runner:      Callee,
-   /// `clear(ui, draft, cx)`: the draft clear `runner` calls before acting on
-   /// any result but the pickers' and an error.
+   /// `clear(ui, draft, cx)`, called by `runner` for any result but the
+   /// pickers' and an error.
    pub clear:       usize,
-   /// The size of `execute`'s result: a `u64` tag, then the variant's words.
-   /// Tag 0 sends a `String` (from the second word) as the user's message,
-   /// `u64::MAX` is an error `String` the runner shows.
+   /// `execute`'s result: tag 0 sends the `String` after it, `u64::MAX` is an
+   /// error `String`.
    pub result_size: usize,
-   /// Set from 2.0.101209, where the result is a `Result` around the action:
-   /// the first word holds this for `Ok`, and the action (the tag and words
-   /// above) follows a word later. Errors are other first words.
+   /// From 2.0.101209 the action is wrapped in a `Result`: this first word
+   /// for `Ok`, the action a word later.
    pub ok_tag:      Option<u64>,
 }
 
-/// The first word of an `Ok` result on builds that wrap the action, one of
-/// the values no error's first word takes.
-#[cfg(desktop_locators)]
+/// An `Ok` result's first word, a value no error's takes.
 pub const OK_TAG: u64 = u64::MAX - 1;
-/// What the draft clear takes.
-#[cfg(desktop_locators)]
-const CLEAR_ARITY: usize = 3;
 
-/// [`crate::locate::stack_arity`] over only the code a branch seen so far
-/// reaches or the code before falls into. The walk carries the state after a
-/// return into the code laid out past it, where an epilogue has already
-/// popped the frame, so its reads of the frame there look like arguments.
-/// What only such code reaches (unwinding pads past the return) is skipped,
-/// which misses no read of the code a call runs through.
+/// [`crate::locate::stack_arity`] skipping code only reached past a return,
+/// where the popped frame's reads look like arguments.
 fn reached_arity(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
    let mut highest = None::<usize>;
    let mut targets = std::collections::HashSet::new();
@@ -834,9 +775,7 @@ fn reached_arity(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
 }
 
 /// Fails when `func` reads more arguments than `most`, the words a detour
-/// forwards or a call passes: a detour forwarding fewer hands Discord stack
-/// garbage. Only stack reads show, so a function taking all its arguments in
-/// registers passes.
+/// forwards: fewer would hand Discord stack garbage.
 fn at_most(ix: &Index<'_>, func: usize, most: usize, what: &str) -> Found<()> {
    let func = ix.func(func)?;
    match reached_arity(ix, &func) {
@@ -850,51 +789,24 @@ fn at_most(ix: &Index<'_>, func: usize, most: usize, what: &str) -> Found<()> {
    }
 }
 
-/// Option names only the executor reads, `/ban`'s and `/nick`'s, to the
-/// built-ins' parsed options. 2.0.101209 dropped its "message: required" check,
-/// and Mach-O pools put other strings' loads within reach of `new_nick`, so
-/// the executor is the one function loading both.
-#[cfg(desktop_locators)]
+/// `/ban`'s and `/nick`'s option names, which only the executor loads both of
+/// (2.0.101209 dropped its "message: required").
 const OPTION_NAMES: [&[u8]; 2] = [b"delete_messages", b"new_nick"];
-/// The executor is a large function; the option readers that also name
-/// options are a few hundred bytes long.
-#[cfg(desktop_locators)]
+/// Smaller option readers also name options.
 const EXECUTE_MIN: usize = 1500;
-/// `execute`'s seven integer words, the return slot included.
-#[cfg(desktop_locators)]
-const EXECUTE_ARITY: usize = 7;
-/// The most words the runner takes: the message box, the client, the text's
-/// two, the draft and the window context.
-#[cfg(desktop_locators)]
-const RUNNER_ARITY: usize = 6;
-/// The most words `browse` takes, the return slot included.
-#[cfg(desktop_locators)]
-const LIST_ARITY: usize = 7;
-/// Tags the runner reads back: 1 leaves the channel, 9 opens the scheduler,
-/// and `tag & !1 == 10` are the pickers the composer opened already.
-#[cfg(desktop_locators)]
+/// Result tags the runner reads: leave the channel, open the scheduler, and
+/// (`tag & !1`) the pickers the composer opened already.
 const LEAVE: u64 = 1;
-#[cfg(desktop_locators)]
 const SCHEDULE: u64 = 9;
-#[cfg(desktop_locators)]
 const PICKERS: u64 = 10;
 
-/// The executor loads [`OPTION_NAMES`] and is called once, by the resolver that
-/// looks the submitted text up through the matcher. Its every result ends in
-/// one shared store of the whole enum:
-///
-/// ```text
-/// out[0] = tag; out[8] = a; out[0x10] = b; .. out[0x30] = f
-/// ```
-///
-/// and an error stores `u64::MAX` as the tag. The runner is the resolver's
-/// caller that, past the call, clears the draft and then compares the tag
-/// with 1 and 9:
+/// The executor loads [`OPTION_NAMES`] and has one caller, the resolver that
+/// looks the draft up through the matcher; the runner is the resolver's
+/// caller that clears the draft between the tag's compares:
 ///
 /// ```text
 /// r = resolve(..); if r.tag & !1 == 10 { .. } ..; clear(ui, draft, cx); if r.tag == 1 { .. } else if r.tag == 9 { .. }
 /// ```
-#[cfg(desktop_locators)]
 pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
    let matcher = code.matcher.func;
    let looks_up = |resolver: &Func<'_>| {
@@ -912,7 +824,7 @@ pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
          callers.iter().count() == 1 && callers.iter().all(&looks_up)
       })
       .one("built-in command executor")?;
-   if ix.isa != Isa::Aarch64 && crate::locate::stack_arity(ix, &execute) != Some(EXECUTE_ARITY) {
+   if ix.isa != Isa::Aarch64 && crate::locate::stack_arity(ix, &execute) != Some(7) {
       return Err("the built-in command executor's arguments changed".into());
    }
    let resolver = execute.callers().one("built-in command resolver")?;
@@ -927,8 +839,7 @@ pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
    let [(runner, clear)] = runners.as_slice() else {
       return Err(format!("built-in command runners: {runners:x?}"));
    };
-   // The executor's stores and the resolver's must agree on the shape, or a
-   // result written for one would be read as the other.
+   // A result written in one shape would be read as the other.
    let action_at = resolver_action_at(ix, &resolver)?;
    if action_at != if wrapped { 8 } else { 0 } {
       return Err(format!(
@@ -936,17 +847,8 @@ pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
           at {action_at:#x}"
       ));
    }
-   // A runner hook forwards six words.
-   if let Some(runner) = ix.function(runner.func)
-      && ix.isa != Isa::Aarch64
-      && let Some(arity) = crate::locate::stack_arity(ix, &runner)
-      && arity > RUNNER_ARITY
-   {
-      return Err(format!(
-         "the built-in command runner takes {arity} arguments"
-      ));
-   }
-   at_most(ix, *clear, CLEAR_ARITY, "draft clear")?;
+   at_most(ix, runner.func, 6, "runner")?;
+   at_most(ix, *clear, 3, "draft clear")?;
    Ok(BuiltinRun {
       execute,
       runner: *runner,
@@ -956,10 +858,8 @@ pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
    })
 }
 
-/// The draft clear a runner calls after `resolver`: the last call before it
-/// compares the tag with [`LEAVE`] and then [`SCHEDULE`], once it has
-/// compared it with [`PICKERS`].
-#[cfg(desktop_locators)]
+/// The call after `resolver` and a [`PICKERS`] compare that [`LEAVE`] and
+/// [`SCHEDULE`] compares follow.
 fn clears(steps: &[Step], resolver: usize) -> Option<usize> {
    const NEAR: usize = 6;
    let after = steps
@@ -994,23 +894,14 @@ fn clears(steps: &[Step], resolver: usize) -> Option<usize> {
    }
 }
 
-/// The size of the executor's result, and the first word of an `Ok` when the
-/// result wraps the action in a `Result`: the most consecutive words from 0
-/// that one stretch without calls or branches stores through the return
-/// slot, and whether one stores [`OK_TAG`] as the first word. An error stores
-/// `u64::MAX` as the first word, which a result of fewer than five words (a
-/// tag, a `String` and a flag) could not be read as.
-#[cfg(desktop_locators)]
+/// The executor's result size, the most words from 0 one straight stretch
+/// stores through the slot, and whether it stores [`OK_TAG`] first. It must
+/// store `u64::MAX` first too and hold an action: a tag, a `String`, a flag.
 fn result_layout(ix: &Index<'_>, execute: Callee) -> Found<(usize, bool)> {
    const WORD: isize = 8;
    const LEAST: usize = 5;
    let func = ix.func(execute.func)?;
-   let slot = if execute.slot_x8 {
-      ix.isa.slot()
-   } else {
-      ix.isa.arg(0)
-   }
-   .ok_or("no return slot register")?;
+   let slot = execute.slot(ix)?;
    let steps = func.flat_steps();
    let outs = moved_from(&steps, slot);
    let firsts = stored_words(ix, &steps)
@@ -1052,7 +943,6 @@ fn result_layout(ix: &Index<'_>, execute: Callee) -> Found<(usize, bool)> {
          most = most.max(run);
       }
    }
-   // A wrapped action keeps its own tag, `String` and flag past the `Ok`.
    let least = LEAST + usize::from(wrapped);
    if !errs || most < least {
       return Err(format!(
@@ -1062,42 +952,31 @@ fn result_layout(ix: &Index<'_>, execute: Callee) -> Found<(usize, bool)> {
    Ok((most * 8, wrapped))
 }
 
-/// Where the resolver puts the action in its result, which is the
-/// executor's: the offset it stores the pickers' tags ([`PICKERS`] and the
-/// next) at for the built-ins it answers itself, 0 for a bare action and a
-/// word for one wrapped in an `Ok` (stored beside it). Other constants of
-/// those values go elsewhere.
-#[cfg(desktop_locators)]
+/// Where the resolver stores the pickers' tags in the executor's result: 0
+/// bare, or a word in beside an [`OK_TAG`].
 fn resolver_action_at(ix: &Index<'_>, resolver: &Func<'_>) -> Found<isize> {
    const NEAR: usize = 3;
-   let callee = Callee::of(ix, resolver);
-   let slot = if callee.slot_x8 {
-      ix.isa.slot()
-   } else {
-      ix.isa.arg(0)
-   }
-   .ok_or("no return slot register")?;
+   let slot = Callee::of(ix, resolver).slot(ix)?;
    let steps = resolver.flat_steps();
    let outs = moved_from(&steps, slot);
    let stored = stored_words(ix, &steps)
       .into_iter()
       .filter(|&(_, base, ..)| outs.contains(&base))
       .collect::<Vec<_>>();
-   // A wrapped picker is stored beside its `Ok`, a bare one at the start.
    let wrapped = |step: usize| {
       stored
          .iter()
          .any(|&(at, _, offset, value)| offset == 0 && value == OK_TAG && at.abs_diff(step) <= NEAR)
    };
-   let mut at = stored
-      .iter()
-      .filter(|&&(step, _, offset, value)| {
-         (value | 1) == PICKERS + 1 && (offset == 0 || offset == 8 && wrapped(step))
-      })
-      .map(|&(_, _, offset, _)| offset)
-      .collect::<Vec<_>>();
-   at.sort_unstable();
-   at.dedup();
+   let at = dedup(
+      stored
+         .iter()
+         .filter(|&&(step, _, offset, value)| {
+            (value | 1) == PICKERS + 1 && (offset == 0 || offset == 8 && wrapped(step))
+         })
+         .map(|&(_, _, offset, _)| offset)
+         .collect(),
+   );
    match at[..] {
       [offset] => Ok(offset),
       _ => {
@@ -1109,7 +988,6 @@ fn resolver_action_at(ix: &Index<'_>, resolver: &Func<'_>) -> Found<isize> {
 }
 
 /// `slot` and every register `steps` copy it to.
-#[cfg(desktop_locators)]
 fn moved_from(steps: &[Step], slot: Reg) -> std::collections::HashSet<Reg> {
    let mut outs = std::collections::HashSet::from([slot]);
    for step in steps {
@@ -1122,45 +1000,32 @@ fn moved_from(steps: &[Step], slot: Reg) -> std::collections::HashSet<Reg> {
    outs
 }
 
-/// What tells a parsed command is a built-in, and the other code that
-/// resolves a submitted draft through the executor.
+/// What tells a parsed command is a built-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BuiltinLookup {
-   /// `name(command) -> Option<&'static str>`: the name of the table entry
-   /// whose name the parsed command's matches, `None` (a null pointer) for an
-   /// app's command or a name it doesn't know. Rust's own ABI returns the
-   /// `&str` in the first two return registers, on Win64 as well. The
-   /// resolver, the composer's compose and its analytics all ask it before
-   /// resolving, so the executor sees a command only once this names it.
+   /// `name(command) -> Option<&'static str>` in Rust's ABI (two return
+   /// registers, null for none), asked before anything resolves a command.
    pub name:      usize,
-   /// `analytics(ui, flag, channel, text, len)`: the composer's analytics
-   /// after a submit, which parse and resolve the draft again and so run the
-   /// executor a second time for any built-in that sends a message.
+   /// `analytics(ui, flag, channel, text, len)`, which resolves a submitted
+   /// draft a second time.
    pub analytics: usize,
 }
 
-/// The most words `analytics` takes.
-#[cfg(desktop_locators)]
-const ANALYTICS_ARITY: usize = 5;
-
-/// The name lookup is a leaf the resolver calls that loads the addresses of
-/// several table entries, returning the name an entry holds:
+/// The name lookup is a leaf of the resolver loading several entries:
 ///
 /// ```text
-/// if command[0x180] != 1 { return None } // 1 on every built-in
+/// if command[0x180] != 1 { return None }
 /// match command.name { "me" => ME.name, "nick" => NICK.name, .. _ => None }
 /// ```
 ///
-/// The resolver and the composer's compose and analytics each call it and
-/// then the resolver. Compose is the one the submit calls.
-#[cfg(desktop_locators)]
+/// Its callers that call the resolver are the compose the submit calls and
+/// the analytics.
 pub fn builtin_lookup(
    ix: &Index<'_>,
    table: &BuiltinTable,
    run: &BuiltinRun,
    submit: Callee,
 ) -> Found<BuiltinLookup> {
-   // Every built-in name the lookup knows returns its own entry.
    const LEAST_ENTRIES: usize = 3;
    const MOST_SIZE: usize = 2048;
    let resolver = ix
@@ -1169,16 +1034,10 @@ pub fn builtin_lookup(
       .one("built-in command resolver")?;
    let end = table.table + table.count * table.stride;
    let entries = |func: &Func<'_>| {
-      let mut found = func
-         .loads()
-         .into_iter()
-         .filter(|&at| {
-            (table.table..end).contains(&at) && (at - table.table).is_multiple_of(table.stride)
-         })
-         .collect::<Vec<_>>();
-      found.sort_unstable();
-      found.dedup();
-      found.len()
+      let loaded = func.loads().into_iter().filter(|&at| {
+         (table.table..end).contains(&at) && (at - table.table).is_multiple_of(table.stride)
+      });
+      dedup(loaded.collect()).len()
    };
    let name = ix
       .funcs(resolver.calls())
@@ -1194,54 +1053,26 @@ pub fn builtin_lookup(
       .and(&resolvers)
       .filter(|func| !composes.contains(&func.start))
       .one("built-in command analytics")?;
-   if let Some(arity) = crate::locate::stack_arity(ix, &analytics)
-      && arity > ANALYTICS_ARITY
-   {
-      return Err(format!(
-         "the built-in command analytics take {arity} arguments"
-      ));
-   }
+   at_most(ix, analytics.start, 5, "analytics")?;
    Ok(BuiltinLookup {
       name:      name.start,
       analytics: analytics.start,
    })
 }
 
-/// The tracker the composer's analytics sends `application_command_used`
-/// through for a submitted built-in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct BuiltinAnalytics {
-   /// `used(ui, flag: u8, command: &Command, location: *const u8,
-   /// location_len, extra: Option<&u32>)`, returning nothing. It only borrows
-   /// what it takes (the analytics drop the command after it), so a detour
-   /// may return without calling it.
-   pub used: Callee,
-   /// How many words `used` takes: all in registers on System V and arm64,
-   /// the last two on the stack past the home space on Win64.
-   pub args: usize,
-}
-
-/// The location the analytics name a submitted command with.
-#[cfg(desktop_locators)]
 const SLASH_UI: &[u8] = b"slash_ui";
-/// The event `used` sends, a couple of calls down.
-#[cfg(desktop_locators)]
 const COMMAND_USED: &[u8] = b"application_command_used";
-/// What `used` takes.
-#[cfg(desktop_locators)]
 const USED_ARITY: usize = 6;
 
-/// The analytics resolve a submitted built-in again and hand it to the one
-/// function they pass `"slash_ui"`, which builds the event and sends it
-/// through a wrapper to the function naming it:
+/// The tracker `used(ui, flag, &command, location, len, extra)` the analytics
+/// report a run built-in through. It only borrows what it takes, so a detour
+/// may skip it.
 ///
 /// ```text
 /// analytics: if name(&command).is_some() { ..; used(ui, flag, &command, "slash_ui", 8, None) }
 /// used -> track -> emit("application_command_used", ..)
 /// ```
-#[cfg(desktop_locators)]
-pub fn builtin_analytics(ix: &Index<'_>, lookup: &BuiltinLookup) -> Found<BuiltinAnalytics> {
-   // The tracker builds the whole event, a little over 1 KB.
+pub fn builtin_analytics(ix: &Index<'_>, lookup: &BuiltinLookup) -> Found<Callee> {
    const TRACKER: usize = 0x1000;
    let locations = ix
       .text(SLASH_UI)
@@ -1273,7 +1104,7 @@ pub fn builtin_analytics(ix: &Index<'_>, lookup: &BuiltinLookup) -> Found<Builti
       .text(COMMAND_USED)
       .into_iter()
       .collect::<std::collections::HashSet<_>>();
-   if !reaches(ix, used, TRACKER, |func| {
+   if !reaches(ix, used, TRACKER, 3, |func| {
       func.loads().iter().any(|at| names.contains(at))
    }) {
       return Err(format!("{used:#x} sends no application_command_used"));
@@ -1286,16 +1117,12 @@ pub fn builtin_analytics(ix: &Index<'_>, lookup: &BuiltinLookup) -> Found<Builti
          "{used:#x} is passed {passed} arguments and reads {read}"
       ));
    }
-   Ok(BuiltinAnalytics {
-      used: Callee::of(ix, &func),
-      args: passed,
-   })
+   Ok(Callee::of(ix, &func))
 }
 
 /// How many arguments the call ending `before` passes: the highest argument
-/// register it sets since the previous call, or on Win64 the run of stack
-/// slots past the home space it stores to.
-#[cfg(desktop_locators)]
+/// register set since the last call, plus Win64's stack slots past the home
+/// space.
 fn call_arity(ix: &Index<'_>, before: &[Step]) -> usize {
    const HOME: isize = 0x20;
    let start = before
@@ -1332,61 +1159,40 @@ fn call_arity(ix: &Index<'_>, before: &[Step]) -> usize {
    }
 }
 
-/// Where the `/` list puts the built-ins, and how its items and sections
-/// hold them.
+/// How the `/` list sections the built-ins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BuiltinSections {
-   /// `browse(out, ..) -> Vec<Section>`: the list under a bare `/`, one
-   /// section per app, Discord's built-ins last.
+   /// `browse(out, ..) -> Vec<Section>`, the bare `/` list's sections.
    pub browse:       Callee,
-   /// `typed(env) -> Rc<[Item]>`: the closure that lists the built-ins
-   /// matching what follows a typed `/`, taking its environment and returning
-   /// the `Rc`'s pointer and length in Rust's two return registers. An item
-   /// is a command, the label's `String` that shows on its right, then a
-   /// flag; the `Rc` keeps its two counts before the items.
+   /// `typed(env) -> Rc<[Item]>` in Rust's ABI, the built-ins matching a
+   /// typed `/`; an item is a command, its label's `String`, then a flag.
    pub typed:        usize,
    pub item_size:    usize,
    pub section_size: usize,
-   /// The built-in section's tag, the first word of a section.
    pub builtin_tag:  u64,
-   /// An app's section's tag. Sections of this kind are told apart by the
-   /// app id after the tag, where the built-in section has one key.
+   /// An app's section's tag, told apart by the app id after it.
    pub app_tag:      u64,
    pub app_id_at:    usize,
-   /// Where a section keeps its name's `String`.
    pub name_at:      usize,
-   /// Where a section keeps its `Vec` of commands.
    pub commands_at:  usize,
 }
 
-/// Every built-in is labelled by this intl key, which a `&str` in data names.
-#[cfg(desktop_locators)]
 const SECTION_KEY: &[u8] = b"COMMAND_SECTION_BUILT_IN_NAME";
 
-/// The function that groups the commands of the bare `/` list in sections.
-///
-/// The built-in label's `&str` is loaded by the matcher and by `browse`
-/// (twice, calling the listing twice). `browse` formats the label and builds
-/// its section right after, the tag first:
+/// `browse` is the one loader of the built-in label besides the matcher that
+/// loads it twice and lists the built-ins twice:
 ///
 /// ```text
 /// name = intl(.., KEY); section = { tag: 2, .., name @ +0x10, commands @ +0x28, .. }
 /// sections.push(section)   // imul n, size
 /// ```
-///
-/// It files each app's commands under the section whose tag is the app tag
-/// and whose id is the command's app, comparing the tag in place.
-#[cfg(desktop_locators)]
 pub fn builtin_sections(
    ix: &Index<'_>,
    table: &BuiltinTable,
    code: &BuiltinCode,
 ) -> Found<BuiltinSections> {
    const STRING: usize = 0x18;
-   let listing = ix
-      .literal(b"getBuiltInCommands")
-      .and(&ix.loaders(table.table..table.table + 1))
-      .one("getBuiltInCommands")?;
+   let listing = listing(ix, table)?;
    let key = ix
       .text(SECTION_KEY)
       .into_iter()
@@ -1430,8 +1236,7 @@ pub fn builtin_sections(
          .iter()
          .any(|step| matches!(step.op, Op::Addr { target, .. } if target == *key))
    };
-   // The typed list's labelling closure: called once by a query that formats
-   // the label for it, it calls the listing and lays the items out itself.
+   // Called once by a query that formats the label for it.
    let typed = listing
       .callers()
       .filter(|func| !loads_key(func))
@@ -1446,12 +1251,7 @@ pub fn builtin_sections(
       })
       .filter(|func| constants(ix, func).contains(&(item_size as u64)))
       .one("built-in typed list")?;
-   // Its hook forwards seven words.
-   if ix.isa != Isa::Aarch64
-      && crate::locate::stack_arity(ix, &browse).is_some_and(|arity| arity > LIST_ARITY)
-   {
-      return Err("the built-in command list's arguments changed".into());
-   }
+   at_most(ix, browse.start, 7, "list")?;
    at_most(ix, typed.start, 1, "typed list")?;
    Ok(BuiltinSections {
       browse: Callee::of(ix, &browse),
@@ -1466,9 +1266,7 @@ pub fn builtin_sections(
    })
 }
 
-/// The one tag other than the built-in one that `browse` compares a section's
-/// first word with, in place or once loaded.
-#[cfg(desktop_locators)]
+/// The one other small tag `browse` compares a section's first word with.
 fn app_tag(browse: &Func<'_>, builtin_tag: u64) -> Found<u64> {
    const MOST_TAG: u64 = 8;
    let steps = browse.flat_steps();
@@ -1504,10 +1302,8 @@ fn app_tag(browse: &Func<'_>, builtin_tag: u64) -> Found<u64> {
    }
 }
 
-/// The built-in section's tag and the sections' size: past `browse`'s last
-/// load of the label key, the first small constant it stores (the tag), and
-/// the first multiplier after it, which indexes the sections it pushes onto.
-#[cfg(desktop_locators)]
+/// The built-in section's tag and size: past the last load of the label, the
+/// first small constant stored and the first multiplier after it.
 fn browse_section(ix: &Index<'_>, browse: &Func<'_>, key: usize) -> Found<(u64, usize)> {
    const MOST_TAG: u64 = 8;
    let steps = browse.flat_steps();
@@ -1515,10 +1311,9 @@ fn browse_section(ix: &Index<'_>, browse: &Func<'_>, key: usize) -> Found<(u64, 
       .iter()
       .rposition(|step| matches!(step.op, Op::Addr { target, .. } if target == key))
       .ok_or("browse loads no label")?;
-   let stored = stored_imms(&steps[last..]);
-   let (at, tag) = stored
+   let (at, _, _, tag) = stored_words(ix, &steps[last..])
       .into_iter()
-      .find(|&(_, tag)| tag > 0 && tag < MOST_TAG)
+      .find(|&(.., tag)| tag > 0 && tag < MOST_TAG)
       .ok_or("browse stores no built-in section tag")?;
    let size = steps[last + at..]
       .iter()
@@ -1527,51 +1322,8 @@ fn browse_section(ix: &Index<'_>, browse: &Func<'_>, key: usize) -> Found<(u64, 
    Ok((tag, usize::try_from(size).map_err(|err| err.to_string())?))
 }
 
-/// The constants `steps` store as words, with where each store sits: an
-/// immediate stored directly, or one moved into the register stored, as
-/// arm64 stores no immediates.
-#[cfg(desktop_locators)]
-fn stored_imms(steps: &[Step]) -> Vec<(usize, u64)> {
-   let mut held = [None::<u64>; 32];
-   let mut found = Vec::new();
-   for (at, step) in steps.iter().enumerate() {
-      match step.op {
-         Op::Store {
-            value: Value::Imm(value),
-            size: 8,
-            ..
-         } => found.push((at, value)),
-         Op::Store {
-            value: Value::Reg(reg),
-            size: 8,
-            ..
-         } => {
-            if let Some(value) = held.get(usize::from(reg)).copied().flatten() {
-               found.push((at, value));
-            }
-         },
-         Op::Imm { reg, value } => {
-            if let Some(slot) = held.get_mut(usize::from(reg)) {
-               *slot = Some(value);
-            }
-            continue;
-         },
-         _ => {},
-      }
-      for (reg, slot) in held.iter_mut().enumerate() {
-         if step.writes & (1 << reg) != 0 {
-            *slot = None;
-         }
-      }
-   }
-   found
-}
-
-/// The constants `steps` store as words, through stores and pair stores, as
-/// `(step, base, offset, value)`: an immediate stored directly, or one moved
-/// into a register stored. On arm64 a pair of constant words can also come
-/// from a 16-byte literal, `ldr q, [page, #imm]` then `str q, [base, #imm]`.
-#[cfg(desktop_locators)]
+/// The constant words `steps` store, as `(step, base, offset, value)`, directly
+/// or through a register, including arm64's 16-byte literals.
 fn stored_words(ix: &Index<'_>, steps: &[Step]) -> Vec<(usize, Reg, isize, u64)> {
    const WORD: isize = 8;
    let mut held = [None::<u64>; 32];
@@ -1642,10 +1394,7 @@ fn stored_words(ix: &Index<'_>, steps: &[Step]) -> Vec<(usize, Reg, isize, u64)>
    found
 }
 
-/// Follows a 16-byte literal through `q` registers: `ldr q, [page, #imm]`
-/// from a page `pages` holds loads the two words there, and `str q,
-/// [base, #imm]` of a loaded one hands them to `stored`.
-#[cfg(desktop_locators)]
+/// Follows `ldr q, [page, #imm]` from a known page into `str q, [base, #imm]`.
 fn q_literal(
    ix: &Index<'_>,
    word: u32,
@@ -1683,7 +1432,6 @@ fn q_literal(
 }
 
 /// The constants `func` loads or multiplies by.
-#[cfg(desktop_locators)]
 fn constants(ix: &Index<'_>, func: &Func<'_>) -> std::collections::HashSet<u64> {
    func
       .flat_steps()
@@ -1697,9 +1445,7 @@ fn constants(ix: &Index<'_>, func: &Func<'_>) -> std::collections::HashSet<u64> 
       .collect()
 }
 
-/// The multiplier of an x86 `imul reg, src, imm` or an arm64 `mov reg, imm`
-/// feeding a `madd`, as an array index scales by its stride.
-#[cfg(desktop_locators)]
+/// The multiplier of an x86 `imul reg, src, imm`, or an arm64 immediate.
 fn stride(ix: &Index<'_>, step: &Step) -> Option<u64> {
    use crate::index::Native;
    match step.native {
@@ -1719,53 +1465,34 @@ fn stride(ix: &Index<'_>, step: &Step) -> Option<u64> {
    }
 }
 
-/// Where a built-in option's choices go as the built-in is converted.
+/// Where a built-in option's choices go as it is converted.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BuiltinChoices {
-   /// `push(options, option)`: converts one built-in option (its static
-   /// `BuiltinOption`) into a command option and pushes it onto `options`, a
-   /// `Vec` whose length sits at `options_len_at` and pointer at
-   /// `options_ptr_at`. Some builds keep a copy per chained slice.
+   /// `push(options, option)`, which converts a `BuiltinOption` onto the
+   /// options `Vec`; some builds keep one per chained slice.
    pub push:            Vec<Callee>,
-   /// Whether `push` takes the fold closure that points at the accumulator
-   /// (`&mut &mut acc`, Windows and macOS) rather than the accumulator.
+   /// `push` takes the fold closure (`&mut &mut acc`, Windows and macOS).
    pub acc_behind:      bool,
    pub options_len_at:  usize,
    pub options_ptr_at:  usize,
    pub option_size:     usize,
-   /// Where a command option keeps its choices' `Vec`. Only Discord's own
-   /// options with choices (`/ban`'s `delete_messages`, `/timeout`'s
-   /// `duration`) can confirm it, once converted.
+   /// Confirmed at run time on Discord's own options with choices.
    pub choices_at:      usize,
    pub choice_size:     usize,
-   /// Where a choice keeps its value, after its name and two optional
-   /// localizations. An integer is [`CHOICE_INTEGER`] then the `i64`.
+   /// Past a choice's name and two optional localizations.
    pub choice_value_at: usize,
 }
 
-/// The first word of an integer choice value, past every `String` capacity.
+/// An integer choice value's first word, past every `String` capacity.
 pub const CHOICE_INTEGER: u64 = 0x8000_0000_0000_0000;
-/// Where a converted option keeps its choices, checked against Discord's own
-/// options with choices at run time.
-#[cfg(desktop_locators)]
 const CHOICES_AT: usize = 0x50;
-/// A choice's size, which `push` or a builder it calls sizes the choice
-/// `Vec`s by.
-#[cfg(desktop_locators)]
 const CHOICE_SIZE: u64 = 0x60;
-/// Where a choice keeps its value, checked at run time like [`CHOICES_AT`].
-#[cfg(desktop_locators)]
 const CHOICE_VALUE_AT: usize = 0x48;
-/// Where `push`'s accumulator keeps the options' length, the pointer after.
-#[cfg(desktop_locators)]
 const OPTIONS_LEN_AT: usize = 8;
 
-/// Whether `func` takes `(acc, option)`, reading the option's type byte from
-/// its second argument before any call, and if so whether it first loads the
-/// accumulator through its first (`Some(true)`). An extend that inlines the
-/// push for one of its chained slices reads the type from a loop register
-/// instead, and is not a push.
-#[cfg(desktop_locators)]
+/// Whether `func` reads the option's type byte off its second argument before
+/// any call, and whether it loads the accumulator through its first. An
+/// extend that inlines a push reads it off a loop register instead.
 fn push_args(ix: &Index<'_>, func: &Func<'_>) -> Option<bool> {
    const HEAD: usize = 64;
    let type_at = isize::try_from(option::TYPE).ok()?;
@@ -1812,51 +1539,32 @@ fn push_args(ix: &Index<'_>, func: &Func<'_>) -> Option<bool> {
    None
 }
 
-/// `convert` collects its entry's options through a fold that calls `push`
-/// per option, a few calls down:
+/// `push` reads the option's required and type bytes a few calls under
+/// `convert`, and sizes the choices it builds:
 ///
 /// ```text
 /// convert -> collect -> extend -> push(acc, option)
 /// push: .. t = option.type; ..; n = acc.len; p = acc.ptr + n * size; p.. = ..; acc.len = n + 1
 /// ```
-///
-/// `push` reads the option's required and type bytes, and the static choice
-/// builders it calls store [`CHOICE_INTEGER`] at each choice's value.
-#[cfg(desktop_locators)]
 pub fn builtin_choices(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinChoices> {
-   const DEPTH: usize = 4;
    const LARGEST: usize = 0x4000;
    let fields =
       [option::REQUIRED, option::TYPE].map(|at| isize::try_from(at).unwrap_or(isize::MAX));
-   let mut seen = std::collections::HashSet::new();
-   let mut front = vec![code.convert.func];
    let mut pushes = Vec::new();
-   for _ in 0..DEPTH {
-      let mut next = Vec::new();
-      for at in front {
-         let Some(func) = ix.function(at).filter(|func| func.size() <= LARGEST) else {
-            continue;
-         };
-         let steps = func.flat_steps();
-         let reads = |field: isize| {
-            steps
-               .iter()
-               .any(|step| matches!(step.op, Op::Load { size: 1, offset, .. } if offset == field))
-         };
-         if fields.iter().all(|&field| reads(field))
-            && let Some(behind) = push_args(ix, &func)
-         {
-            pushes.push((func, behind));
-         }
-         next.extend(
-            func
-               .calls()
-               .into_iter()
-               .filter(|&callee| seen.insert(callee)),
-         );
+   reaches(ix, code.convert.func, LARGEST, 4, |func| {
+      let steps = func.flat_steps();
+      let reads = |field: isize| {
+         steps
+            .iter()
+            .any(|step| matches!(step.op, Op::Load { size: 1, offset, .. } if offset == field))
+      };
+      if fields.iter().all(|&field| reads(field))
+         && let Some(behind) = push_args(ix, func)
+      {
+         pushes.push((*func, behind));
       }
-      front = next;
-   }
+      false
+   });
    if pushes.is_empty() {
       return Err("no built-in option push".into());
    }
@@ -1923,8 +1631,7 @@ pub fn builtin_choices(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinChoic
    })
 }
 
-/// Where a converted option keeps what a built-in's option sets beyond its
-/// name, description and choices, and how a choice tells a number apart.
+/// Where a converted option keeps its bounds and channel types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OptionLayout {
    /// `Option<f64>`s.
@@ -1933,33 +1640,21 @@ pub struct OptionLayout {
    /// `Option<u32>`s.
    pub min_length:       Bound,
    pub max_length:       Bound,
-   /// A `Vec<u16>` of channel types.
+   /// A `Vec<u16>`.
    pub channel_types_at: usize,
-   /// `bool`s.
-   pub required_at:      usize,
-   pub autocomplete_at:  usize,
-   /// The option type's `u8`.
-   pub type_at:          usize,
-   /// The first word of a number choice's value, the `f64` in the next word.
+   /// A number choice value's first word, the `f64` after it.
    pub choice_number:    u64,
 }
 
-/// An `Option` of a niche-less number: its tag, then the number.
+/// An `Option` of a number: a tag (0 `None`, 1 `Some`) then the number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Bound {
    pub tag_at:   usize,
-   /// How wide the serializer reads the tag: rustc widens it to the number's
-   /// alignment, 8 bytes before an `f64` and 4 before a `u32`.
+   /// rustc widens the tag to the number's alignment.
    pub tag_size: u8,
-   /// The tag of `Some`, rustc's discriminant for it, which the `f64`
-   /// bounds' serializers compare the tag with on Linux and Windows. `None`
-   /// is 0.
-   pub some:     u32,
    pub value_at: usize,
 }
 
-/// The fields of `CommandOption` the locator reads.
-#[cfg(desktop_locators)]
 const OPTION_FIELDS: [&[u8]; 9] = [
    b"min_value",
    b"max_value",
@@ -1972,28 +1667,12 @@ const OPTION_FIELDS: [&[u8]; 9] = [
    b"type",
 ];
 
-/// A converted option is a `CommandOption`, whose serializer passes each
-/// field's name with its address, and whose choices are `CommandChoice`s:
+/// From `CommandOption`'s serializer, which reads each `Option` tag at its
+/// width to count skipped fields, then passes each field with its address:
 ///
 /// ```text
 /// serialize_struct("CommandOption", n); ..; serialize_field("min_value", &option.min_value); ..
 /// ```
-///
-/// Before that it reads every `Option` tag to count the fields it skips, at
-/// the width rustc gives the tag. The serializer each bound's value goes
-/// through reads its tag and its number off one pointer, the number right
-/// after the tag.
-///
-/// A choice's value is `Integer(i64)`, `Number(f64)` or `String`, the
-/// integer and the number in the `String` capacity's niche. Its serializer
-/// numbers the niche variants from [`CHOICE_INTEGER`], compares the number
-/// with 1 and no higher, and reads an `f64` a word in:
-///
-/// ```text
-/// w = value[0]; i = if w < 0 { w ^ 1 << 63 } else { 2 }
-/// if i == 0 { i64(value[1]) } else if i == 1 { f64(value[1]) } else { str(value[1], value[2]) }
-/// ```
-#[cfg(desktop_locators)]
 pub fn builtin_option_layout(ix: &Index<'_>, choices: &BuiltinChoices) -> Found<OptionLayout> {
    use crate::locate::serde_layout;
    const F64: Payload = Payload::Float(8);
@@ -2032,7 +1711,6 @@ pub fn builtin_option_layout(ix: &Index<'_>, choices: &BuiltinChoices) -> Found<
       Ok(Bound {
          tag_at,
          tag_size,
-         some: 1,
          value_at: tag_at + usize::from(tag_size),
       })
    };
@@ -2042,27 +1720,20 @@ pub fn builtin_option_layout(ix: &Index<'_>, choices: &BuiltinChoices) -> Found<
       min_length:       bound(b"min_length", U32)?,
       max_length:       bound(b"max_length", U32)?,
       channel_types_at: at(b"channel_types")?,
-      required_at:      at(b"required")?,
-      autocomplete_at:  at(b"autocomplete")?,
-      type_at:          at(b"type")?,
       choice_number:    choice_number(ix, choices)?,
    })
 }
 
-/// The most bytes of a serde field serializer, a short generic shim, or a
-/// function it calls on the way to the value.
-#[cfg(desktop_locators)]
+/// The most bytes of a serde shim on the way to a value.
 const SHIM: usize = 0x400;
 
 /// What a bound holds after its tag.
-#[cfg(desktop_locators)]
 #[derive(Clone, Copy)]
 enum Payload {
    Int(usize),
    Float(usize),
 }
 
-#[cfg(desktop_locators)]
 impl Payload {
    const fn size(self) -> usize {
       match self {
@@ -2071,9 +1742,7 @@ impl Payload {
    }
 }
 
-/// Every `(offset, width)` the serializer's `steps` read off the option it
-/// was handed, in place or into a register.
-#[cfg(desktop_locators)]
+/// Every `(offset, width)` the serializer's `steps` read off its option.
 fn tag_reads(ix: &Index<'_>, steps: &[Step]) -> Found<Vec<(usize, u8)>> {
    let root = ix
       .isa
@@ -2103,10 +1772,8 @@ fn tag_reads(ix: &Index<'_>, steps: &[Step]) -> Found<Vec<(usize, u8)>> {
       .collect())
 }
 
-/// `(base, offset, size)` of an arm64 integer load `ldr rt, [base, #offset]!`,
-/// which reads `base + offset` before moving `base` there. macOS reads
-/// `max_value`'s tag this way.
-#[cfg(desktop_locators)]
+/// `(base, offset, size)` of an arm64 `ldr rt, [base, #offset]!`, as macOS
+/// reads `max_value`'s tag.
 fn pre_indexed(ix: &Index<'_>, step: &Step) -> Option<(Reg, isize, u8)> {
    use crate::index::op::Native;
    const PRE: u32 = 1 << 11;
@@ -2124,15 +1791,13 @@ fn pre_indexed(ix: &Index<'_>, step: &Step) -> Option<(Reg, isize, u8)> {
    (word & PRE != 0 && word & SIMD == 0).then(|| (rn, imm, 1 << (word >> 30)))
 }
 
-/// Whether `serializer` or a function it reaches reads a tag and, right
-/// after it, `payload` off one register, the tag alone or with the payload
-/// as a pair.
-#[cfg(desktop_locators)]
+/// Whether `serializer` or what it reaches reads a tag and, right after it,
+/// `payload` off one register.
 fn reads_after_tag(ix: &Index<'_>, serializer: usize, payload: Payload) -> bool {
    let Ok(after) = isize::try_from(payload.size()) else {
       return false;
    };
-   reaches(ix, serializer, SHIM, |func| {
+   reaches(ix, serializer, SHIM, 3, |func| {
       let steps = func.flat_steps();
       let tags = steps
          .iter()
@@ -2185,19 +1850,18 @@ fn reads_after_tag(ix: &Index<'_>, serializer: usize, payload: Payload) -> bool 
    })
 }
 
-/// Whether `test` holds for `from` or a function it calls or jumps to, a few
-/// calls down, through functions of at most `largest` bytes.
-#[cfg(desktop_locators)]
-fn reaches(
-   ix: &Index<'_>,
+/// Whether `test` holds for `from` or a function it calls, `depth` calls
+/// down, through functions of at most `largest` bytes.
+fn reaches<'ix>(
+   ix: &'ix Index<'_>,
    from: usize,
    largest: usize,
-   mut test: impl FnMut(&Func<'_>) -> bool,
+   depth: usize,
+   mut test: impl FnMut(&Func<'ix>) -> bool,
 ) -> bool {
-   const DEPTH: usize = 3;
    let mut seen = std::collections::HashSet::from([from]);
    let mut front = vec![from];
-   for _ in 0..DEPTH {
+   for _ in 0..depth {
       let mut next = Vec::new();
       for at in front {
          let Some(func) = ix.function(at).filter(|func| func.size() <= largest) else {
@@ -2220,7 +1884,6 @@ fn reaches(
 
 /// `(base, offset)` of a load into a floating-point register: x86's `movsd`
 /// or `movq xmm, [base + offset]`, arm64's `ldr d, [base, #offset]`.
-#[cfg(desktop_locators)]
 fn float_load(ix: &Index<'_>, step: &Step) -> Option<(Reg, isize)> {
    use crate::index::op::Native;
    match step.native {
@@ -2261,11 +1924,13 @@ fn float_load(ix: &Index<'_>, step: &Step) -> Option<(Reg, isize)> {
    }
 }
 
-/// The first word of a number choice's value. Checks that choices keep
-/// their value where [`BuiltinChoices`] says, and that the value's
-/// serializer reads a word, then an `f64` behind the one niche variant past
-/// the integer's.
-#[cfg(desktop_locators)]
+/// A number choice value's first word. A choice's value is `Integer(i64)`,
+/// `Number(f64)` or `String`, the numbers in the capacity's niche:
+///
+/// ```text
+/// w = value[0]; i = if w < 0 { w ^ 1 << 63 } else { 2 }
+/// if i == 0 { i64(value[1]) } else if i == 1 { f64(value[1]) } else { str(value[1], value[2]) }
+/// ```
 fn choice_number(ix: &Index<'_>, choices: &BuiltinChoices) -> Found<u64> {
    use crate::locate::serde_layout;
    let choice = serde_layout::struct_serializer(ix, b"CommandChoice", &[b"name", b"value"])?;
@@ -2279,7 +1944,7 @@ fn choice_number(ix: &Index<'_>, choices: &BuiltinChoices) -> Found<u64> {
    }
    let value = serde_layout::field_serializer(ix, &steps, b"value")?;
    let mut found = Vec::new();
-   reaches(ix, value, SHIM, |func| {
+   reaches(ix, value, SHIM, 3, |func| {
       if let Some(highest) = niche_variants(ix, func) {
          found.push((func.start, highest));
       }
@@ -2297,10 +1962,8 @@ fn choice_number(ix: &Index<'_>, choices: &BuiltinChoices) -> Found<u64> {
    }
 }
 
-/// The highest niche variant `func` compares a choice value's variant with,
-/// if it reads the value's first word and an `f64` a word in off the same
-/// register, and a `String`'s pointer and length.
-#[cfg(desktop_locators)]
+/// The highest niche variant `func` compares with, if it reads a choice
+/// value's first word, an `f64` a word in, and a `String`.
 fn niche_variants(ix: &Index<'_>, func: &Func<'_>) -> Option<u64> {
    const MOST: usize = 0x100;
    if func.size() > MOST {

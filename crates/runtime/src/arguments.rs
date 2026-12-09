@@ -2,8 +2,6 @@
 //! run with: typed out after `/name` on mobile, or picked through the options
 //! Desktop draws from Discord's application command index.
 
-use serde::Deserialize;
-
 /// The most options Discord lists for one command.
 const MAX_PARAMETERS: usize = 25;
 /// Discord's limit on an option's name.
@@ -158,10 +156,6 @@ pub enum Input<'a> {
 }
 
 /// Checks `parameters` the way Discord checks an app's options.
-///
-/// Names are lowercase without spaces and unique, descriptions are not empty,
-/// every required parameter comes before the optional ones, and choices,
-/// bounds and channel types only go on the kinds that take them.
 pub fn validate(parameters: Vec<Parameter>) -> Result<Vec<Parameter>, String> {
    if parameters.len() > MAX_PARAMETERS {
       return Err(format!("more than {MAX_PARAMETERS} parameters"));
@@ -403,13 +397,35 @@ pub struct Invocation {
    pub arguments: Vec<Argument>,
 }
 
-/// The invocation `path` and `input` make of a command taking `parameters`,
-/// or `subcommands` when it has any, or why they don't fit it.
-///
+/// What a command runs with: the line after its name when it declares no
+/// parameters, else its subcommand's path and values.
+pub enum Run {
+   Text(String),
+   Invoked(Invocation),
+}
+
+impl Run {
+   /// What `path` and `input` run a command taking `parameters` (`None` for
+   /// the line) or `subcommands` with, or why they don't fit it.
+   pub fn of(
+      parameters: Option<&[Parameter]>,
+      subcommands: &[Subcommand],
+      path: &[String],
+      input: Input<'_>,
+   ) -> Result<Self, String> {
+      match (parameters, input) {
+         (None, Input::Typed(text)) if path.is_empty() => Ok(Self::Text(text.trim().to_owned())),
+         (None, Input::Picked(picked)) if path.is_empty() => Ok(Self::Text(joined(&picked))),
+         (parameters, input) => {
+            invoke(parameters.unwrap_or_default(), subcommands, path, input).map(Self::Invoked)
+         },
+      }
+   }
+}
+
 /// Typed text after a `path` that stops short of a leaf names the rest of it,
-/// so `/notes config show` typed on mobile and the `notes config show` leaf
-/// desktop lists run the same subcommand.
-pub fn invoke(
+/// so `/notes config show` typed on mobile runs desktop's `notes config show`.
+fn invoke(
    parameters: &[Parameter],
    subcommands: &[Subcommand],
    path: &[String],
@@ -473,11 +489,8 @@ pub fn parameters_at(
    leaf_at(subcommands, path).map(|leaf| leaf.parameters)
 }
 
-/// The arguments `input` gives `parameters`, in declared order, or why it
-/// doesn't fit them.
-///
-/// Typed text fills each parameter from one word or one `"quoted run"`, and
-/// the last parameter, when it takes text, takes the rest of the line.
+/// The arguments `input` gives `parameters`, in declared order. Typed text
+/// fills each from a word or `"quoted run"`, a last text one taking the rest.
 pub fn parse(parameters: &[Parameter], input: Input<'_>) -> Result<Vec<Argument>, String> {
    let picked = match input {
       Input::Typed(text) => typed(parameters, text)?,
@@ -538,8 +551,8 @@ fn typed(parameters: &[Parameter], text: &str) -> Result<Vec<Argument>, String> 
    Ok(arguments)
 }
 
-/// `value` as `parameter` takes it: one of its choices, by value or by name,
-/// and within its bounds.
+/// `value` as `parameter` takes it: one of its choices (named ones were
+/// resolved by [`coerce`]), and within its bounds.
 fn within(parameter: &Parameter, value: Value) -> Result<Value, String> {
    let name = &parameter.name;
    if !parameter.choices.is_empty() {
@@ -554,17 +567,10 @@ fn within(parameter: &Parameter, value: Value) -> Result<Value, String> {
             (left, right) => left == right,
          }
       };
-      let by_name = |choice: &&Choice| {
-         match &value {
-            Value::Text(text) => choice.name.eq_ignore_ascii_case(text),
-            _ => false,
-         }
-      };
       return parameter
          .choices
          .iter()
          .find(|choice| same(choice))
-         .or_else(|| parameter.choices.iter().find(by_name))
          .map(|choice| {
             match (parameter.kind, &choice.value) {
                #[expect(clippy::cast_precision_loss, reason = "a number parameter is an f64")]
@@ -589,32 +595,20 @@ fn within(parameter: &Parameter, value: Value) -> Result<Value, String> {
       _ => None,
    };
    if let Some(number) = number {
-      if parameter.min_value.is_some_and(|low| number < low) {
-         return Err(format!(
-            "{name} is at least {}",
-            parameter.min_value.unwrap_or_default()
-         ));
+      if let Some(low) = parameter.min_value.filter(|&low| number < low) {
+         return Err(format!("{name} is at least {low}"));
       }
-      if parameter.max_value.is_some_and(|high| number > high) {
-         return Err(format!(
-            "{name} is at most {}",
-            parameter.max_value.unwrap_or_default()
-         ));
+      if let Some(high) = parameter.max_value.filter(|&high| number > high) {
+         return Err(format!("{name} is at most {high}"));
       }
    }
    if let Value::Text(text) = &value {
       let length = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
-      if parameter.min_length.is_some_and(|low| length < low) {
-         return Err(format!(
-            "{name} takes at least {} characters",
-            parameter.min_length.unwrap_or_default()
-         ));
+      if let Some(low) = parameter.min_length.filter(|&low| length < low) {
+         return Err(format!("{name} takes at least {low} characters"));
       }
-      if parameter.max_length.is_some_and(|high| length > high) {
-         return Err(format!(
-            "{name} takes at most {} characters",
-            parameter.max_length.unwrap_or_default()
-         ));
+      if let Some(high) = parameter.max_length.filter(|&high| length > high) {
+         return Err(format!("{name} takes at most {high} characters"));
       }
    }
    Ok(value)
@@ -759,40 +753,6 @@ pub fn joined(arguments: &[Argument]) -> String {
       .join(" ")
 }
 
-/// An option of an interaction Discord's client sends for a picked command.
-#[derive(Deserialize)]
-pub struct InteractionOption {
-   pub name:    String,
-   pub value:   OptionValue,
-   /// Set on the one being typed, in an autocomplete interaction.
-   #[serde(default)]
-   pub focused: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub enum OptionValue {
-   Boolean(bool),
-   Integer(i64),
-   Number(f64),
-   Text(String),
-}
-
-impl From<InteractionOption> for Argument {
-   fn from(option: InteractionOption) -> Self {
-      let value = match option.value {
-         OptionValue::Boolean(flag) => Value::Boolean(flag),
-         OptionValue::Integer(number) => Value::Integer(number),
-         OptionValue::Number(number) => Value::Number(number),
-         OptionValue::Text(text) => Value::Text(text),
-      };
-      Self {
-         name: option.name,
-         value,
-      }
-   }
-}
-
 #[cfg(test)]
 mod tests {
    use super::*;
@@ -899,11 +859,10 @@ mod tests {
          parameter("ratio", ParameterKind::Number, true),
          parameter("note", ParameterKind::Text, false),
       ];
-      let options: Vec<InteractionOption> = serde_json::from_str(
-         r#"[{"name":"ratio","type":10,"value":2},{"name":"role","type":8,"value":"99"}]"#,
-      )
-      .unwrap();
-      let picked = options.into_iter().map(Argument::from).collect();
+      let picked = vec![
+         argument("ratio", Value::Integer(2)),
+         argument("role", Value::Text("99".to_owned())),
+      ];
       assert_eq!(parse(&parameters, Input::Picked(picked)).unwrap(), [
          argument("role", Value::Role(99)),
          argument("ratio", Value::Number(2.0)),

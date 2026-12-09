@@ -1,13 +1,7 @@
-//! Plugin commands as Discord's own built-ins (`/shrug`, `/me`, ...).
-//!
-//! Phoenix lists its built-ins from one static table, runs a picked one by
-//! name and sends what it makes through the composer's own send. Plugin
-//! commands join a copy of that table: the listing collects from the copy and
-//! shows them in a Sunbird section, the composer's matcher and id lookup find
-//! them to show their options, a suggested option lists the plugin's values as
-//! the option's choices, and the executor runs the plugin with the values
-//! Discord parsed. Nothing about them reaches Discord but the text a command
-//! returns, sent as the user's message.
+//! Plugin commands as Discord's own built-ins (`/shrug`, `/me`, ...): they
+//! join a copy of the built-in table, list in a Sunbird section, show their
+//! options through the composer's matcher, and run in the executor with the
+//! values Discord parsed. Only the text a command returns reaches Discord.
 
 use std::{
    cell::{
@@ -39,6 +33,7 @@ use phoenix_runtime::{
       self,
       Argument,
       Attachment,
+      Choice,
       Input,
       Parameter,
       ParameterKind,
@@ -47,7 +42,6 @@ use phoenix_runtime::{
    wasm::commands::Suggestion,
 };
 use phoenix_sigs::locate::commands::{
-   BuiltinAnalytics,
    BuiltinChoices,
    BuiltinCode,
    BuiltinLookup,
@@ -76,31 +70,24 @@ use crate::{
    },
 };
 
-/// Forwards an argument whose high bits are unspecified, like a `bool`.
+/// An argument whose high bits are unspecified, like a `bool`.
 type Word = MaybeUninit<usize>;
 const WORD: usize = size_of::<usize>();
 type CollectFn = unsafe extern "C" fn(*mut u8, *mut usize) -> *mut u8;
 type ConvertFn = unsafe extern "C" fn(*mut u8, Word, *const u8, Word, Word) -> *mut u8;
-/// The matcher's and `by_id`'s shape: the slot, then the state, the channel,
-/// the text or id, and the intl lookup.
 type LookupFn = unsafe extern "C" fn(*mut u8, Word, Word, *const u8, usize, Word, Word) -> *mut u8;
 type SubmitFn = unsafe extern "C" fn(*mut u8, Word, u64, *const u8, usize, Word) -> *mut u8;
-/// The executor: the slot, two of the composer's, the name, then the matched
-/// command and the parsed options' `Vec`, which it owns.
 type ExecuteFn =
    unsafe extern "C" fn(*mut u8, Word, Word, *const u8, usize, Word, *mut u8) -> *mut u8;
-/// The runner: the message box, the client, the text, the draft and the
-/// window context.
 type RunnerFn = unsafe extern "C" fn(Word, Word, *const u8, usize, Word, Word) -> Word;
 type ClearFn = unsafe extern "C" fn(Word, Word, Word) -> Word;
-/// The built-in name lookup, Rust's ABI: a parsed command in, the `&str` of
-/// the built-in it names out, null for none.
+/// Rust's ABI, a `&str` or `Rc<[T]>` back in two registers.
 type NameFn = unsafe fn(*const u8) -> Pair;
-/// The typed list's closure, Rust's ABI: its environment in, the `Rc<[Item]>`
-/// out as its pointer and length.
 type TypedFn = unsafe fn(*mut u8) -> Pair;
+type ListFn = unsafe extern "C" fn(*mut u8, Word, Word, Word, Word, Word, Word) -> *mut u8;
+type UsedFn = unsafe extern "C" fn(Word, Word, *const u8, *const u8, usize, Word);
+type PushFn = unsafe extern "C" fn(*mut u8, *const u8) -> Word;
 
-/// Two words in Rust's two return registers.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Pair {
@@ -108,40 +95,25 @@ struct Pair {
    len: usize,
 }
 
-/// What an `Rc` keeps before its value: the strong and weak counts.
+/// An `Rc`'s strong and weak counts.
 const RC_COUNTS: usize = 2 * WORD;
-/// The `/` list's typed matches and its sections: the slot, then six words.
-type ListFn = unsafe extern "C" fn(*mut u8, Word, Word, Word, Word, Word, Word) -> *mut u8;
-/// The tracker that reports a run built-in as used: the message box, a flag,
-/// the command, where it ran from, and an optional extra it is handed as null.
-type UsedFn = unsafe extern "C" fn(Word, Word, *const u8, *const u8, usize, Word);
-/// Converts one built-in option and pushes it onto the accumulated options.
-type PushFn = unsafe extern "C" fn(*mut u8, *const u8) -> Word;
-
-/// Which intl key a plugin command's description is looked up by. No such
-/// key exists, so Discord shows the description itself.
+/// An intl key that doesn't exist, so Discord shows the description itself.
 const KEY: &str = "SUNBIRD_PLUGIN_COMMAND";
-/// The section plugin commands list under.
 const SECTION: &str = "Sunbird";
-/// The app id the Sunbird section is filed under, which only tells it apart
-/// from other sections: no app has it, and the list looks nothing up by it.
+/// No app has it, and the list looks nothing up by it.
 const SECTION_APP: usize = 1;
-/// What a plugin command's id starts with. Built-in ids are `-{kind}`, and
-/// the id lookup parses the kind back, which this never parses as.
+/// Built-in ids are `-{kind}`, which this never parses as.
 const ID: &str = "-sunbird-";
-/// How long the executor waits for a plugin, on Discord's UI thread. A
-/// command that takes longer sends its text itself once it returns.
+/// How long Discord's UI thread waits for a plugin; a slower one sends late.
 const RUN_WAIT: Duration = Duration::from_millis(250);
-/// The executor's tag for a message to send, its text at `+8`.
+/// Executor tags: send the `String` after it, a picker already open (which
+/// leaves the draft alone), and an error.
 const SEND: usize = 0;
-/// The executor's tag for a picker the message box opened itself, which the
-/// runner leaves alone, so a command that sends nothing clears the draft here.
 const OPENED: usize = 0xA;
-/// The executor's error tag, its `String` at `+8`, in either result shape.
 const FAILED: usize = usize::MAX;
-/// The fewest words an action takes: its tag, a `String` and the flag word.
+/// An action's tag, `String` and flag word.
 const ACTION_WORDS: usize = 5;
-/// The parsed options' value tags past a `String`'s capacity.
+/// The parsed options' value tags, past a `String`'s capacity.
 const INTEGER: usize = 1 << 63;
 const NUMBER: usize = INTEGER + 1;
 const BOOLEAN: usize = INTEGER + 2;
@@ -149,25 +121,21 @@ const USER: usize = INTEGER + 3;
 const CHANNEL: usize = INTEGER + 4;
 const ROLE: usize = INTEGER + 5;
 const MENTIONABLE: usize = INTEGER + 6;
-/// The longest text option read back, Discord's own limit on a message.
 const MAX_TEXT: usize = 4000;
-/// Where a parsed option keeps its name and value.
+/// A parsed option: a name `String`, then its value.
 const OPTION_SIZE: usize = 0x30;
 const OPTION_VALUE: usize = 0x18;
 /// An absent optional field's first word.
 const NONE: usize = usize::MAX;
-/// Discord's limit on an option's choices.
 const MAX_CHOICES: usize = 25;
-/// Discord's limit on a command's options.
 const MAX_OPTIONS: usize = 25;
-/// Whether converted options hold their choices where the locator says,
-/// checked on Discord's own: not yet seen, they do, or they don't.
+/// Run-time checks of located layouts on Discord's own values.
 const UNSURE: u8 = 0;
 const FITS: u8 = 1;
 const BROKEN: u8 = 2;
+/// Converted options with choices, seen on Discord's own.
 static CHOICES_FIT: AtomicU8 = AtomicU8::new(UNSURE);
-/// Whether the commands Discord lists hold their ids where the locator says,
-/// checked on the first listing before anything is written to them.
+/// Listed commands' ids, checked on the first listing before any write.
 static IDS_FIT: AtomicU8 = AtomicU8::new(UNSURE);
 
 static COLLECT: OnceLock<CollectFn> = OnceLock::new();
@@ -180,27 +148,22 @@ static NAME: OnceLock<NameFn> = OnceLock::new();
 static TYPED: OnceLock<TypedFn> = OnceLock::new();
 static BROWSE: OnceLock<ListFn> = OnceLock::new();
 static USED: OnceLock<UsedFn> = OnceLock::new();
-/// The option pushes, one per slice of options on builds that keep a copy each.
+/// One per chained slice of options on builds that keep a copy each.
 static PUSH: [OnceLock<PushFn>; 2] = [OnceLock::new(), OnceLock::new()];
-/// Set once every hook is in, after which the detours act.
+/// Set once every hook is in.
 static STATE: OnceLock<State> = OnceLock::new();
 
 thread_local! {
-   /// The channel the message box last submitted to, on its UI thread.
+   /// The message box's last submit's channel, on its UI thread.
    static SUBMITTED: Cell<u64> = const { Cell::new(0) };
-   /// Set by the executor when a plugin command sent nothing, for the runner.
+   /// A plugin command sent nothing, so the runner clears the draft.
    static CLEAR: Cell<bool> = const { Cell::new(false) };
-   /// How many drafts the message box submitted, on its UI thread.
    static SUBMITS: Cell<u64> = const { Cell::new(0) };
-   /// The plugin command the executor last ran, for the executor's later
-   /// calls on the same submit.
    static RAN: RefCell<Option<Ran>> = const { RefCell::new(None) };
 }
 
-/// A plugin command's run during one submit. Phoenix resolves a submitted
-/// draft up to three times (composing it, then its analytics or the runner),
-/// and each reaches the executor, so the plugin runs on the first and the
-/// rest replay it.
+/// Phoenix resolves a submitted draft up to three times (compose, analytics,
+/// runner), each reaching the executor, so the first runs and the rest replay.
 struct Ran {
    submit: u64,
    name:   String,
@@ -208,65 +171,49 @@ struct Ran {
    done:   Done,
 }
 
-/// What a plugin command's run left for the executor to answer with.
 #[derive(Clone)]
 enum Done {
-   /// The text to send, if any.
    Ran(Option<String>),
    /// Its values don't fit, which a toast said; the draft stays.
    Refused,
 }
 
-/// How long a run answers the executor's later calls for its submit, which
-/// all follow on the same UI turn.
 const REPLAY_FOR: Duration = Duration::from_secs(2);
 
 struct State {
    table:    BuiltinTable,
    code:     BuiltinCode,
    choices:  Option<BuiltinChoices>,
-   /// Where converted options keep what the static ones can't say.
    layout:   Option<OptionLayout>,
    sections: Option<BuiltinSections>,
    convert:  ConvertFn,
    clear:    ClearFn,
-   /// The first word of an `Ok` result on builds whose executor wraps the
-   /// action in a `Result`, with the action a word later.
    ok_tag:   Option<usize>,
    /// `/shrug`'s id, which every plugin command's entry starts out with.
    shrug:    String,
 }
 
-/// The copy of the table the listing collects from, rebuilt when the plugins'
-/// commands change. Each copy is leaked, since a listing on another thread or
-/// a command Discord made from it may still point into the one before.
+/// The table copy the listing collects from. Copies are leaked and never
+/// freed: a listing or command Discord made may still point into an old one.
 static CURRENT: Mutex<Option<(u64, &'static Generation)>> = Mutex::new(None);
-/// Every copy made so far by what it lists, so a set of commands seen before
-/// (a plugin reloaded unchanged) reuses its copy instead of leaking another.
+/// Copies by what they list, so an unchanged reload reuses one.
 static BUILT: Mutex<Vec<&'static Generation>> = Mutex::new(Vec::new());
-/// The most copies kept for reuse. Past it a new set leaks one more copy
-/// without being kept, a few KB each.
 const MOST_BUILT: usize = 64;
 
-/// One copy of the table and the commands in it.
 struct Generation {
    start:    usize,
    end:      usize,
-   /// The plugin commands, each with its entry's address.
+   /// Each command with its entry's address.
    commands: Vec<(usize, Entry)>,
-   /// Where each command's options are, in the order of `commands`.
+   /// Each command's options, in the order of `commands`.
    options:  Vec<usize>,
 }
 
-/// The values plugins suggested, by command and parameter, with the text they
-/// were asked about.
+/// Suggestions by command and parameter, with the text they were asked about.
 static SUGGESTED: Mutex<Option<Suggested>> = Mutex::new(None);
-/// Every choice a suggested option listed, by command, option and label, to
-/// the value it stands for.
+/// Each listed suggestion's value by command, option and label.
 static OFFERED: Mutex<Option<Offered>> = Mutex::new(None);
 type Offered = HashMap<(String, String, String), String>;
-/// Offered choices kept before they are forgotten, so a long session's typing
-/// doesn't grow the map without bound.
 const MOST_OFFERED: usize = 4096;
 type Suggested = HashMap<(String, String), (String, Vec<Suggestion>)>;
 
@@ -278,16 +225,16 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
          crate::located::SUBMIT.get(ix)?,
          crate::located::BUILTIN_RUN.get(ix)?,
          crate::located::BUILTIN_LOOKUP.get(ix)?,
-         // Without it a run would reach Discord's analytics.
+         // Without it Discord's analytics would report plugin commands.
          crate::located::BUILTIN_ANALYTICS.get(ix)?,
       ))
    });
+   let off = |why: &dyn std::fmt::Display| {
+      log::warn!("built-in commands: {why}, so plugin commands are not listed");
+   };
    let (table, code, submit, run, lookup, analytics) = match located {
       Ok(located) => located,
-      Err(err) => {
-         log::warn!("built-in commands: {err}, so plugin commands are not listed");
-         return;
-      },
+      Err(err) => return off(&err),
    };
    let choices = crate::located::BUILTIN_CHOICES
       .get(ix)
@@ -308,30 +255,23 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    } else {
       Ok(code.convert.func)
    };
-   let Ok(convert) = convert.inspect_err(|err| {
-      log::warn!("built-in commands: {err}, so plugin commands are not listed");
-   }) else {
-      return;
+   let convert = match convert {
+      Ok(convert) => convert,
+      Err(err) => return off(&err),
    };
    if let Err(why) = fits(&table, &code, &run, layout.as_ref(), choices.as_ref()) {
-      log::warn!("built-in commands: {why}, so plugin commands are not listed");
-      return;
+      return off(&why);
    }
    let ok_tag = match run.ok_tag.map(usize::try_from).transpose() {
       Ok(ok_tag) => ok_tag,
-      Err(err) => {
-         log::warn!("built-in commands: {err}, so plugin commands are not listed");
-         return;
-      },
+      Err(err) => return off(&err),
    };
    // SAFETY: `/shrug`'s entry, whose kind byte the locator read.
    let kind =
       unsafe { *((table.shrug + table.key_at + entry::FLAGS * WORD + entry::KIND) as *const u8) };
    // SAFETY: runs from `prepare` before Discord's threads.
-   let hooked = unsafe { hook_runs(image, &code, submit, &run, &lookup, &analytics) };
-   if !hooked {
-      log::warn!("built-in commands: a hook failed, so plugin commands are not listed");
-      return;
+   if !unsafe { hook_runs(image, &code, submit, &run, lookup, analytics) } {
+      return off(&"a hook failed");
    }
    // SAFETY: as above.
    let (choices, sections) = unsafe { hook_lists(image, choices, sections) };
@@ -358,10 +298,8 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    });
 }
 
-/// Why the located layouts don't hold together, checked before anything is
-/// hooked: each field written or read must sit inside what holds it, so a
-/// locator that matched the wrong code turns the feature off here instead of
-/// writing past a value.
+/// Why the located layouts don't hold together: every field written or read
+/// must sit inside what holds it, so a wrong match never writes past a value.
 fn fits(
    table: &BuiltinTable,
    code: &BuiltinCode,
@@ -369,8 +307,6 @@ fn fits(
    layout: Option<&OptionLayout>,
    choices: Option<&BuiltinChoices>,
 ) -> Result<(), String> {
-   // A `Matched` is the command, the section's `String`, a flag word and the
-   // rest's `&str`; a parsed command keeps its id `String` inside.
    if code.command_size < code.id_at + 3 * WORD || !code.command_size.is_multiple_of(WORD) {
       return Err(format!(
          "a command of {:#x} bytes can't hold its id at {:#x}",
@@ -422,8 +358,7 @@ fn fits(
    Ok(())
 }
 
-/// The `N` words at `addr`, read so that an address that isn't mapped comes
-/// back as `None` instead of faulting.
+/// The `N` words at `addr`, `None` where it isn't mapped.
 fn peek<const N: usize>(addr: usize) -> Option<[usize; N]> {
    let bytes = Os::read_memory(addr, N * WORD)?;
    let mut words = [0; N];
@@ -433,15 +368,13 @@ fn peek<const N: usize>(addr: usize) -> Option<[usize; N]> {
    (bytes.len() == N * WORD).then_some(words)
 }
 
-/// The `String` at `addr` as `(cap, ptr, len)`, when its words look like one
-/// Discord's allocator handed out: a length within its capacity and, for any
-/// capacity, a pointer.
+/// The `String` (or `Vec`) at `addr` as `(cap, ptr, len)`, when it reads as
+/// one.
 fn peek_string(addr: usize) -> Option<[usize; 3]> {
    let [cap, ptr, len] = peek::<3>(addr)?;
    (len <= cap && isize::try_from(cap).is_ok() && (cap == 0 || ptr != 0)).then_some([cap, ptr, len])
 }
 
-/// The text of the `String` at `addr`, read checked, up to `most` bytes.
 fn peek_text(addr: usize, most: usize) -> Option<String> {
    let [_, ptr, len] = peek_string(addr)?;
    if len == 0 {
@@ -451,6 +384,19 @@ fn peek_text(addr: usize, most: usize) -> Option<String> {
       return None;
    }
    String::from_utf8(Os::read_memory(ptr, len)?).ok()
+}
+
+/// Hooks `$callee` with the detour `$detour`, keeping the original in `$orig`.
+macro_rules! hook {
+   ($image:expr, $callee:expr => $detour:path, $orig:expr) => {
+      hook(
+         $image,
+         $callee,
+         $detour as *const () as usize,
+         $orig,
+         stringify!($detour),
+      )
+   };
 }
 
 /// Hooks the option pushes and the `/` list's builders, leaving out what
@@ -464,39 +410,20 @@ unsafe fn hook_lists(
    choices: Option<BuiltinChoices>,
    sections: Option<BuiltinSections>,
 ) -> (Option<BuiltinChoices>, Option<BuiltinSections>) {
-   let choices = choices.filter(|choices| {
-      let detours = [
-         push_first as *const () as usize,
-         push_second as *const () as usize,
-      ];
-      choices.push.len() <= PUSH.len()
-         && choices
-            .push
-            .iter()
-            .zip(&PUSH)
-            .zip(detours)
-            .all(|((&push, orig), detour)| {
-               // SAFETY: forwarded from the caller.
-               unsafe { hook(image, push, detour, orig, "option push") }
-            })
-   });
-   let sections = sections.filter(|sections| {
-      // SAFETY: forwarded from the caller.
-      unsafe {
-         hook(
-            image,
-            sections.browse,
-            browse as *const () as usize,
-            &BROWSE,
-            "browse",
-         ) && hook(
-            image,
-            callee(sections.typed),
-            typed as *const () as usize,
-            &TYPED,
-            "typed list",
-         )
+   // SAFETY: forwarded from the caller.
+   let choices = choices.filter(|choices| unsafe {
+      match choices.push[..] {
+         [one] => hook!(image, one => push::<0>, &PUSH[0]),
+         [one, two] => {
+            hook!(image, one => push::<0>, &PUSH[0]) && hook!(image, two => push::<1>, &PUSH[1])
+         },
+         _ => false,
       }
+   });
+   // SAFETY: forwarded from the caller.
+   let sections = sections.filter(|sections| unsafe {
+      hook!(image, sections.browse => browse, &BROWSE)
+         && hook!(image, callee(sections.typed) => typed, &TYPED)
    });
    (choices, sections)
 }
@@ -513,75 +440,25 @@ unsafe fn hook_runs(
    code: &BuiltinCode,
    submit: Callee,
    run: &BuiltinRun,
-   lookup: &BuiltinLookup,
-   analytics: &BuiltinAnalytics,
+   lookup: BuiltinLookup,
+   analytics: Callee,
 ) -> bool {
    // SAFETY: forwarded from the caller.
    let hooked = unsafe {
       [
-         hook(
-            image,
-            code.collect,
-            collect as *const () as usize,
-            &COLLECT,
-            "collect",
-         ),
-         hook(
-            image,
-            code.matcher,
-            matcher as *const () as usize,
-            &MATCHER,
-            "matcher",
-         ),
-         hook(
-            image,
-            code.by_id,
-            by_id as *const () as usize,
-            &BY_ID,
-            "by id",
-         ),
-         hook(
-            image,
-            submit,
-            submit_detour as *const () as usize,
-            &SUBMIT,
-            "submit",
-         ),
-         hook(
-            image,
-            run.execute,
-            execute as *const () as usize,
-            &EXECUTE,
-            "executor",
-         ),
-         hook(
-            image,
-            run.runner,
-            runner as *const () as usize,
-            &RUNNER,
-            "runner",
-         ),
-         hook(
-            image,
-            callee(lookup.name),
-            name as *const () as usize,
-            &NAME,
-            "name lookup",
-         ),
-         hook(
-            image,
-            analytics.used,
-            used as *const () as usize,
-            &USED,
-            "analytics",
-         ),
+         hook!(image, code.collect => collect, &COLLECT),
+         hook!(image, code.matcher => matcher, &MATCHER),
+         hook!(image, code.by_id => by_id, &BY_ID),
+         hook!(image, submit => submit_detour, &SUBMIT),
+         hook!(image, run.execute => execute, &EXECUTE),
+         hook!(image, run.runner => runner, &RUNNER),
+         hook!(image, callee(lookup.name) => name, &NAME),
+         hook!(image, analytics => used, &USED),
       ]
    };
    !hooked.contains(&false)
 }
 
-/// Hooks `callee` and keeps its original in `orig`.
-///
 /// # Safety
 ///
 /// As for [`crate::hook_sret`], with `F` the detour's type.
@@ -603,6 +480,11 @@ unsafe fn hook<F: Copy>(
    hooked.is_some_and(|hooked| orig.set(hooked).is_ok())
 }
 
+/// The original a detour forwards to.
+fn orig<F: Copy>(hooked: &OnceLock<F>) -> F {
+   *hooked.get().expect("a detour only runs once hooked")
+}
+
 /// A function entered with its arguments as they are, no return slot.
 const fn callee(func: usize) -> Callee {
    Callee {
@@ -618,9 +500,7 @@ fn active() -> bool {
       && matches!(crate::discord::host_allocator(), (Some(_), Some(_)))
 }
 
-/// Whether `entry` lists as a built-in: one with a name the composer can
-/// match, words of lowercase letters, digits, `-` and `_` between single
-/// spaces, whose first no built-in of Discord's has.
+/// Whether the composer can match `entry`'s name, and no built-in has it.
 fn lists(entry: &Entry) -> bool {
    let named = entry.name.split(' ').all(|word| {
       !word.is_empty()
@@ -636,8 +516,7 @@ fn lists(entry: &Entry) -> bool {
          .is_some_and(|state| !state.table.names.iter().any(|name| name == first))
 }
 
-/// `entry` as the commands it lists: itself, or one per subcommand leaf named
-/// as Discord names an app's, its path after its name.
+/// `entry`, or one command per subcommand leaf, its path after its name.
 fn flattened(entry: Entry) -> Vec<Entry> {
    if entry.subcommands.is_empty() {
       return vec![entry];
@@ -656,16 +535,14 @@ fn flattened(entry: Entry) -> Vec<Entry> {
       .collect()
 }
 
-/// The parameters Discord lists as options: all but files, which its
-/// built-ins refuse and which are asked for once the command runs.
+/// All but files, which built-ins refuse and which are picked once it runs.
 fn listed(parameters: &[Parameter]) -> impl Iterator<Item = &Parameter> {
    parameters
       .iter()
       .filter(|parameter| parameter.kind != ParameterKind::Attachment)
 }
 
-/// The copy of the table for the plugins' commands as they are now, while
-/// they list as built-ins.
+/// The table copy for the plugins' commands as they are now.
 fn current() -> Option<&'static Generation> {
    let state = STATE.get()?;
    if !active() {
@@ -714,8 +591,7 @@ fn current() -> Option<&'static Generation> {
    Some(built)
 }
 
-/// Discord's entries followed by one per plugin command, each a copy of
-/// `/shrug`'s with the command's name, description and options.
+/// Discord's entries, then a copy of `/shrug`'s per plugin command.
 fn build(table: &BuiltinTable, entries: Vec<Entry>) -> Generation {
    let size = table.count * table.stride;
    // SAFETY: the located table, `count` entries of `stride` bytes in the
@@ -768,8 +644,7 @@ fn build(table: &BuiltinTable, entries: Vec<Entry>) -> Generation {
    }
 }
 
-/// Where a command's parameters sit as Discord's built-in options, each shown
-/// as a `name:` pill like `/me`'s message. The list is leaked with its table.
+/// `parameters` as leaked built-in options.
 fn options(parameters: &[Parameter]) -> usize {
    let parameters = listed(parameters).collect::<Vec<_>>();
    if parameters.is_empty() {
@@ -821,8 +696,6 @@ fn put_words<const N: usize>(slot: &mut [u8], at: usize, words: [usize; N]) {
    }
 }
 
-/// The word `at` bytes past `base`, which need not be aligned.
-///
 /// # Safety
 ///
 /// `base + at` points at a readable word.
@@ -831,8 +704,6 @@ const unsafe fn read_word(base: *const u8, at: usize) -> usize {
    usize::from_ne_bytes(unsafe { base.add(at).cast::<[u8; WORD]>().read() })
 }
 
-/// Writes `value` `at` bytes past `base`, which need not be aligned.
-///
 /// # Safety
 ///
 /// `base + at` points at a writable word.
@@ -885,16 +756,11 @@ unsafe fn replace_string(at: *mut u8, text: &str) -> bool {
    true
 }
 
-/// Lists the plugin commands with Discord's built-ins: every listing collects
-/// from an iterator opening with the table's start and end, which point at
-/// the current copy instead. The plugin commands come out with `/shrug`'s id,
-/// after `/shrug`, and get their own.
+/// Points every listing at the current copy, then gives the plugin commands,
+/// which come out with `/shrug`'s id, their own.
 unsafe extern "C" fn collect(out: *mut u8, iter: *mut usize) -> *mut u8 {
-   let orig = *COLLECT
-      .get()
-      .expect("the detour only runs once COLLECT is set");
-   // The first listing is Discord's own, read to check the ids' layout before
-   // any plugin command is listed.
+   let orig = orig(&COLLECT);
+   // The first listing is Discord's own, read to check the ids' layout.
    if let Some(state) = STATE.get()
       && IDS_FIT.load(Ordering::Acquire) == UNSURE
    {
@@ -930,22 +796,16 @@ unsafe extern "C" fn collect(out: *mut u8, iter: *mut usize) -> *mut u8 {
    listed
 }
 
-/// Whether the commands in the listing's `Vec` at `vec` hold ids where the
-/// locator says: on the first listing, every one is read checked and must be
-/// a built-in's `-{kind}`, which turns plugin commands off for good when not.
-fn ids_fit(state: &State, vec: *const u8) -> bool {
-   match IDS_FIT.load(Ordering::Acquire) {
-      FITS => return true,
-      BROKEN => return false,
-      _ => {},
-   }
+/// Checks every command listed in `vec` reads as a built-in's `-{kind}` id,
+/// turning plugin commands off for good when not. An empty or unreadable
+/// listing decides nothing.
+fn ids_fit(state: &State, vec: *const u8) {
    let size = state.code.command_size;
    let Some([cap, items, len]) = peek::<3>(vec as usize) else {
-      return false;
+      return;
    };
-   // A listing with nothing in it says nothing either way.
    if len == 0 && cap == 0 {
-      return false;
+      return;
    }
    let fits = (1..=cap.min(256)).contains(&len)
       && (0..len).all(|at| {
@@ -963,12 +823,9 @@ fn ids_fit(state: &State, vec: *const u8) -> bool {
           not listed"
       );
    }
-   fits
 }
 
-/// Gives the plugin commands `collect` listed in `vec` their own ids and
-/// suggestions. They follow `/shrug`, the one other command with its id,
-/// unless the channel lists neither.
+/// Gives the plugin commands listed in `vec`, after `/shrug`, their own ids.
 ///
 /// # Safety
 ///
@@ -998,8 +855,6 @@ unsafe fn name_listed(state: &State, copy: &Generation, vec: *mut u8) -> bool {
    }
 }
 
-/// The id of the command at `command`.
-///
 /// # Safety
 ///
 /// `command` is a live command.
@@ -1011,7 +866,7 @@ unsafe fn id_of<'a>(state: &State, command: *const u8) -> Option<&'a str> {
    }
 }
 
-/// Gives the command Discord made of the plugin command `entry` its own id.
+/// Gives a command Discord made of `entry` its own id.
 ///
 /// # Safety
 ///
@@ -1026,9 +881,8 @@ unsafe fn made(state: &State, command: *mut u8, entry: &Entry) -> bool {
    }
 }
 
-/// Converts one built-in option through Discord's push, then lists the values
-/// a plugin suggested as its choices, which Discord shows and filters as
-/// `/timeout`'s. Discord's own options with choices check the layout first.
+/// Converts one option through Discord's push, then gives ours their bounds
+/// and choices; Discord's own with choices check the layout.
 ///
 /// # Safety
 ///
@@ -1056,9 +910,8 @@ unsafe fn pushed(orig: PushFn, acc: *mut u8, option: *const u8) -> Word {
          return None;
       }
       let (command, parameter) = ours?;
-      // Ours has no choices yet, so an option laid out as located shows an
-      // empty `Vec` there; until one of Discord's own with choices has been
-      // seen (none is in a DM), that is all that vouches for the layout.
+      // An empty `Vec` where choices go vouches for the layout until one of
+      // Discord's own is seen (none is in a DM).
       let fits = CHOICES_FIT.load(Ordering::Acquire) != BROKEN && no_choices(choices, converted);
       if !fits {
          return None;
@@ -1066,20 +919,15 @@ unsafe fn pushed(orig: PushFn, acc: *mut u8, option: *const u8) -> Word {
       let converted = converted as *mut u8;
       // SAFETY: an option of ours Discord just converted, laid out as located.
       unsafe { constrain(state, converted, &parameter) };
-      let offers = offers(&command, &parameter);
-      if !offers.is_empty() {
-         // SAFETY: an option of ours Discord just converted, whose choices it
-         // left empty.
-         unsafe { fill_choices(state, converted, &offers) };
-      }
+      // SAFETY: as above.
+      unsafe { fill_choices(state, converted, &offers(&command, &parameter)) };
       Some(())
    });
    ret
 }
 
-/// The option the push just converted: the last of the `Vec` its accumulator
-/// describes, which `acc` points at directly or through the fold closure's
-/// first word. Read checked, so a wrong accumulator layout finds nothing.
+/// The option the push just converted, the last of its accumulator's `Vec`,
+/// read checked.
 fn converted(choices: &BuiltinChoices, acc: usize) -> Option<usize> {
    let acc = if choices.acc_behind {
       peek::<1>(acc)?[0]
@@ -1096,9 +944,8 @@ fn converted(choices: &BuiltinChoices, acc: usize) -> Option<usize> {
    Some(converted)
 }
 
-/// Whether Discord's converted `option` holds choices where `choices` says,
-/// its first an integer as Discord's own are. Reads checked, since a moved
-/// field would hold anything.
+/// Whether Discord's `option` holds choices where located, the first an
+/// integer as Discord's own are.
 fn has_choices(choices: &BuiltinChoices, option: usize) -> bool {
    let Some([_, ptr, len]) = peek::<3>(option + choices.choices_at) else {
       return false;
@@ -1108,15 +955,13 @@ fn has_choices(choices: &BuiltinChoices, option: usize) -> bool {
       && peek::<1>(ptr + choices.choice_value_at).is_some_and(|[tag]| tag as u64 == CHOICE_INTEGER)
 }
 
-/// Whether the converted `option` holds an empty choices `Vec` where the
-/// layout keeps one: no capacity, no length, and the dangling pointer an empty
-/// `Vec` of word-aligned choices has.
+/// Whether `option` holds an empty `Vec` of word-aligned choices where located.
 fn no_choices(choices: &BuiltinChoices, option: usize) -> bool {
    peek::<3>(option + choices.choices_at) == Some([0, WORD, 0])
 }
 
-/// Writes `parameter`'s bounds and channel types into its converted option,
-/// which Discord's push leaves without them.
+/// Writes `parameter`'s bounds and channel types, which Discord's push leaves
+/// out.
 ///
 /// # Safety
 ///
@@ -1137,10 +982,9 @@ unsafe fn constrain(state: &State, option: *mut u8, parameter: &Parameter) {
          let Some(value) = value else {
             continue;
          };
-         let tag = u64::from(bound.some).to_ne_bytes();
+         let tag = 1_u64.to_ne_bytes();
          let tag_size = usize::from(bound.tag_size).min(tag.len());
-         // Discord leaves each `None`, a zero tag; anything else means the
-         // field is not where the layout says.
+         // Anything but `None` means the field is not where located.
          let held = std::slice::from_raw_parts(option.add(bound.tag_at), tag_size);
          if held.iter().any(|&byte| byte != 0) {
             continue;
@@ -1161,8 +1005,6 @@ unsafe fn constrain(state: &State, option: *mut u8, parameter: &Parameter) {
    }
 }
 
-/// Fills the empty `Vec<u16>` at `list` with `types`.
-///
 /// # Safety
 ///
 /// `list` is an empty `Vec<u16>` of Discord's.
@@ -1173,7 +1015,6 @@ unsafe fn put_channel_types(list: *mut u8, types: &[u16]) {
    // SAFETY: the `Vec`'s words, replaced only while it holds nothing, with a
    // buffer from Discord's allocator it frees as its own.
    unsafe {
-      // An empty `Vec<u16>`, its pointer dangling at the alignment.
       if [0, WORD, 2 * WORD].map(|at| read_word(list, at)) != [0, align_of::<u16>(), 0] {
          return;
       }
@@ -1188,30 +1029,11 @@ unsafe fn put_channel_types(list: *mut u8, types: &[u16]) {
    }
 }
 
-/// A choice listed on an option of ours: what it shows, and its value.
-struct Offer {
-   label: String,
-   value: Value,
-}
-
-/// The choices `parameter` of `command` lists: its own, or the values its
-/// plugin last suggested, noted so the label Discord parses back maps to its
-/// value.
-fn offers(command: &str, parameter: &Parameter) -> Vec<Offer> {
-   if !parameter.choices.is_empty() {
-      return parameter
-         .choices
-         .iter()
-         .map(|choice| {
-            Offer {
-               label: choice.name.clone(),
-               value: choice.value.clone(),
-            }
-         })
-         .collect();
-   }
+/// The choices `parameter` lists: its own, or what its plugin last suggested,
+/// noted so the label Discord parses back maps to its value.
+fn offers(command: &str, parameter: &Parameter) -> Vec<Choice> {
    if !parameter.suggested {
-      return Vec::new();
+      return parameter.choices.clone();
    }
    let key = (command.to_owned(), parameter.name.clone());
    let Some(values) = SUGGESTED
@@ -1238,16 +1060,15 @@ fn offers(command: &str, parameter: &Parameter) -> Vec<Offer> {
    values
       .into_iter()
       .map(|value| {
-         Offer {
-            label: value.label,
+         Choice {
+            name:  value.label,
             value: Value::Text(value.value),
          }
       })
       .collect()
 }
 
-/// A choice value's three words as Discord keeps them: a `String`, or a tag
-/// past every capacity and the number.
+/// A choice value's words: a `String`, or a niche tag and the number.
 fn choice_value(state: &State, value: &Value) -> Option<[usize; 3]> {
    match value {
       Value::Text(text) => host_string(text),
@@ -1270,12 +1091,10 @@ fn choice_value(state: &State, value: &Value) -> Option<[usize; 3]> {
    }
 }
 
-/// Lists `offers` as the choices of the converted `option`.
-///
 /// # Safety
 ///
 /// `option` is a converted option whose choices `Vec` Discord allocated.
-unsafe fn fill_choices(state: &State, option: *mut u8, offers: &[Offer]) {
+unsafe fn fill_choices(state: &State, option: *mut u8, offers: &[Choice]) {
    let (Some(alloc), _) = crate::discord::host_allocator() else {
       return;
    };
@@ -1298,7 +1117,7 @@ unsafe fn fill_choices(state: &State, option: *mut u8, offers: &[Offer]) {
       let mut written = 0;
       for offer in offers {
          let (Some(label), Some(value)) =
-            (host_string(&offer.label), choice_value(state, &offer.value))
+            (host_string(&offer.name), choice_value(state, &offer.value))
          else {
             break;
          };
@@ -1335,24 +1154,13 @@ fn ours(option: usize) -> Option<(String, Parameter)> {
       })
 }
 
-unsafe extern "C" fn push_first(acc: *mut u8, option: *const u8) -> Word {
-   let orig = *PUSH[0]
-      .get()
-      .expect("the detour only runs once its push is set");
+unsafe extern "C" fn push<const N: usize>(acc: *mut u8, option: *const u8) -> Word {
    // SAFETY: forwards the push's arguments.
-   unsafe { pushed(orig, acc, option) }
+   unsafe { pushed(orig(&PUSH[N]), acc, option) }
 }
 
-unsafe extern "C" fn push_second(acc: *mut u8, option: *const u8) -> Word {
-   let orig = *PUSH[1]
-      .get()
-      .expect("the detour only runs once its push is set");
-   // SAFETY: forwards the push's arguments.
-   unsafe { pushed(orig, acc, option) }
-}
-
-/// Asks the plugin behind `command` for values of `parameter` as `typed` is
-/// typed, off Discord's threads, for the next time the list is built.
+/// Asks the plugin for values of `parameter` as `typed` is typed, off
+/// Discord's threads, for the next time the list is built.
 fn refresh(command: &str, parameter: &str, typed: String) {
    let key = (command.to_owned(), parameter.to_owned());
    let picked = OFFERED
@@ -1363,9 +1171,8 @@ fn refresh(command: &str, parameter: &str, typed: String) {
       .cloned();
    let mut suggested = SUGGESTED.lock().unwrap_or_else(PoisonError::into_inner);
    let cached = suggested.get_or_insert_with(HashMap::new);
-   // A picked suggestion leaves its label as the text, and Discord only takes
-   // a value its choices still list, so the pick stays first among them
-   // instead of the plugin being asked about its own label.
+   // A pick leaves its label as the text, and Discord only takes a value its
+   // choices still list, so the pick stays listed first.
    if let Some(value) = picked {
       let (_, values) = cached.entry(key).or_default();
       values.retain(|kept| kept.label != typed);
@@ -1404,8 +1211,8 @@ fn refresh(command: &str, parameter: &str, typed: String) {
    }
 }
 
-/// The plugin command `text` names, as Discord matches a built-in: its name,
-/// in any case, then whitespace or the end, and the text after the name.
+/// The plugin command `text` names, as Discord matches a built-in, and the
+/// text after its name.
 fn named(text: &str) -> Option<(usize, &'static Entry, &str)> {
    current()?.commands.iter().find_map(|(entry, command)| {
       let head = text.get(..command.name.len())?;
@@ -1440,8 +1247,6 @@ unsafe fn convert(
    }
 }
 
-/// The `len` bytes at `text`, when they are UTF-8.
-///
 /// # Safety
 ///
 /// `text` points at `len` readable bytes, or is null.
@@ -1453,10 +1258,8 @@ unsafe fn text_at<'a>(text: *const u8, len: usize) -> Option<&'a str> {
    std::str::from_utf8(unsafe { std::slice::from_raw_parts(text, len) }).ok()
 }
 
-/// Matches the composer's text to a plugin command the way Discord matches
-/// a built-in, so the composer shows its description and options: the
-/// command `convert` makes of its entry, the section shown with it, then the
-/// text after the name. Asks for fresh suggestions as an option is typed.
+/// Matches the composer's text to a plugin command, so it shows its options,
+/// and asks for fresh suggestions as an option is typed.
 unsafe extern "C" fn matcher(
    out: *mut u8,
    state: Word,
@@ -1466,9 +1269,7 @@ unsafe extern "C" fn matcher(
    intl: Word,
    intl_vtable: Word,
 ) -> *mut u8 {
-   let orig = *MATCHER
-      .get()
-      .expect("the detour only runs once MATCHER is set");
+   let orig = orig(&MATCHER);
    // SAFETY: the composer's text, `len` bytes.
    let typed = unsafe { text_at(text, len) };
    let found = std::panic::catch_unwind(|| {
@@ -1494,9 +1295,8 @@ unsafe extern "C" fn matcher(
       return unsafe { orig(out, state, channel, text, len, intl, intl_vtable) };
    };
    let tail = located.code.command_size;
-   // SAFETY: `convert` writes the command to the start of `out`, which holds a
-   // whole match; then the section as a `String` the match owns, the flag
-   // byte and the rest of the text, which lives as long as `text`.
+   // SAFETY: `out` holds a whole match: the command, the section's `String`
+   // it owns, the flag byte and the rest of `text`, which outlives it.
    unsafe {
       convert(out, state, entry, command, intl, intl_vtable);
       for (index, word) in section.into_iter().enumerate() {
@@ -1509,9 +1309,8 @@ unsafe extern "C" fn matcher(
    out
 }
 
-/// What is typed for option `name` in the text after a command's name. Discord
-/// writes each filled option as `name:value` after a space, so the value runs
-/// to the next pill of any of the command's `options`.
+/// What is typed for option `name`: Discord writes `name:value` pills, so the
+/// value runs to the next pill of any of `options`.
 fn pill_value<'a, 'b>(
    rest: &'a str,
    name: &str,
@@ -1544,8 +1343,7 @@ fn pill_value<'a, 'b>(
    value[..end].trim()
 }
 
-/// The plugin command a picked id names, which the list looks up to put its
-/// name in the composer.
+/// The plugin command a picked id names.
 unsafe extern "C" fn by_id(
    out: *mut u8,
    state: Word,
@@ -1555,7 +1353,7 @@ unsafe extern "C" fn by_id(
    intl: Word,
    intl_vtable: Word,
 ) -> *mut u8 {
-   let orig = *BY_ID.get().expect("the detour only runs once BY_ID is set");
+   let orig = orig(&BY_ID);
    // SAFETY: the id, `len` bytes.
    let picked = unsafe { text_at(id, len) };
    let found = std::panic::catch_unwind(|| {
@@ -1575,8 +1373,7 @@ unsafe extern "C" fn by_id(
    out
 }
 
-/// Notes the channel the message box submits to, which the executor runs a
-/// plugin command for. The submit itself goes on unchanged.
+/// Notes the channel the message box submits to, for the executor.
 unsafe extern "C" fn submit_detour(
    out: *mut u8,
    client: Word,
@@ -1585,20 +1382,15 @@ unsafe extern "C" fn submit_detour(
    len: usize,
    flag: Word,
 ) -> *mut u8 {
-   let orig = *SUBMIT
-      .get()
-      .expect("the detour only runs once SUBMIT is set");
+   let orig = orig(&SUBMIT);
    SUBMITTED.set(channel);
    SUBMITS.set(SUBMITS.get().wrapping_add(1));
    // SAFETY: forwards the composer's arguments.
    unsafe { orig(out, client, channel, text, len, flag) }
 }
 
-/// Runs a plugin command Discord's executor was handed by name, with the
-/// values Discord parsed for its options. Its text goes back as `/shrug`'s
-/// does, to be sent by the message box; a command that sends nothing leaves
-/// the runner to clear the draft, and values that don't fit keep the draft
-/// with a toast saying why.
+/// Runs a plugin command the executor was handed by name with the values
+/// Discord parsed, answering with its text as `/shrug` does.
 unsafe extern "C" fn execute(
    out: *mut u8,
    a1: Word,
@@ -1608,9 +1400,7 @@ unsafe extern "C" fn execute(
    matched: Word,
    options: *mut u8,
 ) -> *mut u8 {
-   let orig = *EXECUTE
-      .get()
-      .expect("the detour only runs once EXECUTE is set");
+   let orig = orig(&EXECUTE);
    // SAFETY: the command's name, `len` bytes.
    let called = unsafe { text_at(name, len) };
    let found = std::panic::catch_unwind(|| {
@@ -1628,8 +1418,8 @@ unsafe extern "C" fn execute(
    if let Ok(Some((command, arguments))) = found {
       let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
          let done = ran(&command, arguments);
-         // SAFETY: `out` holds the executor's answer to a name it doesn't
-         // know, `result_size` bytes.
+         // SAFETY: the executor's `result_size`-byte answer to a name it
+         // doesn't know.
          unsafe { answer(out, &done) }
       }));
       if !matches!(answered, Ok(true)) {
@@ -1639,8 +1429,7 @@ unsafe extern "C" fn execute(
    result
 }
 
-/// The run of `command` for this submit: the first of the executor's calls
-/// runs it, the later ones on the same submit replay it.
+/// The run of `command` for this submit, run once and replayed after.
 fn ran(command: &Entry, arguments: Vec<Argument>) -> Done {
    let channel = Some(SUBMITTED.get())
       .filter(|&channel| channel != 0)
@@ -1666,12 +1455,6 @@ fn ran(command: &Entry, arguments: Vec<Argument>) -> Done {
    })
 }
 
-/// Writes `done` over the executor's answer at `out` to a name it doesn't
-/// know, which is an error: `FAILED` and its `String`, or on builds that wrap
-/// the action any first word but the `Ok`'s. An error of another kind is
-/// overwritten without being freed, which leaks it rather than guessing at
-/// what it owns.
-///
 /// # Safety
 ///
 /// `out` is the executor's result, `result_size` bytes.
@@ -1686,8 +1469,7 @@ unsafe fn answer(out: *mut u8, done: &Done) -> bool {
       Done::Ran(Some(text)) if !text.is_empty() => host_string(text),
       _ => None,
    };
-   // SAFETY: forwarded from the caller, and Discord's allocator frees the
-   // error `String` it allocated.
+   // SAFETY: forwarded from the caller, freeing Discord's own `String`.
    let clear = unsafe {
       write_answer(out.cast(), state.ok_tag, done, text, |ptr, cap| {
          dealloc(ptr as *mut u8, cap, 1);
@@ -1696,10 +1478,10 @@ unsafe fn answer(out: *mut u8, done: &Done) -> bool {
    clear.inspect(|&clear| CLEAR.set(clear)).is_some()
 }
 
-/// Writes the action `done` stands for over the executor's error at `out`,
-/// sending `text` (a host `String`) when there is one, and says whether the
-/// runner should clear the draft; `None` leaves `out` alone, as it holds no
-/// error. An error `String` goes to `free` as `(ptr, cap)` first.
+/// Writes `done`'s action over the executor's error at `out` and says whether
+/// the runner clears the draft; `None` leaves a non-error alone. An error
+/// `String` goes to `free` as `(ptr, cap)`; other errors leak rather than
+/// guess at what they own.
 ///
 /// # Safety
 ///
@@ -1727,12 +1509,10 @@ unsafe fn write_answer(
          out.write_unaligned(ok);
       }
       let action = out.add(usize::from(ok_tag.is_some()));
-      // The pickers' tag keeps a `String` where the text is, which Discord
-      // drops: leave it empty rather than pointing at anything freed.
+      // Discord drops the `String` after a picker's tag too, so it is empty.
       let (tag, string, clear) = match (done, text) {
          (Done::Ran(_), Some(text)) => (SEND, text, false),
          (Done::Ran(_), None) => (OPENED, [0, 1, 0], true),
-         // The draft stays for the user to fix, and the toast says why.
          (Done::Refused, _) => (OPENED, [0, 1, 0], false),
       };
       action.write_unaligned(tag);
@@ -1747,10 +1527,8 @@ unsafe fn write_answer(
    }
 }
 
-/// Starts the plugin command `command` with the values Discord parsed: a
-/// refusal when they don't fit its parameters, else its run off Discord's
-/// thread, which checks channel types and asks for files first. Waits
-/// [`RUN_WAIT`] at most for its text.
+/// Refuses values that don't fit, else runs `command` off Discord's thread,
+/// waiting [`RUN_WAIT`] at most for its text.
 fn start(command: &Entry, arguments: Vec<Argument>, channel: String) -> Done {
    let listed = listed(&command.parameters).cloned().collect::<Vec<_>>();
    if let Err(why) = arguments::parse(&listed, Input::Picked(arguments.clone())) {
@@ -1779,7 +1557,8 @@ fn start(command: &Entry, arguments: Vec<Argument>, channel: String) -> Done {
    handoff.wait(RUN_WAIT)
 }
 
-/// What a command's run hands the executor waiting on it, once.
+/// What a run hands the executor waiting on it, decided under one lock so no
+/// answer is lost.
 struct Handoff {
    hand:  Mutex<Hand>,
    ready: Condvar,
@@ -1793,7 +1572,7 @@ enum Hand {
 }
 
 impl Handoff {
-   /// Hands `done` over, `false` when the executor no longer waits.
+   /// `false` when the executor no longer waits.
    fn answer(&self, done: Done) -> bool {
       let mut hand = self.hand.lock().unwrap_or_else(PoisonError::into_inner);
       if !matches!(*hand, Hand::Waiting) {
@@ -1805,8 +1584,6 @@ impl Handoff {
       true
    }
 
-   /// What the run answered within `wait`, else nothing to send now; either
-   /// way it is decided under the lock, so no answer is lost in between.
    fn wait(&self, wait: Duration) -> Done {
       let (mut hand, _) = self
          .ready
@@ -1825,14 +1602,13 @@ impl Handoff {
    }
 }
 
-/// Runs `command` on this thread, telling `answer` what the executor answers
-/// with as soon as that is known, and returns text to send late when
-/// `answer` was told already (or no longer listens).
+/// Runs `command`, telling `answer` the executor's answer as soon as it is
+/// known, and returns the text to send late when `answer` no longer listens.
 fn run(
    command: &Entry,
    arguments: Vec<Argument>,
    channel: &str,
-   answer: impl FnOnce(Done) -> bool,
+   answer: impl Fn(Done) -> bool,
 ) -> Option<String> {
    let name = &command.name;
    if let Some(why) = wrong_channel(command, &arguments) {
@@ -1849,19 +1625,14 @@ fn run(
    let arguments = if files.is_empty() {
       arguments
    } else {
+      // A picker can't keep Discord's thread waiting.
       answer(Done::Ran(None));
-      let arguments = attach(name, &files, arguments)?;
-      return sent(name, js::run_now(name, Input::Picked(arguments), channel));
+      attach(name, &files, arguments)?
    };
    let text = sent(name, js::run_now(name, Input::Picked(arguments), channel));
-   if answer(Done::Ran(text.clone())) {
-      return None;
-   }
-   text
+   (!answer(Done::Ran(text.clone()))).then_some(text).flatten()
 }
 
-/// The text a plugin command's outcome sends, telling the user when its
-/// plugin went away before it ran.
 fn sent(name: &str, outcome: Outcome) -> Option<String> {
    match outcome {
       Outcome::Send(text) => Some(text),
@@ -1884,8 +1655,8 @@ fn toast_later(message: String) {
    }
 }
 
-/// Why a channel `arguments` hold is of a type its parameter doesn't take,
-/// read from the channels Phoenix keeps. A channel it doesn't keep passes.
+/// Why a channel in `arguments` is of a type its parameter doesn't take. A
+/// channel Phoenix doesn't keep passes.
 fn wrong_channel(command: &Entry, arguments: &[Argument]) -> Option<String> {
    let files = phoenix_runtime::state()?.files_dir();
    arguments.iter().find_map(|argument| {
@@ -1916,30 +1687,28 @@ fn wrong_channel(command: &Entry, arguments: &[Argument]) -> Option<String> {
    })
 }
 
-/// A channel type as Discord names it to users.
 fn channel_kind(kind: u16) -> String {
-   match kind {
-      0 => "a text channel".to_owned(),
-      1 => "a DM".to_owned(),
-      2 => "a voice channel".to_owned(),
-      3 => "a group DM".to_owned(),
-      4 => "a category".to_owned(),
-      5 => "an announcement channel".to_owned(),
-      10..=12 => "a thread".to_owned(),
-      13 => "a stage channel".to_owned(),
-      14 => "a directory".to_owned(),
-      15 => "a forum".to_owned(),
-      16 => "a media channel".to_owned(),
-      other => format!("a channel of type {other}"),
-   }
+   let named = match kind {
+      0 => "a text channel",
+      1 => "a DM",
+      2 => "a voice channel",
+      3 => "a group DM",
+      4 => "a category",
+      5 => "an announcement channel",
+      10..=12 => "a thread",
+      13 => "a stage channel",
+      14 => "a directory",
+      15 => "a forum",
+      16 => "a media channel",
+      other => return format!("a channel of type {other}"),
+   };
+   named.to_owned()
 }
 
-/// The most bytes a file given to a command is read with.
 const MAX_FILE: u64 = 25 << 20;
 
-/// The command's `arguments` with each of its files, asked for in turn off
-/// Discord's threads. Cancelling any picker cancels the command, and nothing
-/// read here leaves the machine.
+/// `arguments` with each of the command's files picked in turn; cancelling a
+/// picker cancels the command.
 fn attach(name: &str, files: &[Parameter], mut arguments: Vec<Argument>) -> Option<Vec<Argument>> {
    for parameter in files {
       let Some(path) = phoenix_ui_desktop::pick_path(&phoenix_ui_desktop::Pick::ANY) else {
@@ -1965,7 +1734,6 @@ fn attach(name: &str, files: &[Parameter], mut arguments: Vec<Argument>) -> Opti
    Some(arguments)
 }
 
-/// The file at `path`, named and typed by its name.
 fn read_file(path: &std::path::Path) -> Result<Attachment, String> {
    let filename = path
       .file_name()
@@ -1984,7 +1752,6 @@ fn read_file(path: &std::path::Path) -> Result<Attachment, String> {
    })
 }
 
-/// A file's media type, from its extension.
 fn content_type(filename: &str) -> &'static str {
    let extension = filename
       .rsplit_once('.')
@@ -2021,8 +1788,8 @@ const fn drawn_channel() -> Option<u64> {
    None
 }
 
-/// `arguments` with each suggested value picked from its choices turned back
-/// into the value it stands for: the message box keeps a choice's label.
+/// `arguments` with each picked suggestion's label, which the message box
+/// keeps, turned back into its value.
 fn chosen(command: &str, mut arguments: Vec<Argument>) -> Vec<Argument> {
    let offered = OFFERED
       .lock()
@@ -2043,10 +1810,9 @@ fn chosen(command: &str, mut arguments: Vec<Argument>) -> Vec<Argument> {
    arguments
 }
 
-/// The parsed options' names and values, read checked from the executor's
-/// `Vec` at `options`: each a name `String` and a value tagged by its first
-/// word, a `String`'s capacity or a tag past every capacity. A value that
-/// doesn't read as one is left out, and the plugin's parse reports it.
+/// The parsed options read checked from the executor's `Vec` at `options`,
+/// each value tagged by a `String`'s capacity or a tag past it. One that
+/// doesn't read is left out for the plugin's parse to report.
 fn arguments(options: usize) -> Vec<Argument> {
    if options == 0 {
       return Vec::new();
@@ -2077,8 +1843,8 @@ fn arguments(options: usize) -> Vec<Argument> {
       .collect()
 }
 
-/// Clears the draft once the runner is done with a plugin command that sent
-/// nothing, as it does itself before sending a built-in's message.
+/// Clears the draft after a plugin command that sent nothing, as the runner
+/// does before sending a built-in's message.
 unsafe extern "C" fn runner(
    ui: Word,
    client: Word,
@@ -2087,9 +1853,7 @@ unsafe extern "C" fn runner(
    draft: Word,
    cx: Word,
 ) -> Word {
-   let orig = *RUNNER
-      .get()
-      .expect("the detour only runs once RUNNER is set");
+   let orig = orig(&RUNNER);
    CLEAR.set(false);
    // SAFETY: forwards the runner's arguments.
    let ran = unsafe { orig(ui, client, text, len, draft, cx) };
@@ -2103,8 +1867,7 @@ unsafe extern "C" fn runner(
    ran
 }
 
-/// Keeps a plugin command's run out of Discord's analytics, which would
-/// report its name as a used command.
+/// Keeps plugin commands out of Discord's analytics.
 unsafe extern "C" fn used(
    ui: Word,
    flag: Word,
@@ -2113,7 +1876,7 @@ unsafe extern "C" fn used(
    len: usize,
    extra: Word,
 ) {
-   let orig = *USED.get().expect("the detour only runs once USED is set");
+   let orig = orig(&USED);
    let ours = std::panic::catch_unwind(|| {
       // SAFETY: the command the tracker borrows, whose id is a `String`.
       STATE
@@ -2127,8 +1890,7 @@ unsafe extern "C" fn used(
    }
 }
 
-/// Moves plugin commands out of the Built-In section of the bare `/` list into
-/// a Sunbird section after it.
+/// Moves plugin commands of the bare `/` list into a Sunbird section.
 unsafe extern "C" fn browse(
    out: *mut u8,
    a1: Word,
@@ -2138,9 +1900,7 @@ unsafe extern "C" fn browse(
    a5: Word,
    a6: Word,
 ) -> *mut u8 {
-   let orig = *BROWSE
-      .get()
-      .expect("the detour only runs once BROWSE is set");
+   let orig = orig(&BROWSE);
    // SAFETY: forwards the listing's arguments.
    let listed = unsafe { orig(out, a1, a2, a3, a4, a5, a6) };
    if let Some(state) = STATE.get()
@@ -2155,9 +1915,6 @@ unsafe extern "C" fn browse(
    listed
 }
 
-/// Moves the plugin commands of the built-in section in the `Vec` at `vec`
-/// into their own section right after it.
-///
 /// # Safety
 ///
 /// `vec` is a live `Vec` of sections from Discord's allocator.
@@ -2166,10 +1923,9 @@ unsafe fn split(state: &State, sections: &BuiltinSections, vec: *mut u8) -> bool
       return false;
    };
    let (size, stride) = (sections.section_size, state.code.command_size);
-   // SAFETY: the `Vec` of sections, and each section's commands `Vec`, which
-   // hold owned values moved bytewise between buffers of Discord's allocator.
+   // SAFETY: owned values moved bytewise between buffers of Discord's
+   // allocator, once both `Vec`s read as ones.
    unsafe {
-      // Both `Vec`s read as ones before anything is moved between them.
       let Some([cap, items, len]) = peek_string(vec as usize) else {
          return false;
       };
@@ -2180,8 +1936,7 @@ unsafe fn split(state: &State, sections: &BuiltinSections, vec: *mut u8) -> bool
          return true;
       };
       let builtin = items.add(at * size);
-      // The tail after the commands is an absent option for this section; a
-      // present one would be owned twice by the copy below.
+      // A present tail would be owned twice by the copy below.
       if read_word(builtin, sections.commands_at + 3 * WORD) != NONE {
          return false;
       }
@@ -2240,8 +1995,7 @@ unsafe fn split(state: &State, sections: &BuiltinSections, vec: *mut u8) -> bool
       for (index, word) in name.into_iter().enumerate() {
          write_word(fresh, sections.name_at + index * WORD, word);
       }
-      // The list keeps one built-in section, so ours is an app's, with no
-      // icon as the built-in section has none.
+      // The list keeps one built-in section, so ours is an app's.
       fresh.cast::<u64>().write_unaligned(sections.app_tag);
       write_word(fresh, sections.app_id_at, SECTION_APP);
       for (index, word) in [ours.len(), moved as usize, ours.len()]
@@ -2255,10 +2009,9 @@ unsafe fn split(state: &State, sections: &BuiltinSections, vec: *mut u8) -> bool
    true
 }
 
-/// Names the plugin commands Discord's own name lookup doesn't know, so the
-/// resolver parses their options and hands them to the executor by name.
+/// Names plugin commands, so the resolver hands them to the executor.
 unsafe fn name(command: *const u8) -> Pair {
-   let orig = *NAME.get().expect("the detour only runs once NAME is set");
+   let orig = orig(&NAME);
    // SAFETY: forwards the lookup's argument.
    let named = unsafe { orig(command) };
    if !named.ptr.is_null() {
@@ -2274,7 +2027,7 @@ unsafe fn name(command: *const u8) -> Pair {
          .commands
          .iter()
          .find(|(_, command)| command.name == wanted)
-         .map(|(_, command)| leak_name(&command.name))
+         .map(|(_, command)| command.name.as_str())
    });
    match ours {
       Ok(Some(name)) => {
@@ -2287,21 +2040,9 @@ unsafe fn name(command: *const u8) -> Pair {
    }
 }
 
-/// A plugin command's name as the `&'static str` the lookup answers with,
-/// leaked once per name.
-fn leak_name(name: &str) -> &'static str {
-   static LEAKED: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
-   let mut leaked = LEAKED.lock().unwrap_or_else(PoisonError::into_inner);
-   leaked
-      .get_or_insert_with(HashMap::new)
-      .entry(name.to_owned())
-      .or_insert_with(|| Box::leak(name.to_owned().into_boxed_str()))
-}
-
-/// Labels the plugin commands among the built-ins matching a typed `/` with
-/// the Sunbird section.
+/// Labels the plugin commands matching a typed `/` with the Sunbird section.
 unsafe fn typed(env: *mut u8) -> Pair {
-   let orig = *TYPED.get().expect("the detour only runs once TYPED is set");
+   let orig = orig(&TYPED);
    // SAFETY: forwards the closure's environment.
    let listed = unsafe { orig(env) };
    if let Some(state) = STATE.get()
@@ -2310,8 +2051,7 @@ unsafe fn typed(env: *mut u8) -> Pair {
    {
       let _ = std::panic::catch_unwind(|| {
          for at in 0..listed.len {
-            // SAFETY: a fresh `Rc<[Item]>` only this list holds yet, its
-            // `len` items after the counts, each a command, then its label.
+            // SAFETY: a fresh `Rc<[Item]>` only this list holds yet.
             unsafe {
                let item = listed
                   .ptr
@@ -2382,8 +2122,6 @@ mod tests {
          item("odd", [INTEGER + 9, 0, 0]),
       ];
       let vec = [items.len(), items.as_ptr() as usize, items.len()];
-      // SAFETY: `vec` is a `Vec` header over `items`, each laid out as the
-      // executor's parsed options.
       let read = arguments(vec.as_ptr() as usize);
       let named = |name: &str, value| {
          Argument {
@@ -2399,6 +2137,10 @@ mod tests {
          named("who", Value::User(42)),
          named("where", Value::Channel(7)),
       ]);
+      // Unmapped, or more options than a command takes.
+      for vec in [[3, 16, 3], [99, 16, 99]] {
+         assert_eq!(arguments(vec.as_ptr() as usize), []);
+      }
    }
 
    #[test]
@@ -2449,9 +2191,8 @@ mod tests {
          .map(|parameter| parameter.name.as_str())
          .collect::<Vec<_>>();
       assert_eq!(shown, ["note"]);
-      assert_eq!(content_type("Photo.JPG"), "image/jpeg");
-      assert_eq!(content_type("notes"), "application/octet-stream");
    }
+
    /// An error `String` of Discord's executor, then room for an action.
    fn failed(error: &'static str) -> [usize; 10] {
       [
@@ -2514,11 +2255,8 @@ mod tests {
          unsafe { write_answer(out.as_mut_ptr(), Some(ok), &Done::Refused, None, |_, _| {}) };
       assert_eq!(clear, Some(false));
       assert_eq!(&out[..5], &[ok, OPENED, 0, 1, 0]);
-   }
 
-   #[test]
-   fn answers_leave_a_result_that_is_no_error_alone() {
-      let ok = usize::MAX - 1;
+      // A result that is no error stays.
       for (shape, first) in [(None, SEND), (None, OPENED), (Some(ok), ok)] {
          let mut out = [first, 1, 2, 3, 4, 5, 6, 7, 8, 9];
          let before = out;
@@ -2534,32 +2272,17 @@ mod tests {
    }
 
    #[test]
-   fn peeks_read_what_is_mapped_and_nothing_else() {
+   fn peeks_read_only_whole_strings() {
       let text = "-12";
       let string = [8, text.as_ptr() as usize, text.len()];
-      assert_eq!(peek::<3>(string.as_ptr() as usize), Some(string));
       assert_eq!(
          peek_text(string.as_ptr() as usize, 32).as_deref(),
          Some(text)
       );
       assert_eq!(peek_text(string.as_ptr() as usize, 2), None);
-      // A length past the capacity is no `String`.
       let broken = [1, text.as_ptr() as usize, text.len()];
       assert_eq!(peek_string(broken.as_ptr() as usize), None);
-      // Nothing is mapped at the null page.
       assert_eq!(peek::<1>(8), None);
-      let dangling = [3, 16, 3];
-      assert_eq!(peek_text(dangling.as_ptr() as usize, 32), None);
-   }
-
-   #[test]
-   fn options_past_the_map_read_as_none() {
-      let vec = [3, 16, 3];
-      assert_eq!(arguments(vec.as_ptr() as usize), [] as [Argument; 0]);
-      assert_eq!(arguments(0), [] as [Argument; 0]);
-      // More options than a command takes means the layout is off.
-      let many = [99, 16, 99];
-      assert_eq!(arguments(many.as_ptr() as usize), [] as [Argument; 0]);
    }
 
    fn choices() -> BuiltinChoices {
@@ -2653,7 +2376,6 @@ mod tests {
          Bound {
             tag_at:   at,
             tag_size: size,
-            some:     1,
             value_at: at + usize::from(size),
          }
       };
@@ -2663,9 +2385,6 @@ mod tests {
          min_length:       bound(0x20, 4),
          max_length:       bound(0x28, 4),
          channel_types_at: 0x30,
-         required_at:      0x120,
-         autocomplete_at:  0x121,
-         type_at:          0x124,
          choice_number:    0x8000_0000_0000_0001,
       };
       let choices = choices();

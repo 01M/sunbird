@@ -849,88 +849,31 @@ pub const LOCATORS: &[Locator] = &[
    Locator {
       name:     "built-in commands",
       families: DESKTOP,
-      run:      |ix| commands::builtin_table(ix).map(|table| table.names.join(" ")),
-   },
-   #[cfg(desktop_locators)]
-   Locator {
-      name:     "built-in command code",
-      families: DESKTOP,
-      run:      |ix| {
-         let table = commands::builtin_table(ix)?;
-         commands::builtin_code(ix, &table).map(|found| format!("{found:x?}"))
-      },
-   },
-   #[cfg(desktop_locators)]
-   Locator {
-      name:     "built-in command runner",
-      families: DESKTOP,
-      run:      |ix| {
-         let table = commands::builtin_table(ix)?;
-         let code = commands::builtin_code(ix, &table)?;
-         commands::builtin_run(ix, &code).map(|found| format!("{found:x?}"))
-      },
-   },
-   #[cfg(desktop_locators)]
-   Locator {
-      name:     "built-in command lookup",
-      families: DESKTOP,
-      run:      |ix| {
-         let table = commands::builtin_table(ix)?;
-         let code = commands::builtin_code(ix, &table)?;
-         let run = commands::builtin_run(ix, &code)?;
-         let submit = commands::submit(ix)?;
-         commands::builtin_lookup(ix, &table, &run, submit).map(|found| format!("{found:x?}"))
-      },
-   },
-   #[cfg(desktop_locators)]
-   Locator {
-      name:     "built-in command analytics",
-      families: DESKTOP,
       run:      |ix| {
          let table = commands::builtin_table(ix)?;
          let code = commands::builtin_code(ix, &table)?;
          let run = commands::builtin_run(ix, &code)?;
          let submit = commands::submit(ix)?;
          let lookup = commands::builtin_lookup(ix, &table, &run, submit)?;
-         commands::builtin_analytics(ix, &lookup).map(|found| format!("{found:x?}"))
+         let used = commands::builtin_analytics(ix, &lookup)?;
+         Ok(format!(
+            "{} {code:x?} {run:x?} {submit:x?} {lookup:x?} {used:x?}",
+            table.names.join(" ")
+         ))
       },
    },
    #[cfg(desktop_locators)]
    Locator {
-      name:     "built-in command choices",
-      families: DESKTOP,
-      run:      |ix| {
-         let table = commands::builtin_table(ix)?;
-         let code = commands::builtin_code(ix, &table)?;
-         commands::builtin_choices(ix, &code).map(|found| format!("{found:x?}"))
-      },
-   },
-   #[cfg(desktop_locators)]
-   Locator {
-      name:     "built-in command options",
+      name:     "built-in command lists",
       families: DESKTOP,
       run:      |ix| {
          let table = commands::builtin_table(ix)?;
          let code = commands::builtin_code(ix, &table)?;
          let choices = commands::builtin_choices(ix, &code)?;
-         commands::builtin_option_layout(ix, &choices).map(|found| format!("{found:x?}"))
+         let options = commands::builtin_option_layout(ix, &choices)?;
+         let sections = commands::builtin_sections(ix, &table, &code)?;
+         Ok(format!("{choices:x?} {options:x?} {sections:x?}"))
       },
-   },
-   #[cfg(desktop_locators)]
-   Locator {
-      name:     "built-in command sections",
-      families: DESKTOP,
-      run:      |ix| {
-         let table = commands::builtin_table(ix)?;
-         let code = commands::builtin_code(ix, &table)?;
-         commands::builtin_sections(ix, &table, &code).map(|found| format!("{found:x?}"))
-      },
-   },
-   #[cfg(desktop_locators)]
-   Locator {
-      name:     "composer submit",
-      families: DESKTOP,
-      run:      |ix| commands::submit(ix).map(|found| format!("{found:x?}")),
    },
    #[cfg(desktop_locators)]
    Locator {

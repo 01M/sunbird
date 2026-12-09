@@ -1,10 +1,7 @@
 //! `phoenix.commands` on desktop: the commands [`crate::commands`] lists in
 //! Discord's `/` list, and running them when picked or typed out.
 
-use std::{
-   sync::mpsc,
-   time::Duration,
-};
+use std::sync::mpsc;
 
 use phoenix_runtime::{
    CommandOutcome,
@@ -21,7 +18,11 @@ use phoenix_runtime::{
       },
       restart_budget,
    },
-   wasm::commands::Suggestion,
+   wasm::commands::{
+      MAX_SUGGESTIONS,
+      SUGGEST_TIMEOUT,
+      Suggestion,
+   },
 };
 use rquickjs::{
    Array,
@@ -167,10 +168,8 @@ pub fn typed(text: &str) -> Option<(&str, &str)> {
    Some((name, args.trim()))
 }
 
-/// Runs the command `name` with `input` for a message to `channel`.
-///
-/// `name` may carry a subcommand's path after the command's name, like
-/// `notes config show`, as [`crate::builtins`] lists each subcommand.
+/// Runs the command `name`, which may carry a subcommand's path, with `input`
+/// for a message to `channel`.
 pub fn run(ctx: &Ctx<'_>, name: &str, input: Input<'_>, channel: &str) -> Outcome {
    let Some(registry) = ctx.userdata::<Desktop<'_>>() else {
       return Outcome::Unknown;
@@ -260,20 +259,9 @@ pub fn run_now(name: &str, input: Input<'_>, channel: &str) -> Outcome {
    }
 }
 
-/// How long suggestions may take, as long as a wasm plugin's. Discord's list
-/// waits on them.
-const SUGGEST_TIMEOUT: Duration = Duration::from_secs(2);
-/// The most suggestions Discord lists.
-const MAX_SUGGESTIONS: usize = 25;
-
 /// Values for `parameter` of the JS or else the wasm command `name` while
-/// `typed` is in it, from the option's `autocomplete` function or the wasm
-/// plugin's suggestions handler.
-///
-/// `name` may carry a subcommand's path, as [`run`]'s does. `None` when no
-/// plugin suggests for that parameter, or it took too long. Waits for a
-/// promise to settle, so call it off Discord's threads and outside the JS
-/// engine.
+/// `typed` is in it; `None` when none suggests for it or it took too long.
+/// Waits on a promise, so call it off Discord's threads and the JS engine.
 pub fn suggest(
    name: &str,
    parameter: &str,
