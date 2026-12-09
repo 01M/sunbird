@@ -1,6 +1,6 @@
 # VolumeBooster
 
-Independent native Sunbird/Phoenix volume extension, inspired by [Vencord VolumeBooster](https://github.com/Vendicated/Vencord/blob/main/src/plugins/volumeBooster/index.ts). Reuse the client's existing behavior; add only missing functionality. Do not copy GPL source into an incompatibly licensed implementation.
+Native Sunbird/Phoenix volume extension. [Vencord VolumeBooster](https://github.com/Vendicated/Vencord/blob/main/src/plugins/volumeBooster/index.ts) is the primary reference and target for feature parity. Reuse the client's existing behavior; add only missing functionality.
 
 Target: Windows x86-64, voice calls first, streams later. Support the current Phoenix and Sunbird releases; build compatibility is a normal maintenance requirement, not a separate product milestone.
 
