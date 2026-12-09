@@ -1,6 +1,6 @@
 # VB-W03: Prepare the existing read-only 2498 getter trial
 
-State: READY. Planning base: 0de30ec7 (VB-W02 accepted).
+State: REVIEW. Planning base: 0de30ec7 (VB-W02 accepted).
 Prior [VB-W02 acceptance and report](https://github.com/01M/sunbird/blob/0de30ec7e6fa31b2beda49c2ac41eb4c0cbd2740/docs/volume-booster/TASK.md).
 The operator reports readiness for the pending trial. This assignment covers
 offline preparation only; it does not authorize launching the client or
@@ -54,3 +54,57 @@ known original stock percentages, neither muted, manual restoration and
 readback as in the existing v4 protocol. The operator must remain able to
 restore the original values even if the script or client stops. Do not
 perform this trial as part of VB-W03.
+
+## Execution handoff, 2026-12-09
+
+The clean experimental checkout fast-forwarded from `9bb5a3ef` to
+`3dc487793bfdd72f3a4835460795cfb65c77cd8c` with
+`git pull --ff-only fork experiment/volume-booster` (exit 0, fork
+`01M/sunbird`). The checkout stayed clean through verification.
+
+### Offline build
+
+Windows x86-64, GNU stable (rustc 1.100.1, Cargo 1.100.1, MinGW GCC
+16.2.0). In a build-only PowerShell process with no inherited
+`SUNBIRD_VOLUME_*` entries, the following flags were set to `1`:
+
+- `SUNBIRD_VOLUME_BOOST_TEST`
+- `SUNBIRD_VOLUME_BOOST_MINIMAL`
+- `SUNBIRD_VOLUME_SCOPE_SHADOW`
+- `SUNBIRD_VOLUME_SCOPE_2498_SHADOW`
+- `SUNBIRD_VOLUME_COMMAND_READ_PROBE`
+
+All other VolumeBooster flags were unset. The fresh target's `wintools`
+directory held the toolchain's self-contained `dlltool.exe` and
+`C:/msys64/mingw64/bin/as.exe`. For this process only, `wintools`
+and `C:/msys64/mingw64/bin` were prepended to PATH in that order.
+
+```powershell
+cargo +stable-x86_64-pc-windows-gnu build --locked --offline --profile dev-fast --target x86_64-pc-windows-gnu --target-dir target-vb-w03-getter-2498 -p phoenix-loader -p phoenix-inject
+```
+
+TESTED (build): exit 0 in 2m 27s. No dependency fetch or runtime tests.
+The SHA-256 of `Cargo.lock` stayed
+`8BE2A603BA36C52FFDFEEFFA6B52468EBE0F92ACFEAC34EE1682C011388E8589`.
+The VB-W02 stock DLL and injector and the historical shadow DLL matched
+their previously recorded hashes.
+
+| Artifact path relative to the checkout | SHA-256 |
+| --- | --- |
+| `target-vb-w03-getter-2498/x86_64-pc-windows-gnu/dev-fast/phoenix.dll` | `90D1F1CC6A35BC94FBE00E2C5D12CE149B235F685B2AF5F236118F53D262CEB4` |
+| `target-vb-w03-getter-2498/x86_64-pc-windows-gnu/dev-fast/phoenix-inject.exe` | `AFE1F2084971655A18D05C6B3FB7BEF1EEBCAEEABCE0FC9B5B48F3ACF0DC8329` |
+
+### Readiness
+
+| Check | Result |
+| --- | --- |
+| Reference executable | STATIC: `Get-FileHash -Algorithm SHA256` on the explicit `%USERPROFILE%\AppData\Local\DiscordPhoenix\app\Discord.exe` matched before and after the build: `30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898`. It was the sole known client executable in that app directory, and there was no packaging manifest. |
+| Getter v4 | TESTED (syntax): PowerShell `Parser::ParseFile` returned zero errors. SOURCE: the script requires getter revision 2, shadow revision 1 with readiness true, and absent active and lifecycle revisions. `js/native.rs` registers the matching API under the flags above and checks shadow readiness before calling `client_commands::volume_read_probe`. The latter issues the named `local_volume` getter with no value argument, verifies account binding and accepts only finite numeric results in 0–200. |
+| Shadow scope | SOURCE: the minimal install path uses the 2498 shadow checks. `volume_scope::observe_update` gates replacement on active mode, and the scoped replay path forwards the original input. The build omitted active, lifecycle, identity, route, outbound and incoming-name flags. |
+| Research home | STATIC (metadata): `%LOCALAPPDATA%\DiscordPhoenix\sunbird-volume-boost-v5` exists as a separate directory and matches the home expected by v4. Its plugins directory contains one WASM file, `fakenitro.wasm`. The later trial must bind `PHOENIX_HOME` to this directory and confirm the plugin is inactive. Plugin settings were not read or changed. |
+| Staging and competing modes | STATIC (point in time): `%LOCALAPPDATA%\Sunbird\discord` was empty, no named Discord or Sunbird process was observed, and `netstat -ano -p tcp` returned zero listeners on port 4242 (exit 0). Recheck staging and process state before the separately authorized launch. |
+| Trial prerequisites | UNVERIFIED: actual DLL loading, locator readiness, named getter behavior and absence of competing runtime plugins. The later trial still requires two consenting, unmuted participants in one unchanged call, known original stock percentages, manual restoration and both restoration readbacks. |
+
+Build provenance is recorded for the fresh diagnostic artifacts. No client
+launch, attach, injection, debug endpoint call or getter execution occurred.
+N2 remains open and N3 blocked.

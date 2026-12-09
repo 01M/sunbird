@@ -1,7 +1,7 @@
 # VolumeBooster status
 
 Updated 2026-12-09. Upstream main 14bc5ea (Sunbird 0.8.0) integrated at 0ca4afe. Stock baseline verified offline at 1d46d909. Live runtime verification remains pending.
-Last accepted task: [VB-W02](https://github.com/01M/sunbird/blob/0de30ec7e6fa31b2beda49c2ac41eb4c0cbd2740/docs/volume-booster/TASK.md) (report 9bb5a3ef, accepted after report and diff review; not independently rerun). Current assignment: [VB-W03](TASK.md), offline diagnostic readiness for getter v4.
+Last accepted task: [VB-W02](https://github.com/01M/sunbird/blob/0de30ec7e6fa31b2beda49c2ac41eb4c0cbd2740/docs/volume-booster/TASK.md) (report 9bb5a3ef, accepted after report and diff review; not independently rerun). [VB-W03](TASK.md) is in REVIEW.
 Windows x86-64 only. Native First; no production architecture selected.
 
 ## Baseline
@@ -14,8 +14,11 @@ Windows x86-64 only. Native First; no production architecture selected.
   18 targeted tests passed and loader/injector built in `target-volume-lab`.
   The explicit Phoenix 2498 reference matched before and after the workflow.
   See [VB-W02](https://github.com/01M/sunbird/blob/0de30ec7e6fa31b2beda49c2ac41eb4c0cbd2740/docs/volume-booster/TASK.md#execution-handoff-2026-12-09) for commands and hashes.
-  The getter v4 PowerShell parser reported zero errors. The local shadow DLL's
-  build provenance and eligibility for the pending trial remain unverified.
+- Getter v4: VB-W03 built fresh stock-range shadow artifacts offline at
+  3dc48779 in `target-vb-w03-getter-2498` and reproduced zero PowerShell
+  parser errors. See [the handoff](TASK.md#execution-handoff-2026-12-09)
+  for flags, hashes and preflight findings. Live readiness remains unverified.
+  The historical shadow DLL's provenance remains unverified.
 - Previous offline baseline: ef39975 (upstream 30b2793 integrated), stock locked GNU dev-fast,
   18 targeted tests passed and loader/injector built in `target-volume-lab`.
   Artifact and scanner hashes are recorded in [VB-N26-03](https://github.com/01M/sunbird/blob/bfd9ae4e03660f949450dfb93763dac582f3fac0/docs/volume-booster/TASK.md). Previous baseline: ad00d3e (11 tests).
@@ -64,7 +67,7 @@ Source review at [Sunbird 14bc5ea](https://github.com/sunbird-tools/sunbird/tree
 - [Hosted UI](https://github.com/sunbird-tools/sunbird/blob/14bc5ea86842ebb876d4422c141913c0fbb65dbe/wit/ui.wit) adds native slider controls. [Hosted slider locator](https://github.com/sunbird-tools/sunbird/blob/14bc5ea86842ebb876d4422c141913c0fbb65dbe/crates/sigs/src/locate/hosted/slider.rs) is a useful source reference for GPUI research. Creating a plugin slider does not extend an existing voice/stream slider or establish audio/state behavior.
 - [READY](https://github.com/sunbird-tools/sunbird/blob/14bc5ea86842ebb876d4422c141913c0fbb65dbe/crates/runtime-desktop/src/ready.rs) now uses a session-handler/frame-text rewrite with consistent repeated reads; texts over 2 MiB still pass without rewrite. This may improve startup handling, not establish complete settings reconciliation. Ordinary WASM event lookup still depends on the native registry. Generic HTTP hooks still have fallback paths that deliver the original request/response, so no complete containment claim.
 - External comparison: [PhoeCord #330](https://github.com/Nanda070/phoecord/pull/330) merged 2026-12-07 and adapts VolumeBooster to 2498. Its listed live results concern other UI/hooks; the [phase-2 plan at 53c207d](https://github.com/Nanda070/phoecord/blob/53c207d608df8dda3e186d042ec3c3f655686488/docs/phase-2/README.md) still places voice-call validation in 2.5.1. Do not equate implementation completeness with verified gain or sync safety. Sunbird [issue #530](https://github.com/sunbird-tools/sunbird/issues/530) had only the operator's comment at review time. No competing Sunbird plugin found in reviewed public sources.
-- Resume order: verify a current stock build once, verify the local reference fingerprint and compatible read-only test setup, then finish the existing getter A/B v4 with consenting participants. Reuse evidence rather than reopen broad static research. Native API versus Held integration is a later bounded architecture decision; at the time of that review no new Codex assignment or extended-value experiment was authorized. N2 open, N3 blocked.
+- Resume order: the stock build and reference fingerprint have been verified offline, and a fresh stock-range diagnostic build is available. The getter A/B v4 still needs separate authorization, startup checks and consenting participants. Native API versus Held integration remains a later bounded architecture decision. N2 open, N3 blocked.
 
 ## Evidence pointers
 
