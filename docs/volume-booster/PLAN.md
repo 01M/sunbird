@@ -1,32 +1,73 @@
-# Product roadmap
+# Native First roadmap
 
-Deliver a working native VolumeBooster on current Windows Phoenix and Sunbird. Use Vencord VolumeBooster as the primary reference for feature parity, and prefer existing client UI, audio behavior and supported integration interfaces. Historical research is evidence, not a mandatory task queue.
+Native First is the target architecture for Windows Phoenix and Sunbird. The
+client's participant or stream volume record is the single source of truth
+for display, playback and persistence. The Hybrid implementation at
+`fc34728d` is a reference experiment and remains available until its native
+replacement passes the checks below.
 
-Current stage: **1 — voice integration**. See [STATUS.md](STATUS.md).
+## Native state, audio, storage and sync
 
-## 1. Local voice amplification
+- Use the existing per-participant setter, getter and playback path. Trace one
+  native write through readback and the audio engine, including the path that
+  reapplies a value on mute changes or reconnect.
+- Verify that the native local store saves and reloads an extended value for
+  the correct participant and account. A readback from memory or a value
+  restored from the server does not establish local persistence.
+- Find the outgoing serialization and incoming merge boundaries before
+  widening a native write on a connected account. Keep outgoing values in the
+  supported range and preserve the existing network schema. Verify that an
+  incoming stock-range echo does not replace a retained extended local value,
+  while explicit local reductions and unrelated updates still take effect.
+  Exercise these cases with offline fixtures before a connected trial.
 
-- Establish a supported host or SDK capability for controlling the local received-audio gain of the selected participant. It must identify the active voice connection and participant and support ordinary gain restoration.
-- Use the existing pure volume policy where applicable; keep stock-range behavior unchanged, preserve mute/deafen and do not export extended values to the service.
-- Acceptance: on the current client, a controlled listening comparison demonstrates above-stock amplification for A without changing B, and restoring A returns the ordinary volume. Numerical evidence alone is not sufficient.
+## Volume curve
 
-## 2. Integrate the native slider
+- Preserve stock behavior across 0–200%, including the forward conversion,
+  native readback and effective playback gain.
+- Treat the UI percentage, stored native value and engine gain as separate
+  quantities. Extend the forward and inverse conversions together. The
+  extended curve must join the stock curve at 200% without a gain jump.
+  Reopening the menu must reproduce the selected percentage within the native
+  slider's rounding.
+- Define the maximum engine gain independently of the slider range and
+  Vencord feature parity. The 400% endpoint is a UI target. The engine gain
+  at that endpoint is a separate decision and remains open.
 
-- Extend the existing participant slider to 400% for the first functional version; do not introduce a parallel volume-control UI unnecessarily.
-- Acceptance: 0–200% behaves as stock; 201–400% produces a continuous local increase with correct displayed readback when reopening the menu. A and B have independent values. The plugin does not change unrelated sounds.
+On the observed 2498 curve, 200% produces raw 199.5262. Extending the same
+conversion to 400% would produce raw 794.3282 and about 7.94 gain through the
+raw/100 path with its caps lifted. The Hybrid trial sent about 3.99 at 400%.
+That difference is about 6 dB. Both values are reference points for selecting
+the native maximum.
 
-## 3. Qualify lifecycle and persistence
+## Sunbird integration
 
-- Retain each local preference across menu reopen, reconnect and restart. Prefer the existing native preference mechanism where it supports the required behavior; add separate storage only if a concrete requirement makes it necessary.
-- Acceptance: mute/deafen, account switch, participant departure, disable, Safe Mode and unsupported builds are handled without stale gain or cross-participant effects. Restore ordinary playback when disabling. Verify extended settings remain local and stock synchronization continues normally.
-- Record the actual Windows build, source commit, tests and operator observations; distinguish numerical traces from audible or measured audio results.
+- Use the native 0–400% slider when enabled and the native 0–200% slider when
+  disabled. Use Sunbird's ordinary plugin toggle.
+- Define and verify what happens to previously saved extended values on
+  disable, including an already active voice session and the next startup.
+  The disabled client must play at stock levels and stay in the stock range.
+- Once the voice replacement passes, extend the same behavior to streams and
+  expose a configurable maximum. Use Vencord's multiplier range of 1–5 in
+  0.5 steps, with 2 as the default. Vencord is the behavioral reference for
+  voice, streams and sync.
 
-## 4. Reach Vencord feature parity
+## Acceptance
 
-- Add configurable multiplier 1–5 in increments of 0.5, default 2, and extend stream volume as well as voice.
-- Acceptance: voice and streams behave independently, settings work, changes remain local, and ordinary playback is unchanged with the multiplier at 1.
-- Review a minimal diff, build on Windows, run targeted tests and complete live checks before enabling/listing the package. Verify compatibility against the current supported client. No publication or upstream PR without operator approval.
+1. The native slider reaches 400% when enabled and preserves stock behavior
+   through 200%.
+2. At 400% the same source is audibly louder than at 200%.
+3. Reopening the menu reads the saved native value and displays the selected
+   percentage within native slider rounding.
+4. Participants A and B have independent values and playback.
+5. Mute and unmute retain their normal behavior.
+6. Reconnecting reapplies the native value.
+7. Restarting restores the value from native local storage.
+8. Sync preserves local extended values and the stock wire format.
+9. Disabling restores stock UI and playback through the Sunbird toggle.
+10. Stream volume passes equivalent checks.
 
-## Working rules
-
-Do not repeat completed historical experiments or make old task IDs mandatory milestones. Do not import the entire diagnostic runtime or introduce speculative architecture. Keep the existing package disabled/unlisted until the feature works and is qualified. Follow root AGENTS.md and CONTRIBUTING.md; preserve privacy, consent and archive history. Report unresolved integration limitations directly. An offline policy, successful build, or status-only UI is not a working VolumeBooster.
+The Hybrid results do not count as Native First acceptance. After the native
+replacement passes, remove the trial, pending selections and timers, manual
+restore state and participant entry, console control, gain substitution and
+required diagnostic script workflow.

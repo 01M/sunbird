@@ -31,7 +31,9 @@ See [EVIDENCE.md](EVIDENCE.md) for precise distinctions between historical live 
 
 ## Where to resume
 
-Compare audible volume at 200% and 400%, then check another participant and mute in the same build. See [INTEGRATION_TEST.md](INTEGRATION_TEST.md).
+Native First is the sole product architecture. Reuse the archived native setter, receiver and conversion crosswalk to identify the local volume record, its save/reload path, and both sync boundaries. The archive observed stock outgoing requests and native stock readback. The final outgoing serialization and incoming reducer for audio context settings are still unproven, as is native persistence of an extended value. See [PLAN.md](PLAN.md) and the [archived native state trace](https://github.com/01M/sunbird/blob/2113f8970d9aec3e4a48608024fee520435e9332/docs/volume-booster/NATIVE_STATE_TRACE.md).
+
+The results below describe the Hybrid experiment retained at `fc34728d`. Its existing procedure remains available in [INTEGRATION_TEST.md](INTEGRATION_TEST.md).
 
 ## 2026-12-10: opt-in combined integration candidate
 

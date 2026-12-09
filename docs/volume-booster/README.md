@@ -6,7 +6,7 @@ Target: Windows x86-64, voice calls first, streams later. Support the current Ph
 
 Base: Sunbird 0.8.0 (`14bc5ea86842ebb876d4422c141913c0fbb65dbe`).
 
-**Current stage: voice integration.** The clean branch contains a disabled/unlisted plugin shell and pure 0–400% volume policy, but no working audio backend or native participant slider integration. Historical experiments demonstrated both an extended menu and above-stock gain separately.
+**Current stage: Native First.** The product uses the client's existing slider, volume state, audio path and storage. The branch currently contains a disabled plugin shell and the opt-in Hybrid experiment. Its combined 2498 run demonstrated an extended menu and above-stock gain at the audio setter. Native persistence, synchronization and lifecycle are still open.
 
 - [Current status and handoff](STATUS.md) — start here.
 - [Product roadmap and acceptance criteria](PLAN.md).
