@@ -23,13 +23,6 @@ impl Volume {
       self.0
    }
 
-   /// Below 200, leave the client's volume coordinate untouched.
-   /// Extended values retain the ordinary stock maximum.
-   #[must_use]
-   pub fn stock_percent(self) -> f32 {
-      self.0.min(STOCK_MAX)
-   }
-
    /// The extra local multiplier; 300% means 1.5x the stock endpoint.
    #[must_use]
    pub fn extra_multiplier(self) -> f32 {
@@ -55,7 +48,7 @@ impl Volume {
 // The archived native UI forward conversion uses raw = 100 * gain, not
 // the displayed slider percentage. These are the observed 2383/2498
 // stock endpoint and 2383 extended endpoint, not new runtime evidence.
-const STOCK_UI_RAW: f32 = 199.52623;
+pub const STOCK_UI_RAW: f32 = 199.52623;
 const EXTENDED_UI_RAW: f32 = 794.3282;
 const RAW_TOLERANCE: f32 = 0.001;
 
@@ -110,12 +103,6 @@ impl NativeSelection {
       self.extended
    }
 
-   /// The original extended UI coordinate for local menu readback.
-   #[must_use]
-   pub fn display_raw(self) -> f32 {
-      self.raw
-   }
-
    /// Feed the existing gain policy only the verified stock scalar.
    /// The host still owns participant/session identity and restoration.
    #[must_use]
@@ -137,7 +124,6 @@ mod tests {
       for percent in 0..=200 {
          let percent = percent as f32;
          let value = volume(percent);
-         assert_eq!(value.stock_percent(), percent);
          assert_eq!(value.extra_multiplier(), 1.0);
          assert_eq!(value.boosted_gain(1.9953, false), None);
       }
@@ -148,7 +134,6 @@ mod tests {
       let mut previous = 1.9953;
       for percent in 201..=400 {
          let value = volume(percent as f32);
-         assert_eq!(value.stock_percent(), STOCK_MAX);
          let gain = value.boosted_gain(1.9953, false).unwrap();
          assert!(gain >= previous && gain <= MAX_GAIN);
          previous = gain;
@@ -185,7 +170,6 @@ mod tests {
       for raw in [0.0, 14.358729, 100.0, STOCK_UI_RAW] {
          let selection = NativeSelection::from_ui_raw(raw).unwrap();
          assert_eq!(selection.stock_raw(), raw);
-         assert_eq!(selection.display_raw(), raw);
          assert_eq!(selection.extended(), None);
          assert_eq!(selection.boosted_gain(1.9952623, false), None);
       }
@@ -201,7 +185,6 @@ mod tests {
          let restored = selection.extended().unwrap();
          assert!((restored.percent() - percent).abs() < 0.001);
          assert_eq!(selection.stock_raw(), STOCK_UI_RAW);
-         assert!((selection.display_raw() - raw).abs() < RAW_TOLERANCE);
          let gain = selection.boosted_gain(1.9952623, false).unwrap();
          assert!(gain > previous && gain <= 4.0);
          assert!((gain - 1.9952623 * percent / 200.0).abs() < 0.00001);

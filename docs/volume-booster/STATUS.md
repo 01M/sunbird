@@ -1,6 +1,6 @@
 # Current status and handoff
 
-Updated: 2026-12-09. Branch: `experiment/volume-booster-clean`.
+Updated 2026-12-10 on `experiment/volume-booster-clean`.
 
 ## Goal
 
@@ -10,21 +10,20 @@ Match the user-facing behavior of Vencord VolumeBooster on current Windows Phoen
 
 - Clean base: Sunbird 0.8.0, `14bc5ea8`.
 - Initial product shell: [03b342f4](https://github.com/01M/sunbird/commit/03b342f4fcdbecb8f212888dc431c54abc737b04).
-- Latest implementation checkpoint: [67b71f5](https://github.com/01M/sunbird/commit/67b71f544bd0aae0afbc7927aa3ac047c31b2f73).
+- First combined Windows candidate: `e0ae42e0`.
 - `plugins/volume-booster/src/lib.rs`: disabled/unlisted package; status button only.
-- `plugins/volume-booster/src/volume.rs`: bounded 0–400% policy, unchanged stock coordinates, extra multiplier, finite-value and mute checks. Five unit tests are present; execution has not been reported.
-- No native slider extension, voice backend, live audio operation or persistence is connected to this policy in the clean branch.
+- The opt-in Windows loader connects the shared 0–400% policy to the native menu and the scoped local gain update.
 
 ## Progress
 
 | Capability | Historical evidence | Clean branch |
 | --- | --- | --- |
-| Native menu up to 400% | User and stream menu observed on 2383 | Not connected |
-| Above-stock audible gain | Subjective A/B and A/B/A on 2383 | Not connected |
-| Per-participant isolation | Bounded 2498 diagnostic results | Not integrated |
+| Native menu up to 400% | User and stream menu observed on 2383 | Connected in the 2498 trial |
+| Above-stock audible gain | Subjective A/B and A/B/A on 2383 | Gain update connected, live audio unverified |
+| Per-participant isolation | Bounded 2498 diagnostic results | Scoped update in the trial, live isolation unverified |
 | Mute/unmute | Bounded 2498 diagnostic results | Policy only |
-| Volume mapping | Stock endpoint observed; continuous extension proposed | Pure policy authored; tests not run |
-| Integrated menu + audible boost | Not demonstrated | Not implemented |
+| Volume mapping | Stock endpoint observed | Eight policy tests passed on Windows |
+| Integrated menu + gain update | Separate historical tests | Live 2498 trace confirms both paths in one run |
 | Persistence and lifecycle | Not qualified | Not implemented |
 | Multiplier and streams | Behavioral reference in Vencord | Not implemented |
 
@@ -32,12 +31,10 @@ See [EVIDENCE.md](EVIDENCE.md) for precise distinctions between historical live 
 
 ## Where to resume
 
-The next functional milestone is **local voice amplification through a supported participant-volume capability**. The reviewed current SDK does not expose a dedicated participant-volume interface; no supported binding to a live voice session has been established. A supported host extension or a maintainer-confirmed integration path is needed. The issue [#530](https://github.com/sunbird-tools/sunbird/issues/530) is a parallel route to discuss that capability, not a requirement to wait indefinitely.
-
-Once available, the milestone is complete only when the operator can hear an increase for one selected participant and confirm that stock volume, other participants and mute are unaffected. Then connect the native slider and qualify the complete behavior against [PLAN.md](PLAN.md).
-
-The operator will build and perform live Windows verification. Do not report a passed live test without its result. Do not repeat historical diagnostics merely to complete old task numbers. No new build, test, or client run was performed for this documentation handoff.
+Compare audible volume at 200% and 400%, then check another participant and mute in the same build. See [INTEGRATION_TEST.md](INTEGRATION_TEST.md).
 
 ## 2026-12-10: opt-in combined integration candidate
 
-The Windows x86-64 experimental loader has a combined trial using archived UI and 2498 scoped gain call sites. It is inactive in normal builds; the standalone plugin stays disabled. Stock validation requires two distinct matching slider-to-participant observations before the explicit extended-menu trial can be enabled. The archived forward path is capped to stock raw values; the selected request is local, and only a fresh matching scoped participant update may receive extra gain. No stream test, account switches, reconnect, or persistence. This is a bounded operator-controlled trial, not a released plugin or complete same-value reapplication/lifecycle solution. No Windows build or live result yet. See [INTEGRATION_TEST.md](INTEGRATION_TEST.md).
+The trial checks the Discord file version before installing hooks. The archived constructor receives the extended range at initialization, before the interactive trial starts. Stock validation requires two distinct matching slider-to-participant observations before the extra gain can be enabled. The forward path caps extended selections at the stock endpoint, and the scoped participant update consumes each matching selection once. The standalone plugin stays disabled. Stream audio, account switches, reconnect, and persistence remain outside the trial.
+
+The Windows GNU loader builds with the trial enabled, and ten focused tests pass. In the live 2498 trial the native slider reached 400%, and the scoped audio setter received gain 3.9905 at that endpoint instead of the stock 1.9953. A direct 250% to 400% move increased the boost counter from 132 to 134. Restoring stock volume cleared the restoration flag. Audible comparison, mute, and isolation from another participant remain unverified in this combined build.

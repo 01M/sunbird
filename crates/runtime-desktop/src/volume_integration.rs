@@ -3,7 +3,8 @@
 
 use std::{
    cell::Cell,
-   sync::{Mutex, OnceLock, atomic::{AtomicBool, Ordering}},
+   collections::VecDeque,
+   sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU32, Ordering}},
    time::{Duration, Instant},
 };
 use phoenix_hook::image::Image;
@@ -32,6 +33,8 @@ static LOOKUP: OnceLock<Lookup> = OnceLock::new();
 static UPDATE: OnceLock<Gain> = OnceLock::new();
 static READY: AtomicBool = AtomicBool::new(false);
 static EVER_EXTENDED: AtomicBool = AtomicBool::new(false);
+static INVERSE_CALLS: AtomicU32 = AtomicU32::new(0);
+static SLIDER_CALLS: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Copy)]
 struct Pending {
@@ -49,7 +52,9 @@ impl Pending {
 struct Trial {
    target: u64,
    expires: Instant,
-   menu_seen: bool,
+   slider_calls: u32,
+   target_menu_calls: u32,
+   forward_calls: u32,
    active: bool,
    failed: bool,
    pending: Option<Pending>,
@@ -59,20 +64,24 @@ struct Trial {
    stock_proofs: u8,
    matched: u32,
    boosts: u32,
+   trace: VecDeque<String>,
 }
 impl Trial {
    fn new(target: u64, now: Instant) -> Self {
       Self {
-         target, expires: now + WINDOW, menu_seen: false, active: false,
+         target, expires: now + WINDOW, active: false,
+         slider_calls: 0, target_menu_calls: 0, forward_calls: 0,
          failed: false, pending: None, applied: None, restore_required: false,
          last_stock: None, stock_proofs: 0, matched: 0, boosts: 0,
+         trace: VecDeque::new(),
       }
    }
    fn live(&self, now: Instant) -> bool {
       !self.failed && now < self.expires
    }
-   fn enable(&mut self, now: Instant) -> bool {
-      if self.live(now) && self.menu_seen && self.stock_proofs >= 2 && !self.restore_required {
+   fn enable(&mut self, now: Instant, range_installed: bool) -> bool {
+      if self.live(now) && range_installed && self.target_menu_calls > 0
+         && self.stock_proofs >= 2 && !self.restore_required {
          self.active = true;
          self.pending = None;
          self.expires = now + WINDOW;
@@ -85,10 +94,23 @@ impl Trial {
       self.active = false;
       self.pending = None;
    }
+   fn take_selection(&mut self, gain: f32, now: Instant) -> Option<NativeSelection> {
+      let pending = self.pending.filter(|pending| pending.matches(gain, now))?;
+      self.pending = None;
+      Some(pending.selection)
+   }
+   fn record(&mut self, event: String) {
+      if self.trace.len() == 24 {
+         self.trace.pop_front();
+      }
+      self.trace.push_back(event);
+   }
    fn status(&self) -> String {
       format!(
-         "stock_proofs={}; menu_seen={}; enabled={}; matched={}; boosts={}; restore_required={}; expired={}; failed={}",
-         self.stock_proofs, self.menu_seen, self.active && self.live(Instant::now()),
+         "stock_proofs={}; range_installed={}; target_menu_calls={}; slider_calls={}; forward_calls={}; total_inverse_calls={}; total_slider_calls={}; enabled={}; matched={}; boosts={}; restore_required={}; expired={}; failed={}",
+         self.stock_proofs, EVER_EXTENDED.load(Ordering::Acquire), self.target_menu_calls, self.slider_calls,
+         self.forward_calls, INVERSE_CALLS.load(Ordering::Relaxed),
+         SLIDER_CALLS.load(Ordering::Relaxed), self.active && self.live(Instant::now()),
          self.matched, self.boosts, self.restore_required, Instant::now() >= self.expires,
          self.failed
       )
@@ -117,8 +139,8 @@ pub fn control(action: String, participant: Option<String>) -> String {
       },
       "enable" => {
          let Some(s) = state.as_mut() else { return "start stock validation first".to_owned() };
-         if s.enable(Instant::now()) {
-            "extended menu trial enabled; reopen selected participant menu".to_owned()
+         if s.enable(Instant::now(), EVER_EXTENDED.load(Ordering::Acquire)) {
+            "extended gain trial enabled".to_owned()
          } else {
             format!("not enabled: {}", s.status())
          }
@@ -129,7 +151,10 @@ pub fn control(action: String, participant: Option<String>) -> String {
          format!("stopped; restore via a nonzero stock slider value; {}", s.status())
       },
       "status" => state.as_ref().map_or_else(|| "ready; no trial".to_owned(), Trial::status),
-      _ => "use start, enable, status or stop".to_owned(),
+      "trace" => state.as_ref().map_or_else(|| "ready; no trial".to_owned(), |s| {
+         s.trace.iter().map(String::as_str).collect::<Vec<_>>().join("\n")
+      }),
+      _ => "use start, enable, status, trace or stop".to_owned(),
    }
 }
 
@@ -144,11 +169,22 @@ pub fn with_menu_user<T>(id: Option<u64>, f: impl FnOnce() -> T) -> T {
       fn drop(&mut self) { MENU_USER.set(self.0); }
    }
    let _reset = Reset(MENU_USER.replace(id));
+   if READY.load(Ordering::Acquire)
+      && let Ok(mut state) = TRIAL.lock()
+      && let Some(s) = state.as_mut()
+      && id == Some(s.target)
+      && s.live(Instant::now())
+   {
+      s.target_menu_calls = s.target_menu_calls.saturating_add(1);
+   }
    f()
 }
 
 pub fn install(image: &Image<'static>) {
    if option_env!("SUNBIRD_VOLUME_INTEGRATION_TEST") != Some("1") { return; }
+   if crate::discord_version::installed().as_deref() != Some("0.1.0.2498") {
+      return log::warn!("volume integration: requires Discord 0.1.0.2498");
+   }
    let Ok(ui) = locate::locate(image) else {
       return log::warn!("volume integration: archived UI locator unavailable");
    };
@@ -182,6 +218,7 @@ pub fn install(image: &Image<'static>) {
 }
 
 extern "C" fn inverse(raw: f32) -> f32 {
+   INVERSE_CALLS.fetch_add(1, Ordering::Relaxed);
    // SAFETY: forward to the original conversion.
    let stock = unsafe { INVERSE.wait()(raw) };
    if !READY.load(Ordering::Acquire) || (stock - STOCK_MAX).abs() > 0.1 { return stock; }
@@ -196,16 +233,20 @@ extern "C" fn inverse(raw: f32) -> f32 {
 }
 
 extern "C" fn slider(out: *mut u8, min: f32, max: f32, value: f32) -> *mut u8 {
+   SLIDER_CALLS.fetch_add(1, Ordering::Relaxed);
    let mut ceiling = max;
-   if READY.load(Ordering::Acquire) && min == 0.0 && max == STOCK_MAX {
+   if READY.load(Ordering::Acquire) {
+      // The control may be constructed before a participant menu or trial exists.
+      if min == 0.0 && max == STOCK_MAX && crate::safe_mode::reason().is_none() {
+         EVER_EXTENDED.store(true, Ordering::Release);
+         ceiling = EXTENDED_MAX;
+      }
       if let Ok(mut state) = TRIAL.lock() {
          if let Some(s) = state.as_mut() {
-            if s.live(Instant::now()) && MENU_USER.get() == Some(s.target) {
-               s.menu_seen = true;
-               if s.active {
-                  EVER_EXTENDED.store(true, Ordering::Release);
-                  ceiling = EXTENDED_MAX;
-               }
+            if s.live(Instant::now()) {
+               s.slider_calls = s.slider_calls.saturating_add(1);
+               let target_menu = MENU_USER.get() == Some(s.target);
+               s.record(format!("slider: min={min:.1} max={max:.1} installed_max={ceiling:.1} value={value:.1} target_menu={target_menu}"));
             }
          }
       }
@@ -222,7 +263,9 @@ extern "C" fn forward_value(value: f32) -> f32 {
    let now = Instant::now();
    if let Ok(mut state) = TRIAL.lock() {
       if let Some(s) = state.as_mut() {
-         if s.live(now) && s.menu_seen {
+         if s.live(now) {
+            s.forward_calls = s.forward_calls.saturating_add(1);
+            s.record(format!("forward: slider={value:.1}% native_raw={raw:.4}"));
             s.pending = selection
                .filter(|v| v.extended().is_none() || s.active)
                .map(|selection| Pending { selection, at: now });
@@ -235,7 +278,9 @@ extern "C" fn forward_value(value: f32) -> f32 {
       if let Some(selection) = selection {
          return selection.stock_raw();
       }
-      if raw.is_finite() && raw > 200.0 { return 200.0; }
+      if raw.is_finite() && raw > policy::STOCK_UI_RAW {
+         return policy::STOCK_UI_RAW;
+      }
    }
    raw
 }
@@ -334,6 +379,11 @@ impl ScopeGuard {
       }
       let Some(sent) = f.sent else { return; };
       s.matched = s.matched.saturating_add(1);
+      let selection_matched = f.selection.is_some();
+      s.record(format!(
+         "gain: stock={:.4} sent={sent:.4} selection_matched={selection_matched}",
+         f.expected
+      ));
       if sent.to_bits() != f.expected.to_bits() {
          s.boosts = s.boosts.saturating_add(1);
          s.applied = f.selection;
@@ -397,10 +447,10 @@ fn proposed_gain(object: usize, gain: f32) -> f32 {
             if let Some(s) = state.as_mut().filter(|s| s.target == f.id) {
                let now = Instant::now();
                if s.live(now) {
-                  if let Some(p) = s.pending.filter(|p| p.matches(gain, now)) {
-                     f.selection = Some(p.selection);
+                  if let Some(selection) = s.take_selection(gain, now) {
+                     f.selection = Some(selection);
                      if s.active {
-                        if let Some(boosted) = p.selection.boosted_gain(gain, false) {
+                        if let Some(boosted) = selection.boosted_gain(gain, false) {
                            // Mark before application; stopping is not restoration.
                            s.restore_required = true;
                            sent = boosted;
@@ -430,16 +480,17 @@ mod tests {
    fn activation_requires_two_stock_observations() {
       let now = Instant::now();
       let mut trial = Trial::new(1, now);
-      assert!(!trial.enable(now));
-      trial.menu_seen = true;
+      assert!(!trial.enable(now, true));
+      trial.target_menu_calls = 1;
       trial.stock_proofs = 1;
-      assert!(!trial.enable(now));
+      assert!(!trial.enable(now, true));
       trial.stock_proofs = 2;
-      assert!(trial.enable(now));
+      assert!(!trial.enable(now, false));
+      assert!(trial.enable(now, true));
       trial.stop();
       assert!(!trial.active);
       trial.restore_required = true;
-      assert!(!trial.enable(now));
+      assert!(!trial.enable(now, true));
    }
    #[test]
    fn pending_selection_matches_only_fresh_stock_endpoint() {
@@ -449,5 +500,10 @@ mod tests {
       assert!(!p.matches(0.0, now));
       assert!(!p.matches(0.5, now));
       assert!(!p.matches(1.9952623, now + EVENT_WINDOW + Duration::from_millis(1)));
+      let mut trial = Trial::new(1, now);
+      trial.pending = Some(p);
+      assert_eq!(trial.take_selection(0.5, now), None);
+      assert_eq!(trial.take_selection(1.9952623, now), Some(p.selection));
+      assert_eq!(trial.take_selection(1.9952623, now), None);
    }
 }
