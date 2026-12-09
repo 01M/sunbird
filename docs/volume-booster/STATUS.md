@@ -102,6 +102,21 @@ about 3.99052 if the intervening caps were widened for this voice path.
 This is an isolated calculation with a trial maximum, not a live state or
 playback result.
 
+Stage one also has an isolated Windows x64 kernel check. Run
+`sigscan <Discord.exe> volume-voice-kernels` against the pinned 2498
+executable. The check calls copies of the validated native slider constructor,
+raw-to-gain converter and gain setter in the test process. Only the cap in
+the extended converter copy changes. It uses synthetic slider and mixer
+objects and the trial maximum of `3.9905245`. The stock samples produce
+bit-identical gains with either converter, and all 200 whole-percent
+extended steps retain the expected value in the constructed slider and
+gain in the synthetic mixer. This does not execute the native settings
+writer or the original participant dispatcher. Live menu reopen, writes
+to the native volume record, and actual playback through a voice session
+still need a supported host path or isolated client fixture. The public
+SDK currently exposes sound effects volume and no voice participant volume
+interface.
+
 ## 2026-12-10: opt-in combined integration candidate
 
 The trial checks the Discord file version before installing hooks. The archived constructor receives the extended range at initialization, before the interactive trial starts. Stock validation requires two distinct matching slider-to-participant observations before the extra gain can be enabled. The forward path caps extended selections at the stock endpoint, and the scoped participant update consumes each matching selection once. The standalone plugin stays disabled. Stream audio, account switches, reconnect, and persistence remain outside the trial.

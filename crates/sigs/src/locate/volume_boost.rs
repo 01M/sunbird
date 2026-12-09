@@ -13,6 +13,7 @@ pub struct VolumeBoost {
    pub inverse_call: usize,
    pub inverse_math: usize,
    pub slider_call: usize,
+   pub slider_constructor: usize,
 }
 
 fn relative(image: &Image<'_>, disp: usize) -> Option<usize> {
@@ -72,7 +73,7 @@ fn candidate(image: &Image<'_>, site: usize) -> Option<VolumeBoost> {
    if CONSTRUCTOR.find_in(entry(image, constructor)?).first().copied() != Some(0) {
       return None;
    }
-   Some(VolumeBoost { inverse_call: site, inverse_math, slider_call })
+   Some(VolumeBoost { inverse_call: site, inverse_math, slider_call, slider_constructor: constructor })
 }
 
 /// No fixed RVAs: anchor the shared voice/stream component and validate both
@@ -143,7 +144,7 @@ pub fn locate_forward_capture_2498(image: &Image<'_>, ui: VolumeBoost) -> Found<
 
 /// Locate the call that converts a participant's raw volume into the gain
 /// carried by the native tag-11 command. Other callers share the converter.
-pub fn locate_voice_gain_conversion_2498(image: &Image<'_>) -> Found<usize> {
+pub fn locate_voice_gain_conversion_2498(image: &Image<'_>) -> Found<VoiceGainConversion> {
    const WRAPPER: Pattern = Pattern::new(
       "56 57 53 48 83 EC 20 0F 28 C3 4C 89 C6 48 89 D7 48 8B 59 70 48 83 C3 10 E8 ?? ?? ?? ?? 48 89 D9 48 89 FA 49 89 F0 0F 28 D8 48 83 C4 20 5B 5F 5E E9 ?? ?? ?? ??"
    );
@@ -167,9 +168,16 @@ pub fn locate_voice_gain_conversion_2498(image: &Image<'_>) -> Found<usize> {
          if image.read(constant, 4)? != expected.to_le_bytes() { return None; }
       }
       let setter = relative(image, wrapper.checked_add(49)?)?;
-      (COMMAND.find_in(entry(image, setter)?).len() == 1).then_some(site)
+      (COMMAND.find_in(entry(image, setter)?).len() == 1)
+         .then_some(VoiceGainConversion { site, converter })
    }).collect();
    crate::one("native voice gain conversion", &sites)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VoiceGainConversion {
+   pub site: usize,
+   pub converter: usize,
 }
 
 const PARTICIPANT_CAP: Pattern = Pattern::new(

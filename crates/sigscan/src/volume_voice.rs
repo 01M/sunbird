@@ -1,4 +1,6 @@
 use misstep::ResultExt;
+#[cfg(all(windows, target_arch = "x86_64"))]
+use misstep::OptionExt;
 use phoenix_hook::image::Image;
 use phoenix_sigs::locate::volume_boost;
 
@@ -39,7 +41,17 @@ impl NativeVoiceScale {
    }
 }
 
-pub(super) fn check(image: &Image<'_>, gain_arg: &str, base: usize) -> misstep::Result<()> {
+pub fn run(image: &Image<'_>, command: &str, gain: Option<&str>, base: usize) -> misstep::Result<()> {
+   if command == "volume-voice-kernels" {
+      #[cfg(all(windows, target_arch = "x86_64"))]
+      return check_kernels(image);
+      #[cfg(not(all(windows, target_arch = "x86_64")))]
+      misstep::bail!("native voice kernels require Windows x64");
+   }
+   check(image, gain.ok_or_else(|| misstep::Report::msg("expected trial gain at 400%"))?, base)
+}
+
+fn check(image: &Image<'_>, gain_arg: &str, base: usize) -> misstep::Result<()> {
    let gain = gain_arg.parse::<f32>().context("invalid trial gain at 400%")?;
    let Some(scale) = NativeVoiceScale::new(gain) else {
       misstep::bail!("trial gain cannot represent 201% above the stock raw range");
@@ -53,7 +65,7 @@ pub(super) fn check(image: &Image<'_>, gain_arg: &str, base: usize) -> misstep::
    for (name, site) in [
       ("UI readback", ui.inverse_call),
       ("UI write", forward),
-      ("Audio conversion", convert),
+      ("Audio conversion", convert.site),
       ("Audio apply", scope.update),
       ("Audio reapply", scope.replay),
    ] {
@@ -85,13 +97,45 @@ pub(super) fn check(image: &Image<'_>, gain_arg: &str, base: usize) -> misstep::
    Ok(())
 }
 
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn check_kernels(image: &Image<'_>) -> misstep::Result<()> {
+   let scale = NativeVoiceScale::new(3.990_524_5).context("invalid stage-one voice scale")?;
+   let kernels = super::volume_voice_kernels::VoiceKernels::new(image, scale.max_raw)?;
+
+   for (percent, raw) in [(0.0, 0.0), (50.0, 14.358_729), (100.0, 100.0),
+      (200.0, STOCK_ENDPOINT_RAW), (200.0, STOCK_RAW_CAP)] {
+      let stock = kernels.apply(raw, percent, STOCK_PERCENT, false)?;
+      let extended = kernels.apply(raw, percent, MAX_PERCENT, true)?;
+      if stock.to_bits() != extended.to_bits() || stock.to_bits() != (raw / RAW_PER_GAIN).to_bits() {
+         misstep::bail!("stock gain changed at {percent}%");
+      }
+      if raw.to_bits() == STOCK_ENDPOINT_RAW.to_bits() {
+         println!("200%: raw {raw:.5}, native applied gain {stock:.5}, slider value 200%");
+      }
+   }
+   for step in 201_u16..=400 {
+      let percent = f32::from(step);
+      let raw = scale.encode_extended(percent).context("invalid extended raw")?;
+      let readback = scale.decode_extended(raw).context("invalid extended readback")?.round();
+      let gain = kernels.apply(raw, readback, MAX_PERCENT, true)?;
+      if readback.to_bits() != percent.to_bits() || gain.to_bits() != (raw / RAW_PER_GAIN).to_bits() {
+         misstep::bail!("native gain or readback mismatch at {step}%");
+      }
+      if step == 201 || step % 50 == 0 {
+         println!("{step}%: raw {raw:.5}, native applied gain {gain:.5}, slider value {readback:.0}%");
+      }
+   }
+   println!("Isolated native kernels. Used synthetic slider and mixer objects.");
+   Ok(())
+}
+
 #[cfg(test)]
 mod tests {
    use super::*;
 
    #[test]
    fn extended_mapping_reserves_the_entire_stock_raw_range() {
-      let scale = NativeVoiceScale::new(3.9905245).unwrap();
+      let scale = NativeVoiceScale::new(3.990_524_5).unwrap();
       for raw in [0.0, STOCK_ENDPOINT_RAW, STOCK_RAW_CAP, f32::NAN, f32::INFINITY] {
          assert_eq!(scale.decode_extended(raw), None);
       }

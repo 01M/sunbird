@@ -58,11 +58,13 @@ use phoenix_sigs::{
 };
 
 mod volume_voice;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod volume_voice_kernels;
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check | strings <text> | refs <addr> [end] | dis <addr> \
                      [count] | explain <addr> | ops <addr> [count] | source <path suffix> | \
-                     volume-voice-check <trial gain at 400%>]";
+                     volume-voice-check <trial gain at 400%> | volume-voice-kernels (Windows x64)]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -71,10 +73,7 @@ fn main() -> misstep::Result<()> {
    let data = fs::read(path).with_context(|| format!("reading {path}"))?;
    if data.starts_with(&ios::HERMES_MAGIC) {
       let switch = ios::switch_entrypoint(&data).map_err(misstep::Report::msg)?;
-      println!(
-         "ok    {:<20} {:#x}",
-         "switch entrypoint", switch.default_config
-      );
+      println!("ok    {:<20} {:#x}", "switch entrypoint", switch.default_config);
       return Ok(());
    }
    let parsed = BinaryFile::parse(path, &data)?;
@@ -144,7 +143,8 @@ fn main() -> misstep::Result<()> {
          Ok(())
       },
       Some("strings") => tools.strings(args.get(2).context(USAGE)?),
-      Some("volume-voice-check") => volume_voice::check(image, args.get(2).context(USAGE)?, base),
+      Some(command @ ("volume-voice-check" | "volume-voice-kernels")) =>
+         volume_voice::run(image, command, args.get(2).map(String::as_str), base),
       Some("scan") => tools.scan(&args[2..].join(" ")),
       Some("refs") => {
          tools.refs(addr(2)?, args.get(3).map(|_| addr(3)).transpose()?);
