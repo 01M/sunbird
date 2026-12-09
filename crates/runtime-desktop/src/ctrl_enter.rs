@@ -20,7 +20,10 @@ use std::{
 };
 
 use phoenix_hook::image::Image;
-use phoenix_sigs::locate::gpui::composer_input::RichTextFocus;
+use phoenix_sigs::locate::gpui::composer_input::{
+   ObserverArgs,
+   RichTextFocus,
+};
 
 type Observer = unsafe fn(*const u8, *const u8, *mut c_void, *mut c_void);
 /// GPUI's `FocusId`, a slot key's two halves.
@@ -50,7 +53,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    };
    let _ = FOCUS.set(found);
    // SAFETY: installed before Discord runs, and the detour takes and forwards
-   // the observer's four arguments.
+   // four arguments, as many as either observer takes.
    if let Some(original) = unsafe {
       crate::hook::<Observer>(
          image,
@@ -87,28 +90,34 @@ fn remember<T>(list: &Mutex<Vec<T>>, item: T, same: impl Fn(&T) -> bool) {
    list.push(item);
 }
 
-unsafe fn observed(captures: *const u8, state: *const u8, focus: *mut c_void, cx: *mut c_void) {
-   if let Some(layout) = FOCUS.get()
-      && !captures.is_null()
-      && !state.is_null()
-   {
-      // SAFETY: `state` is the live `RichTextState`, whose `FocusHandle`
-      // opens with its id at `handle`. The captures hold a live
-      // `&WeakEntity` at `entity`, which opens with its entity id.
-      let (id, entity) = unsafe {
-         (
-            state.add(layout.handle).cast::<FocusId>().read_unaligned(),
-            captures
-               .add(layout.entity)
-               .cast::<*const u64>()
-               .read_unaligned()
-               .read_unaligned(),
-         )
+unsafe fn observed(a0: *const u8, a1: *const u8, a2: *mut c_void, a3: *mut c_void) {
+   if let Some(layout) = FOCUS.get() {
+      let (state, holder) = match layout.args {
+         ObserverArgs::Captures => (a1, a0),
+         ObserverArgs::Context => (a0, a2.cast_const().cast::<u8>()),
       };
-      remember(&EDITORS, (id, entity), |(known, _)| *known == id);
+      if !state.is_null() && !holder.is_null() {
+         // SAFETY: `state` is the live `RichTextState`, whose `FocusHandle`
+         // opens with its id at `handle`. The captures hold a live
+         // `&WeakEntity` at `entity`, or the Context holds the `WeakEntity`
+         // there, which opens with its entity id.
+         let (id, entity) = unsafe {
+            let weak = holder.add(layout.entity);
+            let weak = match layout.args {
+               ObserverArgs::Captures => weak.cast::<*const u8>().read_unaligned(),
+               ObserverArgs::Context => weak,
+            };
+            (
+               state.add(layout.handle).cast::<FocusId>().read_unaligned(),
+               weak.cast::<u64>().read_unaligned(),
+            )
+         };
+         remember(&EDITORS, (id, entity), |(known, _)| *known == id);
+      }
    }
-   // SAFETY: forwards the observer's own arguments.
-   unsafe { (ORIGINAL.wait())(captures, state, focus, cx) }
+   // SAFETY: forwards the observer's own arguments, and a fourth register a
+   // three-argument observer ignores.
+   unsafe { (ORIGINAL.wait())(a0, a1, a2, a3) }
 }
 
 /// Whether Enter swaps with Ctrl+Enter in `window`: the tweak is held and a

@@ -132,16 +132,31 @@ fn active_window(ix: &Index<'_>) -> Found<usize> {
 /// a focused message box from other inputs while a key is dispatched.
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 pub struct RichTextFocus {
-   /// The caret's focus observer, `fn(&Captures, &mut RichTextState, ..)`,
-   /// which runs on every focus change of its editor.
+   /// The caret's focus observer, which runs on every focus change of its
+   /// editor.
    pub observer: usize,
-   /// Where the observer's captures hold `&WeakEntity<RichTextState>`, whose
-   /// entity id opens the struct as it opens an `Entity`.
+   pub args:     ObserverArgs,
+   /// Where [`Self::args`] keep the editor's entity id: the offset of the
+   /// captures' `&WeakEntity<RichTextState>`, or of the Context's
+   /// `WeakEntity`, whose entity id opens it as it opens an `Entity`.
    pub entity:   usize,
    /// `RichTextState`'s `FocusHandle`, which opens with its 8-byte `FocusId`.
    pub handle:   usize,
    /// `Window`'s focused `FocusId`, which reads 0 while nothing has focus.
    pub focused:  usize,
+}
+
+/// The observer's arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub enum ObserverArgs {
+   /// GPUI's update callback with the observer inlined, `fn(&Captures, &mut
+   /// RichTextState, _, &mut App)`, whose captures hold the window behind
+   /// their first word.
+   Captures,
+   /// The observer itself, `fn(&mut RichTextState, &mut Window, &mut
+   /// Context<RichTextState>)`, which Windows 100825 keeps out of two update
+   /// callbacks.
+   Context,
 }
 
 /// The caret observer clones its editor's `WeakEntity`, then tests
@@ -151,35 +166,37 @@ pub fn focus(ix: &Index<'_>) -> Found<RichTextFocus> {
    let observer = ix
       .literal(b"caret focus state changed")
       .one("rich-text caret focus change")?;
-   let window = parameter(ix, 0).field(0, 8).field(0, 8);
+   let forms = [
+      (
+         ObserverArgs::Captures,
+         parameter(ix, 1),
+         parameter(ix, 0).field(0, 8).field(0, 8),
+      ),
+      (ObserverArgs::Context, parameter(ix, 0), parameter(ix, 1)),
+   ];
    let mut clones = Vec::new();
    let mut tests = Vec::new();
    trace(ix, &steps(ix, &observer), |step, regs| {
       let Op::Call(target) = step.op else { return };
-      if argument(ix, regs, 1) == window
-         && let Expr::Offset(state, handle) = argument(ix, regs, 0)
-         && *state == parameter(ix, 1)
-         && let Ok(handle) = usize::try_from(handle)
-      {
-         tests.push((handle, target));
+      let test = forms.iter().find_map(|(args, state, window)| {
+         let Expr::Offset(base, handle) = argument(ix, regs, 0) else {
+            return None;
+         };
+         (argument(ix, regs, 1) == *window && *base == *state)
+            .then(|| Some((*args, usize::try_from(handle).ok()?, target)))
+            .flatten()
+      });
+      if let Some(test) = test {
+         tests.push(test);
       } else {
-         // arm64 returns the clone through x8, so its source comes first.
-         for source in [0, 1] {
-            if let Expr::Field(captures, entity, 8) = argument(ix, regs, source)
-               && *captures == parameter(ix, 0)
-               && entity > 0
-               && let Ok(entity) = usize::try_from(entity)
-            {
-               clones.push((entity, target, usize::from(source)));
-            }
-         }
+         clones.extend(captured_clone(ix, regs, target));
       }
    });
-   let (handle, test) = unique(tests, "rich-text focus test")?;
-   let (entity, clone, source) = clones
-      .first()
-      .copied()
-      .ok_or("rich-text weak entity clone")?;
+   let (args, handle, test) = unique(tests, "rich-text focus test")?;
+   let (entity, clone, source) = match args {
+      ObserverArgs::Captures => clones.first().copied().ok_or("rich-text weak entity clone")?,
+      ObserverArgs::Context => context_entity(ix, &observer)?,
+   };
    if !loads(ix, clone, source, 8) {
       return Err("the weak entity's id no longer opens it".into());
    }
@@ -199,10 +216,52 @@ pub fn focus(ix: &Index<'_>) -> Found<RichTextFocus> {
    });
    Ok(RichTextFocus {
       observer: observer.start,
+      args,
       entity,
       handle,
       focused: focused.ok_or("window focus read")?,
    })
+}
+
+/// A call to `target` cloning the `&WeakEntity` the captures in the first
+/// parameter hold, as `(offset in the captures, target, the clone's source
+/// argument)`. arm64 returns the clone through x8, so its source comes first.
+fn captured_clone(ix: &Index<'_>, regs: &Trace, target: usize) -> Option<(usize, usize, usize)> {
+   [0, 1].into_iter().find_map(|source| {
+      let Expr::Field(captures, entity, 8) = argument(ix, regs, source) else {
+         return None;
+      };
+      (*captures == parameter(ix, 0) && entity > 0)
+         .then(|| Some((usize::try_from(entity).ok()?, target, usize::from(source))))
+         .flatten()
+   })
+}
+
+/// Where each update callback calling the observer `body` clones the
+/// captured `WeakEntity` into the Context it passes, as `(offset in the
+/// Context, clone, the clone's source argument)`.
+fn context_entity(ix: &Index<'_>, body: &Func<'_>) -> Found<(usize, usize, usize)> {
+   let mut found = Vec::new();
+   for callback in body.callers().iter() {
+      let mut clones = Vec::new();
+      trace(ix, &steps(ix, callback), |step, regs| {
+         let Op::Call(target) = step.op else { return };
+         if target != body.start {
+            if let Some((_, clone, 1)) = captured_clone(ix, regs, target) {
+               clones.push((argument(ix, regs, 0), clone));
+            }
+            return;
+         }
+         let Expr::Stack(cx) = argument(ix, regs, 2) else {
+            return;
+         };
+         found.extend(clones.iter().filter_map(|(into, clone)| {
+            let Expr::Stack(into) = *into else { return None };
+            Some((usize::try_from(into - cx).ok()?, *clone, 1))
+         }));
+      });
+   }
+   unique(found, "rich-text context entity")
 }
 
 /// Whether `func` reads the word at `offset` of its argument `source`, where
