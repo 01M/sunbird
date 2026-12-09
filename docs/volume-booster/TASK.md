@@ -1,6 +1,6 @@
 # VB-W05: One benign Native API host contract trial
 
-State: READY (local preparation and narrowly scoped test artifact publication authorized).
+State: PREPARED. The fixture is published and both local WASM variants are ready. The host scenario awaits the operator.
 Planning base: 9a1219cdf81bc67588ff6529f73c052a658ba621.
 VB-W04 accepted; operator reports independent review complete.
 [Previous acceptance and artifacts](https://github.com/01M/sunbird/blob/80039472becdfd5029ea57acc95518dec3df9560/docs/volume-booster/TASK.md).
@@ -87,6 +87,82 @@ Report PREPARED (or exact blocker) in TASK with actual commands, exit codes,
 release link, tag target, asset digest, package paths and hashes. Commit
 only durable documentation, not binaries. The operator performs the unified
 scenario separately; do not claim its results before execution.
+
+## Preparation results, 2026-12-09
+
+- TESTED: `git fetch fork experiment/volume-booster` and
+  `git merge --ff-only df438d68` exited 0. The clean experimental branch
+  advanced from `c4130ff3` to `df438d68`.
+- STATIC: `Get-Item` and `Get-FileHash` checked the existing VB-W04 DLL
+  successfully. It was 230912 bytes, SHA-256
+  `24D36E1F5716A13BAE3DDD97E20B980E15DBE3E447240578FADE73B18FF9D7FC`.
+- TESTED: Before publication, `gh api repos/01M/sunbird/releases/tags/vb-w05-fixture`
+  returned HTTP 404 (exit 1), and `git ls-remote --exit-code --tags fork refs/tags/vb-w05-fixture`
+  returned no matching tag (exit 2). The release command below exited 0.
+  `gh release view vb-w05-fixture --repo 01M/sunbird --json tagName,name,isPrerelease,isDraft,targetCommitish,assets,url,body`
+  confirmed the title, notes, published prerelease state and exactly one
+  asset named `fixture.dll` with the expected size and digest (exit 0).
+  `git ls-remote fork refs/tags/vb-w05-fixture 'refs/tags/vb-w05-fixture^{}'`
+  confirmed the tag points directly to `c4130ff39f9bb7e6df5bb8d41d73215180481650`
+  (exit 0). `gh api repos/01M/sunbird/releases/latest --jq .tag_name` returned
+  HTTP 404 (exit 1). [Published prerelease](https://github.com/01M/sunbird/releases/tag/vb-w05-fixture).
+- TESTED: The anonymous curl command below followed HTTPS redirects and
+  returned HTTP 200 (exit 0). The downloaded `fixture-public.dll` matched
+  the original size and full SHA-256 above.
+
+```powershell
+$src = 'c4130ff39f9bb7e6df5bb8d41d73215180481650'
+$sha = '24d36e1f5716a13bae3ddd97e20b980e15dbe3e447240578fade73b18ff9d7fc'
+$vb = (Resolve-Path diagnostics/volume-native-contract).Path
+$dll = "$vb/target/x86_64-pc-windows-gnu/release/fixture.dll"
+$out = "$vb/out/vb-w05"
+$title = 'VB-W05 fixture ' + [char]0x2014 + ' TEST ONLY'
+$notes = "Diagnostic test artifact only. This is not a VolumeBooster release. The DLL is an inert synthetic status fixture, not an audio plugin. Source commit: https://github.com/01M/sunbird/commit/$src. SHA-256: $($sha.ToUpperInvariant()). Size: 230912 bytes."
+gh release create vb-w05-fixture $dll --repo 01M/sunbird --target $src --title $title --prerelease --latest=false --notes $notes
+$env:VB_W04_DLL_URL = 'https://github.com/01M/sunbird/releases/download/vb-w05-fixture/fixture.dll'
+curl.exe -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$out/fixture-public.dll" --write-out 'HTTP %{http_code}, bytes %{size_download}' $env:VB_W04_DLL_URL
+$env:PATH = "$PWD\target-volume-lab\wintools;C:\msys64\mingw64\bin;$env:PATH"
+$env:CARGO_NET_OFFLINE = 'true'
+$env:RUSTUP_AUTO_INSTALL = '0'
+$env:VB_W04_DLL_SHA256 = $sha
+& ./target-vb-w04-pack/dev-fast/plugin-pack.exe "$vb/volume-native-contract" --out "$out/correct"
+$env:VB_W04_DLL_SHA256 = '0' + $sha.Substring(1)
+& ./target-vb-w04-pack/dev-fast/plugin-pack.exe "$vb/volume-native-contract" --out "$out/wrong"
+```
+
+TESTED: Both existing SDK packer invocations exited 0 offline. Each reported
+package `volume-native-contract`, description “Offline Native API contract
+fixture”, version 0.1.0, author Sunbird contributors, platform Windows x86-64
+and unlisted true. A byte inspection of each component confirmed its header,
+embedded manifest section, native import, identical public HTTPS URL and
+its expected pin, with the opposite pin absent. The native grant and
+disabled default also match the unchanged source.
+
+Local paths are relative to `diagnostics/volume-native-contract/out/vb-w05`.
+
+| Component | Bytes | SHA-256 of WASM |
+| --- | ---: | --- |
+| `correct/volume-native-contract.wasm` | 17862 | `EE66E7C34BA18AB8439FB1708DCF3498E6B72549EE1F5A325E2607A33D320081` |
+| `wrong/volume-native-contract.wasm` | 17862 | `3C6DD443A1E4B23D38932BE2545C9C8CF95986A7B41563E8895BEA9D4DC89C16` |
+
+The wrong pin is
+`04d36e1f5716a13bae3ddd97e20b980e15dbe3e447240578fade73b18ff9d7fc`.
+The correct pin is the verified DLL digest. Both components are local.
+
+STATIC: The stock reference at `%USERPROFILE%\AppData\Local\DiscordPhoenix\app\Discord.exe`
+reported file version 0.1.0.2498 and 526333880 bytes. Its measured SHA-256
+was `30445D313029BEA0982B106460D96C9033B36E427CA0B6D47D00F7FE87684898`.
+The existing stock loader and injector in
+`target-volume-lab/x86_64-pc-windows-gnu/dev-fast` matched the hashes
+recorded in VB-W02 at 9bb5a3ef (Sunbird 0.8.0 baseline from 1d46d909).
+
+For the operator scenario, use the absolute path to the freshly created
+`out/vb-w05/home` as `PHOENIX_HOME` for the isolated stock session.
+`Get-ChildItem -Force` confirmed it was empty, including plugin and native
+cache state. Keep the two packages outside the home and install one at a
+time through the supported UI, starting with `wrong`. The client was never
+launched. VB-W04 tests, DLL builds and Sunbird builds were not repeated.
+Host behavior throughout the scenario remains UNVERIFIED.
 
 ## Unified operator scenario
 
