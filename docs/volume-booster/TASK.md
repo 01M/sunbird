@@ -349,3 +349,74 @@ No further implementation assignment or upstream submission in this
 acceptance. Native First remains; N1/N2 unresolved, N3 blocked. The
 unverified VB-W05 cases remain qualification requirements, not a request
 to replay the whole test now.
+
+## VB-W07: Native voice volume backend
+
+State: BLOCKED — supported voice session binding unavailable.
+Source review complete. N2 open, N3 blocked.
+
+### Execution handoff, 2026-12-09
+
+- TESTED: Started with a clean `experiment/volume-booster` at
+  `06df7da1dfca2385a92f6d98c5230adbace1b4aa`. The local remote-tracking ref
+  matched. `fork` points to `https://github.com/01M/sunbird.git`.
+  Windows reports x86-64, Cargo.toml declares Sunbird 0.8.0 and
+  web/discord.json pins Phoenix 2498. The reference executable was absent
+  at the recorded path, so the local executable fingerprint is unverified.
+  The 548f788e-to-HEAD diff contains only the VB-W06 documentation update.
+- LIVE (prior operator run): [Getter v4](TEST_RESULTS.md#getter-v4-live-result--2026-12-09)
+  observed six stock-range native readings across three phases on 2498.
+  Changing A left B unchanged, and changing B left A unchanged. This
+  establishes participant isolation for those reads in the tested setup.
+  Restoration readback, session transitions and effective gain remain
+  unverified by that trial.
+- SOURCE: [volume_read_probe](../../crates/runtime-desktop/src/client_commands.rs#L341)
+  is the existing diagnostic reference for the `local_volume` request and
+  finite native raw reply. It matches one retained client by account via
+  `get_state`, then rechecks account identity, the preference and the
+  retained-client list around the read. The preference may be absent.
+  Retained clients live for the process lifetime, so an unchanged client
+  and account can span leave/rejoin or reconnect. These checks do not bind
+  a result to the currently active voice connection or its participants.
+- SOURCE: [Desktop command dispatch](../../crates/runtime-desktop/src/lib.rs#L796)
+  calls the generic [named command runner](../../crates/runtime-desktop/src/client_commands.rs#L249).
+  Its client selection can fall back to the chat composer's client or the
+  newest retained client. The
+  [Native API query](../../crates/runtime/src/native.rs#L1034) and
+  [desktop query implementation](../../crates/runtime-desktop/src/lib.rs#L1208)
+  supply no voice-session authority. The desktop READY hook concerns the
+  gateway session, and the sound-volume tweak concerns in-app sounds.
+  The experimental scope hooks and synthetic coordinator provide no
+  supported lifecycle contract for product reads.
+
+### Minimum missing host contract
+
+The host must be able to bind a per-user read to one live native voice
+connection owned by the current foreground account, and confirm the target
+is a participant in that connection. The binding must become invalid on
+leave, reconnect or account switch, even when the account, channel and
+participant IDs recur. Checking IDs before and after the command cannot
+detect leaving and rejoining the same channel during a read.
+
+Once Phoenix exposes that authority through a supported boundary, add a
+desktop-owned read operation taking the participant ID. Resolve ownership
+on the host, read on the bound client, and validate completion within the
+same connection lifetime. Either execute within the native session's
+serialized context or use an authoritative, non-reused connection
+generation and revalidate it before returning. Abort on missing or stale
+ownership, absent participant, pending response, malformed native value
+or unsupported build. Return a typed native raw value with explicit
+unavailability. The existing named command path can be reused only if
+the host can guarantee that binding for the command and its result.
+Account preferences, channel IDs and caller-supplied account IDs cannot
+provide that guarantee.
+
+### Review scope
+
+Only this handoff changes. There is no product module, runtime or WIT
+change, new dependency or storage. The existing plugin and stock runtime
+behavior are unchanged by this diff. No Cargo build or test was needed
+for the documentation-only change. No historical trial was repeated,
+and Phoenix was not launched. No network changes or release publication.
+N2 still requires native ownership, persistence, synchronization and
+rollback evidence before N3 can proceed.
