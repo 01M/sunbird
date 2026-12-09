@@ -1,10 +1,11 @@
 # Active plan
 
-Native First: use existing native UI, volume state and audio behavior through supported interfaces. No separate session manager, storage, generic audio framework or parallel integration architecture unless a specific demonstrated requirement justifies it. Previous VB-W08 and roadmap are superseded on this branch.
+Deliver a working native VolumeBooster on current Windows Phoenix and Sunbird. Historical research is evidence, not a mandatory task queue. Reuse the demonstrated extended menu and participant gain behavior without importing the diagnostic runtime wholesale.
 
-1. Establish the smallest supported integration contract for extending existing participant volume behavior. Compare existing evidence and supported APIs; do not repeat completed diagnostics. If unavailable, identify the narrow host capability needed. Upstream issue #530 is parallel, not a mandatory response gate.
-2. Implement only the supported product increment. Keep the package disabled and unlisted until qualified. Do not treat a stub or synthetic check as working audio.
-3. Qualify actual gain, participant isolation, native UI/readback, persistence, synchronization/local-only behavior, mute/deafen and restoration on disable, reconnect, account change, restart and Safe Mode. N1/N2 remain prerequisites to active above-stock gain (N3); no above-stock writes on a connected real account before containment and rollback are established.
-4. Review minimal diff and build/test on the intended Windows client before release or upstream submission. No publication or upstream PR without operator approval.
+- First product target: native user volume slider 0–400%, unchanged stock behavior through 200%, local per-participant amplification above it.
+- Reuse the native UI and audio state; keep extended preferences local. Preserve mute/deafen and restore ordinary gain on disable or loss of the active connection.
+- Test independent participants, menu readback, reconnect and restart. Add configurable multiplier and streams after voice works.
 
-Follow root AGENTS.md and CONTRIBUTING.md. One writer at a time; preserve archive history, privacy and consent. Never commit credentials, private payloads, proprietary binaries or build output. Distinguish source, static, synthetic and live evidence; report unverified checks explicitly.
+The pure volume policy in `plugins/volume-booster/src/volume.rs` defines a bounded, continuous extension of the observed stock endpoint. It is not connected to a live voice backend; the package remains disabled/unlisted. The policy does not prove a native integration, persistence or audio gain. The host still needs a supported participant-volume capability and lifecycle ownership. Do not interpret a successful policy test as working audio.
+
+Follow root AGENTS.md and CONTRIBUTING.md. Preserve archive history, privacy and consent. No publication or upstream PR without operator approval. Report source, test and live results separately.

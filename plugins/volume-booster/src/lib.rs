@@ -1,3 +1,5 @@
+pub mod volume;
+
 use sunbird::plugin::{settings, ui};
 
 const STATUS_KEY: &str = "voiceBoostStatus";
