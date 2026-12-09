@@ -4,42 +4,11 @@ use misstep::OptionExt;
 use phoenix_hook::image::Image;
 use phoenix_sigs::locate::volume_boost;
 
-const STOCK_PERCENT: f32 = 200.0;
-const STOCK_ENDPOINT_RAW: f32 = 199.52623;
-const STOCK_RAW_CAP: f32 = 200.0;
-const MAX_PERCENT: f32 = 400.0;
-const RAW_PER_GAIN: f32 = 100.0;
-
-struct NativeVoiceScale {
-   max_raw: f32,
-}
-
-impl NativeVoiceScale {
-   fn new(max_gain: f32) -> Option<Self> {
-      let scale = Self { max_raw: max_gain * RAW_PER_GAIN };
-      // The first extended whole-percent step must be distinguishable from
-      // any raw value saved by the stock client.
-      scale.encode_extended(201.0)?;
-      Some(scale)
-   }
-
-   fn encode_extended(&self, percent: f32) -> Option<f32> {
-      if !(201.0..=MAX_PERCENT).contains(&percent) || !self.max_raw.is_finite() {
-         return None;
-      }
-      let fraction = (percent - STOCK_PERCENT) / (MAX_PERCENT - STOCK_PERCENT);
-      let raw = (self.max_raw - STOCK_ENDPOINT_RAW).mul_add(fraction, STOCK_ENDPOINT_RAW);
-      (raw > STOCK_RAW_CAP).then_some(raw.min(self.max_raw))
-   }
-
-   fn decode_extended(&self, raw: f32) -> Option<f32> {
-      if !(STOCK_RAW_CAP..=self.max_raw).contains(&raw) || raw <= STOCK_RAW_CAP {
-         return None;
-      }
-      let fraction = (raw - STOCK_ENDPOINT_RAW) / (self.max_raw - STOCK_ENDPOINT_RAW);
-      Some((MAX_PERCENT - STOCK_PERCENT).mul_add(fraction, STOCK_PERCENT))
-   }
-}
+#[path = "../../../plugins/volume-booster/src/native_scale.rs"]
+mod native_scale;
+use native_scale::{NativeVoiceScale, RAW_PER_GAIN, STOCK_RAW_CAP};
+#[cfg(all(windows, target_arch = "x86_64"))]
+use native_scale::{MAX_PERCENT, STOCK_ENDPOINT_RAW, STOCK_PERCENT};
 
 pub fn run(image: &Image<'_>, command: &str, gain: Option<&str>, base: usize) -> misstep::Result<()> {
    if command == "volume-voice-kernels" {
@@ -92,6 +61,9 @@ fn check(image: &Image<'_>, gain_arg: &str, base: usize) -> misstep::Result<()> 
       }
       previous = raw;
    }
+   if previous.to_bits() != scale.max_raw().to_bits() {
+      misstep::bail!("extended endpoint differs from the requested scale maximum");
+   }
    println!("The candidate delegates stock values to the original conversion.");
    println!("Offline mapping only. No native settings saved or audio played.");
    Ok(())
@@ -100,7 +72,7 @@ fn check(image: &Image<'_>, gain_arg: &str, base: usize) -> misstep::Result<()> 
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn check_kernels(image: &Image<'_>) -> misstep::Result<()> {
    let scale = NativeVoiceScale::new(3.990_524_5).context("invalid stage-one voice scale")?;
-   let kernels = super::volume_voice_kernels::VoiceKernels::new(image, scale.max_raw)?;
+   let kernels = super::volume_voice_kernels::VoiceKernels::new(image, scale.max_raw())?;
 
    for (percent, raw) in [(0.0, 0.0), (50.0, 14.358_729), (100.0, 100.0),
       (200.0, STOCK_ENDPOINT_RAW), (200.0, STOCK_RAW_CAP)] {
@@ -127,23 +99,4 @@ fn check_kernels(image: &Image<'_>) -> misstep::Result<()> {
    }
    println!("Isolated native kernels. Used synthetic slider and mixer objects.");
    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-   use super::*;
-
-   #[test]
-   fn extended_mapping_reserves_the_entire_stock_raw_range() {
-      let scale = NativeVoiceScale::new(3.990_524_5).unwrap();
-      for raw in [0.0, STOCK_ENDPOINT_RAW, STOCK_RAW_CAP, f32::NAN, f32::INFINITY] {
-         assert_eq!(scale.decode_extended(raw), None);
-      }
-      assert_eq!(scale.encode_extended(200.0), None);
-      assert!(scale.encode_extended(201.0).unwrap() > STOCK_RAW_CAP);
-      let endpoint = scale.encode_extended(MAX_PERCENT).unwrap();
-      assert_eq!(scale.decode_extended(endpoint), Some(MAX_PERCENT));
-      assert!(NativeVoiceScale::new(2.0).is_none());
-      assert!(NativeVoiceScale::new(f32::INFINITY).is_none());
-   }
 }

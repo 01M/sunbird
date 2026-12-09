@@ -124,3 +124,27 @@ The trial checks the Discord file version before installing hooks. The archived 
 The Windows GNU loader builds with the trial enabled, and ten focused tests pass. In the live 2498 trial the native slider reached 400%, and the scoped audio setter received gain 3.9905 at that endpoint instead of the stock 1.9953. A direct 250% to 400% move increased the boost counter from 132 to 134. Restoring stock volume cleared the restoration flag. Audible comparison, mute, and isolation from another participant remain unverified in this combined build.
 
 The follow-up binds each pending selection to the participant carried by the native UI callback and requires that identity at the audio setter. The callback layout was checked against the pinned Windows executable. The combined live result above predates this change.
+
+## Shared Native First policy
+
+The existing offline conversion is now a dependency-free module in
+`plugins/volume-booster/src/native_scale.rs`. The plugin and the offline
+checker share the same source; the historical Hybrid policy is unchanged.
+The module accepts only whole extended UI steps, reserves the stock raw
+range, and takes the trial maximum as an input. It owns no volume state and
+performs no audio or account operations. Its pure regression tests can run
+without a client executable or SDK:
+
+```powershell
+rustc +stable-x86_64-pc-windows-gnu --edition=2024 --test plugins/volume-booster/src/native_scale.rs -o "$env:TEMP/volume-native-scale-tests.exe"
+if ($LASTEXITCODE -eq 0) { & "$env:TEMP/volume-native-scale-tests.exe" }
+```
+
+The remaining host dependency is real support for participant volume beyond
+the stock range in the existing client state and playback API. The generic
+command wrapper does not establish that capability. Do not advertise or
+enable extended volume until the actual backend, readback, lifecycle and
+local persistence/sync guarantees are verified. No placeholder SDK command,
+second preference store or automatic gain manager is introduced here.
+This refactor is not a live Native First implementation; the new Rust tests
+and Windows build still need to be run by the operator.

@@ -1,3 +1,4 @@
+pub mod native_scale;
 pub mod volume;
 
 use sunbird::plugin::{settings, ui};
