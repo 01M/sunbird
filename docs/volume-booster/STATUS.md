@@ -124,8 +124,7 @@ stand-in). No real-client launch, native audio mutation, network interception,
 new binary research or migration. Establish whether the supported interface
 can satisfy those requirements; if not, report the exact unsupported
 requirement and compare Held/Tweak only for that gap. Do not implement both.
-Any new execution task requires a separate handoff after review. Keep N2
-open and N3 blocked; independent review pending. Stream support, persistence
+Architecture decision accepted after operator-reported independent review of 93fa80f (no objections; review not independently reproduced here). VB-W04 is the active bounded offline task; see TASK.md. Keep N2 open and N3 blocked. Stream support, persistence
 overlay, cross-platform expansion, release and upstream submission deferred.
 
 ## Evidence pointers
