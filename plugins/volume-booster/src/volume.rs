@@ -52,6 +52,78 @@ impl Volume {
    }
 }
 
+// The archived native UI forward conversion uses raw = 100 * gain, not
+// the displayed slider percentage. These are the observed 2383/2498
+// stock endpoint and 2383 extended endpoint, not new runtime evidence.
+const STOCK_UI_RAW: f32 = 199.52623;
+const EXTENDED_UI_RAW: f32 = 794.3282;
+const RAW_TOLERANCE: f32 = 0.001;
+
+/// Split a value from the verified native UI forward path into the
+/// unchanged stock coordinate and a local-only extended selection.
+/// Do not use this on generic engine or synchronized settings values:
+/// those do not establish that the user moved the extended UI slider.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeSelection {
+   raw: f32,
+   extended: Option<Volume>,
+}
+
+impl NativeSelection {
+   #[must_use]
+   pub fn from_ui_raw(raw: f32) -> Option<Self> {
+      if !(0.0..=EXTENDED_UI_RAW + RAW_TOLERANCE).contains(&raw) {
+         return None;
+      }
+      if raw <= STOCK_UI_RAW + RAW_TOLERANCE {
+         return Some(Self { raw: raw.max(0.0), extended: None });
+      }
+
+      // Historical forward curve above 100%:
+      // raw = 100 * 10^((percent / 100 - 1) * 6 / 20).
+      let percent = 100.0 * (1.0 + (raw / 100.0).log10() * (20.0 / 6.0));
+      let volume = Volume::new(percent.min(EXTENDED_MAX))?;
+      if volume.percent() <= STOCK_MAX {
+         return None;
+      }
+
+      Some(Self {
+         raw: raw.min(EXTENDED_UI_RAW),
+         extended: Some(volume),
+      })
+   }
+
+   /// Only this value may be passed to the normal volume-state path.
+   /// Extended selections retain the observed stock UI endpoint.
+   #[must_use]
+   pub fn stock_raw(self) -> f32 {
+      if self.extended.is_some() {
+         STOCK_UI_RAW
+      } else {
+         self.raw
+      }
+   }
+
+   /// Extended readback is for the local UI only.
+   #[must_use]
+   pub fn extended(self) -> Option<Volume> {
+      self.extended
+   }
+
+   /// The original extended UI coordinate for local menu readback.
+   #[must_use]
+   pub fn display_raw(self) -> f32 {
+      self.raw
+   }
+
+   /// Feed the existing gain policy only the verified stock scalar.
+   /// The host still owns participant/session identity and restoration.
+   #[must_use]
+   pub fn boosted_gain(self, stock_gain: f32, muted: bool) -> Option<f32> {
+      self.extended?.boosted_gain(stock_gain, muted)
+   }
+}
+
 #[cfg(test)]
 mod tests {
    use super::*;
@@ -107,4 +179,48 @@ mod tests {
       }
       assert_eq!(volume(-0.0).percent().to_bits(), 0.0_f32.to_bits());
    }
+
+   #[test]
+   fn native_ui_stock_raw_passes_unchanged() {
+      for raw in [0.0, 14.358729, 100.0, STOCK_UI_RAW] {
+         let selection = NativeSelection::from_ui_raw(raw).unwrap();
+         assert_eq!(selection.stock_raw(), raw);
+         assert_eq!(selection.display_raw(), raw);
+         assert_eq!(selection.extended(), None);
+         assert_eq!(selection.boosted_gain(1.9952623, false), None);
+      }
+   }
+
+   #[test]
+   fn native_ui_curve_maps_to_continuous_local_gain() {
+      let mut previous = 1.9952623;
+      for percent in 201..=400 {
+         let percent = percent as f32;
+         let raw = 100.0 * 10.0_f32.powf((percent / 100.0 - 1.0) * 6.0 / 20.0);
+         let selection = NativeSelection::from_ui_raw(raw).unwrap();
+         let restored = selection.extended().unwrap();
+         assert!((restored.percent() - percent).abs() < 0.001);
+         assert_eq!(selection.stock_raw(), STOCK_UI_RAW);
+         assert!((selection.display_raw() - raw).abs() < RAW_TOLERANCE);
+         let gain = selection.boosted_gain(1.9952623, false).unwrap();
+         assert!(gain > previous && gain <= 4.0);
+         assert!((gain - 1.9952623 * percent / 200.0).abs() < 0.00001);
+         assert_eq!(selection.boosted_gain(1.9952623, true), None);
+         previous = gain;
+      }
+      assert!((previous - 3.9905245).abs() < 0.00001);
+   }
+
+   #[test]
+   fn native_ui_observed_max_and_invalid_raw() {
+      let selection = NativeSelection::from_ui_raw(794.3282).unwrap();
+      assert!((selection.extended().unwrap().percent() - 400.0).abs() < 0.001);
+      assert_eq!(selection.stock_raw(), STOCK_UI_RAW);
+      for raw in [-1.0, 795.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+         assert_eq!(NativeSelection::from_ui_raw(raw), None);
+      }
+      assert_eq!(selection.boosted_gain(0.0, false), None);
+      assert_eq!(selection.boosted_gain(1.0, false), None);
+   }
+
 }
