@@ -400,17 +400,25 @@ fn walk_from_slot(image: &Image<'_>, start: usize) -> Vec<GatewayEntry> {
       .collect()
 }
 
+/// The one flat table holding `seed`. A match whose walk finds no neighbouring
+/// record is skipped: 2.0.101086 keeps a `&str` naming `READY_SUPPLEMENTAL`
+/// right before a vtable whose first word starts a function.
 fn walk_flat(image: &Image<'_>, seed: &'static str) -> Result<Vec<GatewayEntry>, Error> {
    let mut seeds = table_entries(image, seed, 2 * image.pointer_width);
    seeds.sort_unstable();
    seeds.dedup();
-   match seeds.as_slice() {
-      [(slot, _)] => Ok(walk_from_slot(image, *slot)),
-      [] => Err(Error::NotFound { seed }),
+   let mut tables = seeds
+      .iter()
+      .map(|&(slot, _)| (slot, walk_from_slot(image, slot)))
+      .filter(|(_, table)| table.len() >= 2)
+      .collect::<Vec<_>>();
+   match tables.len() {
+      1 => Ok(tables.swap_remove(0).1),
+      0 => Err(Error::NotFound { seed }),
       _ => {
          Err(Error::Ambiguous {
             seed,
-            slots: seeds.iter().map(|(slot, _)| *slot).collect(),
+            slots: tables.iter().map(|&(slot, _)| slot).collect(),
          })
       },
    }
