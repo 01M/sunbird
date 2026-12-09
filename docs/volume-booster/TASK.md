@@ -1,7 +1,7 @@
 # VB-W05: One benign Native API host contract trial
 
-State: READY (planning and preparation; publication not yet authorized).
-Planning base: 80039472becdfd5029ea57acc95518dec3df9560.
+State: READY (local preparation and narrowly scoped test artifact publication authorized).
+Planning base: 9a1219cdf81bc67588ff6529f73c052a658ba621.
 VB-W04 accepted; operator reports independent review complete.
 [Previous acceptance and artifacts](https://github.com/01M/sunbird/blob/80039472becdfd5029ea57acc95518dec3df9560/docs/volume-booster/TASK.md).
 Native API remains preferred. N2 open, N3 blocked.
@@ -22,11 +22,10 @@ modifications. No research cycle solely to increase coverage.
   fingerprint of the stock reference client and supported Sunbird version,
   use an isolated test configuration with no unrelated active plugins,
   and preserve user data and previous research artifacts.
-- Proposed delivery: one dedicated, clearly labeled test-only GitHub
-  prerelease asset in the public 01M/sunbird fork, not a production release
-  or upstream submission. Publish only the benign fixture DLL, subject to
-  explicit approval. Alternative: an existing trusted HTTPS static-file
-  host serving the identical bytes. No authentication secrets, raw caches,
+- Approved delivery: one dedicated test-only GitHub prerelease
+  `vb-w05-fixture` in the public 01M/sunbird fork, explicitly not Latest.
+  Publish only the benign fixture DLL from VB-W04. No production release
+  or upstream submission. No authentication secrets, raw caches,
   test account data or proprietary artifacts. No TLS exceptions, manual
   consent/cache edits, or debug-console native load. Source review confirms
   native::load requires HTTPS and checks the downloaded bytes before
@@ -41,11 +40,53 @@ modifications. No research cycle solely to increase coverage.
   Verify package identity, variant digests and manifest, record actual
   hashes. The wrong digest must not correspond to a cached file in the
   fresh test configuration. No plugin or DLL source change required.
-- Local preparation is delegated to Codex; do not start a client or
-  publish a release as part of unattended preparation. If the actual HTTPS
-  URL is unavailable, report the delivery blocker and stop before packing
-  final variants. Once delivery is approved and ready, present all
-  operator actions together. No repeated broad research.
+- Local preparation and the narrowly authorized test-only publication are
+  delegated to Codex. Do not start a client. Use the exact release metadata
+  and artifact checks below. If HTTPS delivery is unavailable, report the
+  blocker and stop before packing final variants. After preparing both
+  variants, hand off all operator actions together. No repeated research.
+
+## Authorized artifact publication and preparation handoff
+
+The operator expressly approved publishing the inert VB-W04 fixture as a
+dedicated prerelease. This authorization does not cover any other binary,
+release, or upstream submission. ChatGPT has neither the local DLL nor a
+release/asset-upload action; perform this once in the existing local Codex
+checkout using its authenticated GitHub CLI. Confirm the branch is clean,
+fast-forward to this assignment, and use the explicit fork for release
+operations. Do not alter source or rebuild the client.
+
+- Source commit/tag target: `c4130ff39f9bb7e6df5bb8d41d73215180481650`.
+- Tag: `vb-w05-fixture`. Title: `VB-W05 fixture — TEST ONLY`.
+- Prerelease: true. Latest: false (explicit). Do not use a normal release.
+- Asset: `fixture.dll` only, from
+  `diagnostics/volume-native-contract/target/x86_64-pc-windows-gnu/release/fixture.dll`.
+- Expected local size: 230912 bytes.
+- Expected SHA-256:
+  `24D36E1F5716A13BAE3DDD97E20B980E15DBE3E447240578FADE73B18FF9D7FC`.
+  Verify the actual file before uploading. If absent or mismatched, stop
+  rather than silently substitute or rebuild it.
+- Release notes must explicitly say diagnostic test artifact only, not a
+  VolumeBooster release, link the full source commit and record the full
+  digest and byte size. The DLL is an inert synthetic status fixture, not
+  an audio plugin. Use the GitHub CLI prerelease option, explicit
+  `--latest=false`, and the exact source commit as target. Check for an
+  existing release or tag first; never move a tag, overwrite an asset or
+  change an unrelated release. Reuse an existing one only if all metadata,
+  tag target and asset bytes match; otherwise stop with the discrepancy.
+- Verify release metadata, resolved tag commit and one uploaded asset.
+  Download the public HTTPS asset without credentials to a temporary
+  diagnostic output location and compare its full SHA-256 and length to
+  the local accepted artifact. Do not claim publication until successful.
+- Then pack the two existing WASM variants with the verified HTTPS URL,
+  keep both local, check the package and hashes, and report exact output
+  paths. No changes to the fixture source, no upload of either WASM,
+  no new toolchain or dependency downloads and no client launch.
+
+Report PREPARED (or exact blocker) in TASK with actual commands, exit codes,
+release link, tag target, asset digest, package paths and hashes. Commit
+only durable documentation, not binaries. The operator performs the unified
+scenario separately; do not claim its results before execution.
 
 ## Unified operator scenario
 
