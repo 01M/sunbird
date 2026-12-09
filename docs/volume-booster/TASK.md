@@ -123,3 +123,41 @@ has reported readiness for the separate stock-only trial. Do not change
 account or call during it; retain original percentages for manual recovery.
 No extended values, active amplification or new research are authorized.
 N2 remains open, N3 blocked. No further Codex assignment.
+
+## Getter v4 live result — 2026-12-09
+
+LIVE (operator-run; report and console reviewed, not independently executed).
+Checkout reported as 5800aeb7; fresh VB-W03 artifacts from 3dc48779 and
+matching artifact hashes reported before launch. The existing script ran
+against the pinned 2498 executable, passed its runtime readiness handshake
+(getter revision 2, shadow revision 1 ready, active/lifecycle revisions
+absent), and completed all three stock-range phases. No rebuild reported.
+Only sanitized numeric evidence is retained.
+
+| Phase | UI A / B (%) | Raw A | Raw B | Result |
+| --- | --- | --- | --- | --- |
+| initial | 50 / 200 | 14.358729362487791 | 199.52622985839844 | PASS |
+| A200 | 200 / 200 | 199.52622985839844 | 199.52622985839844 | PASS |
+| B50 | 200 / 50 | 199.52622985839844 | 14.358729362487791 | PASS |
+
+All six readings match the existing reference points within 0.001.
+At each single-participant UI change, the other participant's getter result
+was unchanged. UI values and runtime operation are operator-reported;
+no independent launch-time artifact or unrelated-plugin audit occurred.
+
+Restoration: the operator subsequently confirmed restoring both original UI
+values manually, but submitted an empty confirmation rather than YES. The
+JSON records operatorConfirmed=false, readbackMatchesOriginal=false,
+status=unconfirmed. The script did not attempt the final readback and exited
+with its expected restoration-not-verified exception. This is not a measured
+restoration mismatch. Original raw values were not retained, so retrospective
+automatic verification is impossible. The three-phase research result is
+accepted as bounded evidence; the full v4 protocol is not accepted. Do not
+repeat the entire trial just for the omitted confirmation; require verified
+restoration before any later experiment for which it is an acceptance gate.
+No evidence of extended gain/state, persistence, complete account isolation,
+native merge, export containment or automatic rollback. N2 open, N3 blocked.
+
+## Next checkpoint: integration design review
+
+Documentation-only decision recorded in [STATUS.md](STATUS.md#integration-decision--2026-12-09-design-only). Native API is preferred for standalone delivery; Held/Tweak is a conditional fallback. No runtime changes or active Codex assignment. The next proposed task is bounded offline stand-in package/lifecycle validation, not a real-client prototype. Independent design review pending. N2 open, N3 blocked.

@@ -639,3 +639,37 @@ SOURCE review verified direct parent 46b617d and the eight changed paths. The tr
 ### VB-N25-01 acceptance (c15ec5c)
 
 Reviewed commit parent and two documentation changes, including the reported exact-fingerprint 221-byte/70-instruction resolver decode and source/dataflow handoff. Accepted as bounded static evidence; no independent execution or native validation by reviewer. Same-client, same-slot conditional readback linkage is supported by the report; account/session binding and writer publication are unresolved. Online stock restart cannot distinguish local persistence from server reload. No additional Codex assignment at this checkpoint; select a discriminating experiment before spending another implementation cycle. N2 open, N3 blocked.
+
+## Getter v4 live result — 2026-12-09
+
+LIVE (operator-run; report and console reviewed, not independently executed).
+Checkout reported as 5800aeb7; fresh VB-W03 artifacts from 3dc48779 and
+matching artifact hashes reported before launch. The existing script ran
+against the pinned 2498 executable, passed its runtime readiness handshake
+(getter revision 2, shadow revision 1 ready, active/lifecycle revisions
+absent), and completed all three stock-range phases. No rebuild reported.
+Only sanitized numeric evidence is retained.
+
+| Phase | UI A / B (%) | Raw A | Raw B | Result |
+| --- | --- | --- | --- | --- |
+| initial | 50 / 200 | 14.358729362487791 | 199.52622985839844 | PASS |
+| A200 | 200 / 200 | 199.52622985839844 | 199.52622985839844 | PASS |
+| B50 | 200 / 50 | 199.52622985839844 | 14.358729362487791 | PASS |
+
+All six readings match the existing reference points within 0.001.
+At each single-participant UI change, the other participant's getter result
+was unchanged. UI values and runtime operation are operator-reported;
+no independent launch-time artifact or unrelated-plugin audit occurred.
+
+Restoration: the operator subsequently confirmed restoring both original UI
+values manually, but submitted an empty confirmation rather than YES. The
+JSON records operatorConfirmed=false, readbackMatchesOriginal=false,
+status=unconfirmed. The script did not attempt the final readback and exited
+with its expected restoration-not-verified exception. This is not a measured
+restoration mismatch. Original raw values were not retained, so retrospective
+automatic verification is impossible. The three-phase research result is
+accepted as bounded evidence; the full v4 protocol is not accepted. Do not
+repeat the entire trial just for the omitted confirmation; require verified
+restoration before any later experiment for which it is an acceptance gate.
+No evidence of extended gain/state, persistence, complete account isolation,
+native merge, export containment or automatic rollback. N2 open, N3 blocked.
