@@ -1,6 +1,6 @@
 # VB-W03: Prepare the existing read-only 2498 getter trial
 
-State: REVIEW. Planning base: 0de30ec7 (VB-W02 accepted).
+State: ACCEPTED. Planning base: 0de30ec7 (VB-W02 accepted).
 Prior [VB-W02 acceptance and report](https://github.com/01M/sunbird/blob/0de30ec7e6fa31b2beda49c2ac41eb4c0cbd2740/docs/volume-booster/TASK.md).
 The operator reports readiness for the pending trial. This assignment covers
 offline preparation only; it does not authorize launching the client or
@@ -108,3 +108,18 @@ their previously recorded hashes.
 Build provenance is recorded for the fresh diagnostic artifacts. No client
 launch, attach, injection, debug endpoint call or getter execution occurred.
 N2 remains open and N3 blocked.
+
+## Planning acceptance
+
+Accepted after reviewing cd382108 and its documentation-only diff from
+3dc48779. Offline preparation meets the assigned scope. Build and hash
+results are operator/Codex-reported, not independently rerun. Use the fresh
+recorded artifacts rather than the historical unverified shadow DLL.
+Live readiness is not established by this acceptance: recheck executable,
+artifact fingerprints, staged updates and process state before launch;
+confirm the isolated research home, inactive unrelated plugins and the
+existing v4 readiness handshake before changing any volume. The operator
+has reported readiness for the separate stock-only trial. Do not change
+account or call during it; retain original percentages for manual recovery.
+No extended values, active amplification or new research are authorized.
+N2 remains open, N3 blocked. No further Codex assignment.
