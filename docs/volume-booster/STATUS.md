@@ -35,6 +35,28 @@ Native First is the sole product architecture. Reuse the archived native setter,
 
 The results below describe the Hybrid experiment retained at `fc34728d`. Its existing procedure remains available in [INTEGRATION_TEST.md](INTEGRATION_TEST.md).
 
+## Native First state and storage checkpoint
+
+- On the pinned Windows 2498 executable, the user-volume getter at RVA
+  `afb3260` calls `c867e10`. It reads the per-user map at offset `0x670`
+  of the resolved audio settings object. The archived writer path through
+  `ae53730` calls the 24-byte entry updater at `b8ac840` with the user's
+  key and captured scalar. This connects the native getter and writer family
+  statically. The live Hybrid trace verified the UI-to-audio path separately.
+  A same-change native write, getter readback and playback trace is still open.
+- The second caller of the updater, `ae53e40`, advances the map pointer by
+  `0x30` and uses the same default literal as the alternate getter. That
+  getter reads the map at offset `0x6a0`, consistent with a separate stream
+  volume map. The voice work uses the user-volume path.
+- Read-only inspection of one on-disk `cache.sqlite` found nonempty
+  `prefs` and `user_settings_proto` tables, each with a text key and a blob
+  value. The inspection used the immutable database image, excluded pending
+  WAL changes and read no row keys or blobs. This identifies candidate
+  containers. It does not show that the user-volume map is written locally
+  or restored before a server refresh. The next discriminator is native
+  readback after restarting without a network connection, compared with
+  readback immediately after a stock slider change.
+
 ## 2026-12-10: opt-in combined integration candidate
 
 The trial checks the Discord file version before installing hooks. The archived constructor receives the extended range at initialization, before the interactive trial starts. Stock validation requires two distinct matching slider-to-participant observations before the extra gain can be enabled. The forward path caps extended selections at the stock endpoint, and the scoped participant update consumes each matching selection once. The standalone plugin stays disabled. Stream audio, account switches, reconnect, and persistence remain outside the trial.
