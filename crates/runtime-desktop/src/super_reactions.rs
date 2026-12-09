@@ -47,8 +47,9 @@ type PollFn = unsafe extern "C" fn(*mut u8, *mut u8, *mut c_void);
 /// flags and location ride in whole registers or stack slots, so they pass
 /// through as `usize` and only their low byte counts.
 type EntryFn = unsafe extern "C" fn(usize, u64, u64, usize, usize, usize, usize, usize);
-/// `fn(client, &(&channel, &message, &emoji, &burst)) -> bool`.
-type CheckFn = unsafe extern "C" fn(*const c_void, *const CheckArgs) -> bool;
+/// `fn(client, &(&channel, &message, &emoji, &burst), caller) -> bool`. Builds
+/// from 100825 pass the store lock's caller location third.
+type CheckFn = unsafe extern "C" fn(*const c_void, *const CheckArgs, usize) -> bool;
 
 #[repr(C)]
 struct CheckArgs {
@@ -195,7 +196,11 @@ unsafe extern "C" fn entry(
    unsafe { original(pane, channel, message, emoji, burst, location, add_only, cx) }
 }
 
-unsafe extern "C" fn has_reacted(client: *const c_void, args: *const CheckArgs) -> bool {
+unsafe extern "C" fn has_reacted(
+   client: *const c_void,
+   args: *const CheckArgs,
+   caller: usize,
+) -> bool {
    let original = *CHECK.wait();
    REMOVE_NORMAL.set(false);
    // SAFETY: `args` is the pane task's live tuple of pointers to its channel,
@@ -203,13 +208,13 @@ unsafe extern "C" fn has_reacted(client: *const c_void, args: *const CheckArgs) 
    let (channel, message, burst) = unsafe { (*(*args).channel, *(*args).message, (*args).burst) };
    if !unmark(channel, message) {
       // SAFETY: forwards the check's arguments.
-      return unsafe { original(client, args) };
+      return unsafe { original(client, args, caller) };
    }
    // SAFETY: `burst` points into the pane task's future, which the task reads
    // through a register, and is restored before returning.
    let normal = unsafe {
       *burst = 0;
-      let normal = original(client, args);
+      let normal = original(client, args, caller);
       *burst = 1;
       normal
    };

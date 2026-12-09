@@ -243,26 +243,17 @@ fn take_store(isa: Isa, steps: &[Step], at: usize) -> Option<usize> {
    laid_out.then_some(code)
 }
 
-/// The add-reaction route's path after the emoji, a format template: `{}`
-/// for the reactions path, then the four bytes `/@me`. Removal formats
-/// `{}/{}/@me`, which holds this one at an offset no code loads.
-const ADD_ROUTE: &[u8] = b"\xC0\x04/@me\0";
-/// The reactions path the route builder formats in front of `/@me`.
-const REACTIONS_PATH: &[u8] = b"/reactions/";
-/// Steps between the add flag's test and the route builder's call.
-const ROUTE_REACH: usize = 16;
+/// The error a reaction future returns for a super reaction without Nitro.
+const NEEDS_NITRO: &[u8] = b"super reactions need Nitro";
 /// Steps a poll takes to read its state.
 const STATE_REACH: usize = 32;
-/// Steps between the copy's load and its store.
-const COPY_REACH: usize = 8;
 
 /// A poll of libdiscord's reaction future, which applies a reaction locally,
 /// queues it, and sends it.
 ///
-/// Its upvars hold the burst flag with the add flag right after, which the
-/// first poll copies to where the rest reads them, so setting the burst flag
-/// while the future has not started makes every step treat the reaction as a
-/// super reaction.
+/// Its upvars hold the burst flag with the add flag right after, which every
+/// step reads, so setting the burst flag while the future has not started
+/// makes the whole future treat the reaction as a super reaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReactionPoll {
    pub poll:  usize,
@@ -274,103 +265,61 @@ pub struct ReactionPoll {
 
 /// Every reaction future poll whose upvars [`ReactionPoll`] reads.
 ///
-/// They are the add route builder's callers. A caller qualifies when its
-/// first poll copies a two-byte upvar it never writes to the two bytes it
-/// loads the burst flag from and tests the add flag at right before
-/// building the route. Copies inlined into larger futures, where the flags
-/// are written by the same poll, do not.
+/// They are the functions loading [`NEEDS_NITRO`] that read the two bytes
+/// right after their state byte and never write them, where rustc lays out
+/// the flag upvars (builds 2498 to 101209 on every platform). Copies inlined
+/// into larger futures keep the flags elsewhere or write them, so they do not
+/// qualify.
 pub fn reaction_polls(ix: &Index<'_>) -> Found<Vec<ReactionPoll>> {
-   let route = add_route(ix)?;
    let mut polls = ix
-      .func(route)?
-      .flat_callers()
+      .literal(NEEDS_NITRO)
       .iter()
-      .filter_map(|func| reaction_poll(ix, func, route))
+      .filter_map(|func| reaction_poll(ix, func))
       .collect::<Vec<_>>();
    polls.sort_unstable_by_key(|poll| poll.poll);
    polls.dedup();
    if polls.is_empty() {
-      return Err("no reaction future copies its burst flag".into());
+      return Err("no reaction future reads its burst flag".into());
    }
    Ok(polls)
 }
 
-/// The function building the add-reaction request: the only one loading
-/// [`ADD_ROUTE`] at its start, which also calls the reactions path builder.
-fn add_route(ix: &Index<'_>) -> Found<usize> {
-   let mut routes = ix
-      .text(ADD_ROUTE)
-      .into_iter()
-      .flat_map(|hit| ix.loads_of(hit..hit + 1))
-      .filter_map(|(site, _)| ix.function(site))
-      .map(|func| func.start)
-      .collect::<Vec<_>>();
-   routes.sort_unstable();
-   routes.dedup();
-   let route = crate::one("add reaction route", &routes)?;
-   let paths = ix.literal(REACTIONS_PATH);
-   let builds_path = ix
-      .func(route)?
-      .calls()
-      .iter()
-      .any(|&callee| paths.iter().any(|path| path.start == callee));
-   if !builds_path {
-      return Err(format!("{route:#x} formats no reactions path"));
-   }
-   Ok(route)
-}
-
-fn reaction_poll(ix: &Index<'_>, func: &Func<'_>, route: usize) -> Option<ReactionPoll> {
-   let (steps, ops) = through_future(ix, func.flat_steps(), ix.isa.slot_arg(0)?);
+fn reaction_poll(ix: &Index<'_>, func: &Func<'_>) -> Option<ReactionPoll> {
+   let ops = through_future(ix, func.flat_steps(), ix.isa.slot_arg(0)?);
    let state = state_byte(&ops)?;
-   let call = steps.iter().position(|step| step.op == Op::Call(route))?;
-   let near = &ops[call.saturating_sub(ROUTE_REACH)..call];
-   let mut found = ops
-      .iter()
-      .enumerate()
-      .filter_map(|(at, op)| {
-         let Op::Load {
-            reg,
-            base: FUTURE,
-            offset: upvar,
-            size: 2,
-         } = *op
-         else {
-            return None;
-         };
-         let copied = ops[at + 1..]
-            .iter()
-            .zip(&steps[at + 1..])
-            .take(COPY_REACH)
-            .take_while(|(_, step)| step.writes & 1 << reg == 0)
-            .find_map(|(op, _)| {
-               match *op {
-                  Op::Store {
-                     value: Value::Reg(from),
-                     base: FUTURE,
-                     offset,
-                     size: 2,
-                  } if from == reg => Some(offset),
-                  _ => None,
-               }
-            })?;
-         (copied != upvar
-            && reads_flags(near, copied)
-            && !writes(&ops, upvar..upvar + 2)
-            && !(upvar..upvar + 2).contains(&state))
-         .then_some(upvar)
+   let burst = state + 1;
+   let reads = |at: isize| {
+      ops.iter().any(|op| {
+         match *op {
+            Op::Load {
+               base: FUTURE,
+               offset,
+               size: size @ (1 | 2),
+               ..
+            } => (offset..offset + isize::from(size)).contains(&at),
+            Op::CmpMem {
+               base: FUTURE,
+               offset,
+               size: 1,
+               ..
+            }
+            | Op::TestMem {
+               base: FUTURE,
+               offset,
+               size: 1,
+               ..
+            } => offset == at,
+            _ => false,
+         }
       })
-      .collect::<Vec<_>>();
-   found.sort_unstable();
-   found.dedup();
-   let [burst] = found[..] else {
-      return None;
    };
-   Some(ReactionPoll {
-      poll: func.start,
-      state,
-      burst,
-   })
+   (reads(burst) && reads(burst + 1) && !writes(&ops, burst..burst + 2)).then_some(
+      ReactionPoll {
+         poll: func.start,
+         state,
+         burst,
+      },
+   )
 }
 
 /// The offset of the state byte a poll reads through its future before any
@@ -394,11 +343,11 @@ fn state_byte(ops: &[Op]) -> Option<isize> {
 /// A base no register has, standing for the future a poll takes.
 const FUTURE: Reg = 0xFF;
 
-/// `steps` seeded with the future arriving in `entry`, and their ops with each
+/// The ops of `steps` seeded with the future arriving in `entry`, each
 /// access through a register holding the future made through [`FUTURE`] at the
 /// future's offset. Windows spills the future and reloads it into another
 /// register before the flags' reads.
-fn through_future(ix: &Index<'_>, steps: Vec<Step>, entry: Reg) -> (Vec<Step>, Vec<Op>) {
+fn through_future(ix: &Index<'_>, steps: Vec<Step>, entry: Reg) -> Vec<Op> {
    let steps = seeded_steps(ix, steps, &[(entry, 0)]);
    let mut spills = HashMap::<isize, isize>::new();
    let mut ops = Vec::with_capacity(steps.len());
@@ -465,23 +414,7 @@ fn through_future(ix: &Index<'_>, steps: Vec<Step>, entry: Reg) -> (Vec<Step>, V
          };
       }
    });
-   (steps, ops)
-}
-
-/// Whether `near` loads the burst byte at `flags` of the future and reads or
-/// tests the add byte after it.
-fn reads_flags(near: &[Op], flags: isize) -> bool {
-   let loads_burst = near
-      .iter()
-      .any(|op| matches!(*op, Op::Load { base: FUTURE, offset, size: 1, .. } if offset == flags));
-   let reads_add = near.iter().any(|op| {
-      matches!(*op,
-         Op::Load { base: FUTURE, offset, size: 1, .. }
-         | Op::CmpMem { base: FUTURE, offset, size: 1, .. }
-         | Op::TestMem { base: FUTURE, offset, size: 1, .. }
-            if offset == flags + 1)
-   });
-   loads_burst && reads_add
+   ops
 }
 
 /// Whether any op stores into `bytes` of the future.
@@ -526,7 +459,7 @@ pub struct BurstEntry {
    /// so the local reaction draws with them. With `add_only` clear the pane
    /// task toggles: it removes when [`Self::has_reacted`] says so.
    pub entry:       usize,
-   /// `fn(client, &(&channel, &message, &emoji, &burst)) -> bool`, whether
+   /// `fn(client, &(&channel, &message, &emoji, &burst), caller) -> bool`, whether
    /// the user has the reaction of that kind. The pane task asks it right
    /// before it polls the reaction future once, on the same thread.
    pub has_reacted: usize,
