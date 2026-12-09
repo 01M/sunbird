@@ -925,6 +925,41 @@ mod tests {
    }
 
    #[test]
+   fn picked_values_from_the_executor_hold_their_bounds() {
+      // What the desktop executor reads back: a mentionable comes as a user
+      // or a role id, a channel as its id, and numbers past a bound Discord's
+      // picker let through are still refused.
+      let parameters = validate(vec![
+         parameter("who", ParameterKind::Mentionable, true),
+         parameter("where", ParameterKind::Channel, true),
+         Parameter {
+            min_value: Some(1.0),
+            max_value: Some(10.0),
+            ..parameter("count", ParameterKind::Integer, false)
+         },
+      ])
+      .unwrap();
+      for (who, id) in [(Value::User(5), 5), (Value::Role(6), 6)] {
+         let picked = vec![argument("where", Value::Channel(7)), argument("who", who)];
+         assert_eq!(parse(&parameters, Input::Picked(picked)).unwrap(), [
+            argument("who", Value::Mentionable(id)),
+            argument("where", Value::Channel(7)),
+         ]);
+      }
+      for count in [0, 11] {
+         let picked = vec![
+            argument("who", Value::User(5)),
+            argument("where", Value::Channel(7)),
+            argument("count", Value::Integer(count)),
+         ];
+         assert!(
+            parse(&parameters, Input::Picked(picked)).is_err(),
+            "{count}"
+         );
+      }
+   }
+
+   #[test]
    fn joined_renders_mentions() {
       assert_eq!(
          joined(&[

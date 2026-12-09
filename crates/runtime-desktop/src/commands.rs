@@ -17,7 +17,7 @@ use phoenix_runtime::arguments::{
 };
 
 /// A plugin command as Discord lists it.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
    pub name:        String,
    pub description: String,

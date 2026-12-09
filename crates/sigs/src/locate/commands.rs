@@ -3,12 +3,15 @@
 
 use std::collections::HashMap;
 
+#[cfg(desktop_locators)] use phoenix_hook::arm64::Insn;
+
 use crate::{
    Found,
    index::{
       Func,
       Index,
       Isa,
+      Native,
       Op,
       Reg,
       Step,
@@ -388,6 +391,15 @@ pub fn builtin_code(ix: &Index<'_>, table: &BuiltinTable) -> Found<BuiltinCode> 
          ![collect.start, matcher.func].contains(&func.start) && !collected.contains(&func.start)
       })
       .one("built-in command by id")?;
+   // What each detour forwards and `convert` is called with.
+   for (func, most, what) in [
+      (collect.start, 2, "collect"),
+      (convert.start, 5, "convert"),
+      (matcher.func, 7, "matcher"),
+      (by_id.start, 7, "lookup by id"),
+   ] {
+      at_most(ix, func, most, what)?;
+   }
    Ok(BuiltinCode {
       collect: Callee::of(ix, &collect),
       convert: Callee::of(ix, &convert),
@@ -519,6 +531,7 @@ pub fn submit(ix: &Index<'_>) -> Found<Callee> {
             .any(|&callee| compose.iter().any(|compose| compose.start == callee))
       })
       .one("composer submit")?;
+   at_most(ix, submit.start, 6, "composer submit")?;
    Ok(Callee::of(ix, &submit))
 }
 
@@ -767,17 +780,84 @@ pub struct BuiltinRun {
    /// Tag 0 sends a `String` (from the second word) as the user's message,
    /// `u64::MAX` is an error `String` the runner shows.
    pub result_size: usize,
+   /// Set from 2.0.101209, where the result is a `Result` around the action:
+   /// the first word holds this for `Ok`, and the action (the tag and words
+   /// above) follows a word later. Errors are other first words.
+   pub ok_tag:      Option<u64>,
 }
 
-/// The executor checks "message: required" on its message commands.
+/// The first word of an `Ok` result on builds that wrap the action, one of
+/// the values no error's first word takes.
 #[cfg(desktop_locators)]
-const REQUIRED: &[u8] = b"message: required";
-/// The executor dispatches on its name's length first, as `len - 2` against
-/// this, its names running 2 to 9 bytes.
+pub const OK_TAG: u64 = u64::MAX - 1;
+/// What the draft clear takes.
 #[cfg(desktop_locators)]
-const NAME_LENGTHS: u64 = 7;
-/// The executor is the large function loading [`REQUIRED`]; the others are
-/// option readers a few hundred bytes long.
+const CLEAR_ARITY: usize = 3;
+
+/// [`crate::locate::stack_arity`] over only the code a branch seen so far
+/// reaches or the code before falls into. The walk carries the state after a
+/// return into the code laid out past it, where an epilogue has already
+/// popped the frame, so its reads of the frame there look like arguments.
+/// What only such code reaches (unwinding pads past the return) is skipped,
+/// which misses no read of the code a call runs through.
+fn reached_arity(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
+   let mut highest = None::<usize>;
+   let mut targets = std::collections::HashSet::new();
+   let mut stale = false;
+   let mut ended = false;
+   crate::index::flow::walk(
+      ix.isa,
+      &crate::locate::framed_steps(func),
+      |_, step, vals| {
+         if targets.contains(&step.at) {
+            stale = false;
+         } else if ended {
+            stale = true;
+         }
+         ended = matches!(step.op, Op::Ret | Op::Jump(_));
+         match step.op {
+            // A branch from code already past the frame passes the same doubt
+            // on.
+            Op::Branch(target) | Op::Jump(target) if !stale => {
+               targets.insert(target);
+            },
+            Op::Load { base, offset, .. } if !stale => {
+               if let crate::index::flow::Val::Stack(at) = vals[usize::from(base)] {
+                  highest = highest.max(crate::locate::stack_arg(ix, at + offset));
+               }
+            },
+            _ => {},
+         }
+      },
+   );
+   highest.map(|arg| arg + 1)
+}
+
+/// Fails when `func` reads more arguments than `most`, the words a detour
+/// forwards or a call passes: a detour forwarding fewer hands Discord stack
+/// garbage. Only stack reads show, so a function taking all its arguments in
+/// registers passes.
+fn at_most(ix: &Index<'_>, func: usize, most: usize, what: &str) -> Found<()> {
+   let func = ix.func(func)?;
+   match reached_arity(ix, &func) {
+      Some(arity) if arity > most => {
+         Err(format!(
+            "the built-in command {what} at {:#x} takes {arity} arguments, not {most}",
+            func.start
+         ))
+      },
+      _ => Ok(()),
+   }
+}
+
+/// Option names only the executor reads, `/ban`'s and `/nick`'s, to the
+/// built-ins' parsed options. 2.0.101209 dropped its "message: required" check,
+/// and Mach-O pools put other strings' loads within reach of `new_nick`, so
+/// the executor is the one function loading both.
+#[cfg(desktop_locators)]
+const OPTION_NAMES: [&[u8]; 2] = [b"delete_messages", b"new_nick"];
+/// The executor is a large function; the option readers that also name
+/// options are a few hundred bytes long.
 #[cfg(desktop_locators)]
 const EXECUTE_MIN: usize = 1500;
 /// `execute`'s seven integer words, the return slot included.
@@ -799,7 +879,7 @@ const SCHEDULE: u64 = 9;
 #[cfg(desktop_locators)]
 const PICKERS: u64 = 10;
 
-/// The executor loads [`REQUIRED`] and is called once, by the resolver that
+/// The executor loads [`OPTION_NAMES`] and is called once, by the resolver that
 /// looks the submitted text up through the matcher. Its every result ends in
 /// one shared store of the whole enum:
 ///
@@ -823,17 +903,10 @@ pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
             .is_some_and(|callee| callee.calls().contains(&matcher))
       })
    };
-   let execute = ix
-      .literal(REQUIRED)
-      .filter(|func| {
-         func.size() >= EXECUTE_MIN
-            && func.flat_steps().iter().any(|step| {
-               matches!(step.op, Op::Cmp {
-                  value: NAME_LENGTHS,
-                  ..
-               })
-            })
-      })
+   let [first, second] = OPTION_NAMES.map(|name| ix.literal(name));
+   let execute = first
+      .and(&second)
+      .filter(|func| func.size() >= EXECUTE_MIN)
       .filter(|func| {
          let callers = func.callers();
          callers.iter().count() == 1 && callers.iter().all(&looks_up)
@@ -844,7 +917,7 @@ pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
    }
    let resolver = execute.callers().one("built-in command resolver")?;
    let execute = Callee::of(ix, &execute);
-   let result_size = result_size(ix, execute)?;
+   let (result_size, wrapped) = result_layout(ix, execute)?;
    let mut runners = Vec::new();
    for caller in ix.funcs(ix.call_sites(resolver.start)).iter() {
       if let Some(clear) = clears(&caller.flat_steps(), resolver.start) {
@@ -854,6 +927,15 @@ pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
    let [(runner, clear)] = runners.as_slice() else {
       return Err(format!("built-in command runners: {runners:x?}"));
    };
+   // The executor's stores and the resolver's must agree on the shape, or a
+   // result written for one would be read as the other.
+   let action_at = resolver_action_at(ix, &resolver)?;
+   if action_at != if wrapped { 8 } else { 0 } {
+      return Err(format!(
+         "the built-in command executor wraps its result: {wrapped}, the resolver's actions are \
+          at {action_at:#x}"
+      ));
+   }
    // A runner hook forwards six words.
    if let Some(runner) = ix.function(runner.func)
       && ix.isa != Isa::Aarch64
@@ -864,11 +946,13 @@ pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
          "the built-in command runner takes {arity} arguments"
       ));
    }
+   at_most(ix, *clear, CLEAR_ARITY, "draft clear")?;
    Ok(BuiltinRun {
       execute,
       runner: *runner,
       clear: *clear,
       result_size,
+      ok_tag: wrapped.then_some(OK_TAG),
    })
 }
 
@@ -910,12 +994,14 @@ fn clears(steps: &[Step], resolver: usize) -> Option<usize> {
    }
 }
 
-/// The size of the executor's result: the most consecutive words from 0
+/// The size of the executor's result, and the first word of an `Ok` when the
+/// result wraps the action in a `Result`: the most consecutive words from 0
 /// that one stretch without calls or branches stores through the return
-/// slot. An error stores `u64::MAX` as the tag, which a result of fewer than
-/// five words (a tag, a `String` and a flag) could not be read as.
+/// slot, and whether one stores [`OK_TAG`] as the first word. An error stores
+/// `u64::MAX` as the first word, which a result of fewer than five words (a
+/// tag, a `String` and a flag) could not be read as.
 #[cfg(desktop_locators)]
-fn result_size(ix: &Index<'_>, execute: Callee) -> Found<usize> {
+fn result_layout(ix: &Index<'_>, execute: Callee) -> Found<(usize, bool)> {
    const WORD: isize = 8;
    const LEAST: usize = 5;
    let func = ix.func(execute.func)?;
@@ -926,18 +1012,13 @@ fn result_size(ix: &Index<'_>, execute: Callee) -> Found<usize> {
    }
    .ok_or("no return slot register")?;
    let steps = func.flat_steps();
-   let mut outs = std::collections::HashSet::from([slot]);
-   for step in &steps {
-      if let Op::Move { dst, src } = step.op
-         && outs.contains(&src)
-      {
-         outs.insert(dst);
-      }
-   }
-   let errs = stored_imms(&steps).into_iter().any(|(at, value)| {
-      value == u64::MAX
-         && matches!(steps[at].op, Op::Store { base, offset: 0, .. } if outs.contains(&base))
-   });
+   let outs = moved_from(&steps, slot);
+   let firsts = stored_words(ix, &steps)
+      .into_iter()
+      .filter(|&(_, base, offset, _)| offset == 0 && outs.contains(&base))
+      .map(|(_, _, _, value)| value)
+      .collect::<std::collections::HashSet<_>>();
+   let (errs, wrapped) = (firsts.contains(&u64::MAX), firsts.contains(&OK_TAG));
    let mut most = 0;
    let mut stretch: HashMap<Reg, std::collections::BTreeSet<isize>> = HashMap::new();
    for step in &steps {
@@ -971,12 +1052,74 @@ fn result_size(ix: &Index<'_>, execute: Callee) -> Found<usize> {
          most = most.max(run);
       }
    }
-   if !errs || most < LEAST {
+   // A wrapped action keeps its own tag, `String` and flag past the `Ok`.
+   let least = LEAST + usize::from(wrapped);
+   if !errs || most < least {
       return Err(format!(
-         "built-in command results: {most} words, an error tag {errs}"
+         "built-in command results: {most} words, an error tag {errs}, wrapped {wrapped}"
       ));
    }
-   Ok(most * 8)
+   Ok((most * 8, wrapped))
+}
+
+/// Where the resolver puts the action in its result, which is the
+/// executor's: the offset it stores the pickers' tags ([`PICKERS`] and the
+/// next) at for the built-ins it answers itself, 0 for a bare action and a
+/// word for one wrapped in an `Ok` (stored beside it). Other constants of
+/// those values go elsewhere.
+#[cfg(desktop_locators)]
+fn resolver_action_at(ix: &Index<'_>, resolver: &Func<'_>) -> Found<isize> {
+   const NEAR: usize = 3;
+   let callee = Callee::of(ix, resolver);
+   let slot = if callee.slot_x8 {
+      ix.isa.slot()
+   } else {
+      ix.isa.arg(0)
+   }
+   .ok_or("no return slot register")?;
+   let steps = resolver.flat_steps();
+   let outs = moved_from(&steps, slot);
+   let stored = stored_words(ix, &steps)
+      .into_iter()
+      .filter(|&(_, base, ..)| outs.contains(&base))
+      .collect::<Vec<_>>();
+   // A wrapped picker is stored beside its `Ok`, a bare one at the start.
+   let wrapped = |step: usize| {
+      stored
+         .iter()
+         .any(|&(at, _, offset, value)| offset == 0 && value == OK_TAG && at.abs_diff(step) <= NEAR)
+   };
+   let mut at = stored
+      .iter()
+      .filter(|&&(step, _, offset, value)| {
+         (value | 1) == PICKERS + 1 && (offset == 0 || offset == 8 && wrapped(step))
+      })
+      .map(|&(_, _, offset, _)| offset)
+      .collect::<Vec<_>>();
+   at.sort_unstable();
+   at.dedup();
+   match at[..] {
+      [offset] => Ok(offset),
+      _ => {
+         Err(format!(
+            "the built-in command resolver stores pickers at {at:x?}"
+         ))
+      },
+   }
+}
+
+/// `slot` and every register `steps` copy it to.
+#[cfg(desktop_locators)]
+fn moved_from(steps: &[Step], slot: Reg) -> std::collections::HashSet<Reg> {
+   let mut outs = std::collections::HashSet::from([slot]);
+   for step in steps {
+      if let Op::Move { dst, src } = step.op
+         && outs.contains(&src)
+      {
+         outs.insert(dst);
+      }
+   }
+   outs
 }
 
 /// What tells a parsed command is a built-in, and the other code that
@@ -1043,6 +1186,7 @@ pub fn builtin_lookup(
          func.size() <= MOST_SIZE && func.calls().is_empty() && entries(func) >= LEAST_ENTRIES
       })
       .one("built-in command name lookup")?;
+   at_most(ix, name.start, 1, "name lookup")?;
    let composes = ix.func(submit.func)?.calls();
    let resolvers = resolver.callers();
    let analytics = name
@@ -1308,6 +1452,7 @@ pub fn builtin_sections(
    {
       return Err("the built-in command list's arguments changed".into());
    }
+   at_most(ix, typed.start, 1, "typed list")?;
    Ok(BuiltinSections {
       browse: Callee::of(ix, &browse),
       typed: typed.start,
@@ -1420,6 +1565,121 @@ fn stored_imms(steps: &[Step]) -> Vec<(usize, u64)> {
       }
    }
    found
+}
+
+/// The constants `steps` store as words, through stores and pair stores, as
+/// `(step, base, offset, value)`: an immediate stored directly, or one moved
+/// into a register stored. On arm64 a pair of constant words can also come
+/// from a 16-byte literal, `ldr q, [page, #imm]` then `str q, [base, #imm]`.
+#[cfg(desktop_locators)]
+fn stored_words(ix: &Index<'_>, steps: &[Step]) -> Vec<(usize, Reg, isize, u64)> {
+   const WORD: isize = 8;
+   let mut held = [None::<u64>; 32];
+   let mut pages = [None::<usize>; 32];
+   let mut vectors = [None::<[u64; 2]>; 32];
+   let mut found = Vec::new();
+   let value_of =
+      |held: &[Option<u64>; 32], reg: Reg| held.get(usize::from(reg)).copied().flatten();
+   for (at, step) in steps.iter().enumerate() {
+      match step.op {
+         Op::Store {
+            value: Value::Imm(value),
+            base,
+            offset,
+            size: 8,
+         } => found.push((at, base, offset, value)),
+         Op::Store {
+            value: Value::Reg(reg),
+            base,
+            offset,
+            size: 8,
+         } => {
+            if let Some(value) = value_of(&held, reg) {
+               found.push((at, base, offset, value));
+            }
+         },
+         Op::StorePair {
+            values,
+            base,
+            offset,
+            size: 8,
+         } => {
+            for (word, reg) in (0..).zip(values) {
+               if let Some(value) = value_of(&held, reg) {
+                  found.push((at, base, offset + word * WORD, value));
+               }
+            }
+         },
+         Op::Imm { reg, value } => {
+            if let Some(slot) = held.get_mut(usize::from(reg)) {
+               *slot = Some(value);
+            }
+            continue;
+         },
+         Op::Addr { reg, target } => {
+            if let Some(slot) = pages.get_mut(usize::from(reg)) {
+               *slot = Some(target);
+            }
+            continue;
+         },
+         _ => {
+            if let Native::Arm64(Insn::Other(word)) = step.native {
+               q_literal(ix, word, &pages, &mut vectors, |base, offset, words| {
+                  for (at_word, value) in (0..).zip(words) {
+                     found.push((at, base, offset + at_word * WORD, value));
+                  }
+               });
+            }
+         },
+      }
+      for (reg, slot) in held.iter_mut().enumerate() {
+         if step.writes & (1 << reg) != 0 {
+            *slot = None;
+            pages[reg] = None;
+         }
+      }
+   }
+   found
+}
+
+/// Follows a 16-byte literal through `q` registers: `ldr q, [page, #imm]`
+/// from a page `pages` holds loads the two words there, and `str q,
+/// [base, #imm]` of a loaded one hands them to `stored`.
+#[cfg(desktop_locators)]
+fn q_literal(
+   ix: &Index<'_>,
+   word: u32,
+   pages: &[Option<usize>; 32],
+   vectors: &mut [Option<[u64; 2]>; 32],
+   mut stored: impl FnMut(Reg, isize, [u64; 2]),
+) {
+   const LDR_Q: u32 = 0x3DC0_0000;
+   const STR_Q: u32 = 0x3D80_0000;
+   const KIND: u32 = 0xFFC0_0000;
+   let rt = (word & 31) as usize;
+   let rn = (word >> 5) & 31;
+   let imm = ((word >> 10) & 0xFFF) as usize * 16;
+   match word & KIND {
+      LDR_Q => {
+         vectors[rt] = pages[rn as usize]
+            .and_then(|page| ix.image.read(page + imm, 16))
+            .and_then(|bytes| {
+               let (words, _) = bytes.as_chunks::<8>();
+               Some([
+                  u64::from_le_bytes(*words.first()?),
+                  u64::from_le_bytes(*words.get(1)?),
+               ])
+            });
+      },
+      STR_Q => {
+         if let (Some(words), Ok(base), Ok(offset)) =
+            (vectors[rt], Reg::try_from(rn), isize::try_from(imm))
+         {
+            stored(base, offset, words);
+         }
+      },
+      _ => {},
+   }
 }
 
 /// The constants `func` loads or multiplies by.
@@ -1644,6 +1904,9 @@ pub fn builtin_choices(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinChoic
       return Err(format!(
          "a built-in option push makes no {CHOICE_SIZE:#x}-byte choices"
       ));
+   }
+   for (push, _) in &pushes {
+      at_most(ix, push.start, 2, "option push")?;
    }
    Ok(BuiltinChoices {
       push: pushes

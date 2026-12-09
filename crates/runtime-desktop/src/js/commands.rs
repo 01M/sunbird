@@ -218,6 +218,7 @@ pub fn run(ctx: &Ctx<'_>, name: &str, input: Input<'_>, channel: &str) -> Outcom
       Ok(result) => result,
       Err(err) => {
          log::error!("[{plugin}] /{name}: {err}");
+         phoenix_runtime::toast(&format!("/{name} failed, see the console"));
          return Outcome::Nothing;
       },
    };
