@@ -1,7 +1,7 @@
 # VolumeBooster status
 
 Updated 2026-12-09. Upstream main 14bc5ea (Sunbird 0.8.0) integrated at 0ca4afe. Stock baseline verified offline at 1d46d909. Live runtime verification remains pending.
-Last accepted task: [VB-W02](TASK.md) (report 9bb5a3ef, accepted after report and diff review; not independently rerun). Next: diagnostic readiness for getter v4 when operator is ready.
+Last accepted task: [VB-W02](https://github.com/01M/sunbird/blob/0de30ec7e6fa31b2beda49c2ac41eb4c0cbd2740/docs/volume-booster/TASK.md) (report 9bb5a3ef, accepted after report and diff review; not independently rerun). Current assignment: [VB-W03](TASK.md), offline diagnostic readiness for getter v4.
 Windows x86-64 only. Native First; no production architecture selected.
 
 ## Baseline
@@ -13,7 +13,7 @@ Windows x86-64 only. Native First; no production architecture selected.
 - Latest offline baseline: 1d46d909, stock locked GNU dev-fast,
   18 targeted tests passed and loader/injector built in `target-volume-lab`.
   The explicit Phoenix 2498 reference matched before and after the workflow.
-  See [VB-W02](TASK.md#execution-handoff-2026-12-09) for commands and hashes.
+  See [VB-W02](https://github.com/01M/sunbird/blob/0de30ec7e6fa31b2beda49c2ac41eb4c0cbd2740/docs/volume-booster/TASK.md#execution-handoff-2026-12-09) for commands and hashes.
   The getter v4 PowerShell parser reported zero errors. The local shadow DLL's
   build provenance and eligibility for the pending trial remain unverified.
 - Previous offline baseline: ef39975 (upstream 30b2793 integrated), stock locked GNU dev-fast,
