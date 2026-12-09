@@ -761,3 +761,33 @@ The lack of complete host qualification does not prevent offline development
 of the product's inert package and supported settings interface. Native API
 remains preferred; N2 open, N3 blocked. No actual boost, host resource
 cleanup, account containment or audio restoration established.
+
+## VB-W06 acceptance (548f788e)
+
+ACCEPTED within the assigned offline product-package scope. Source/diff
+review confirms one commit after b2df114, six changed files, a new SDK
+package and a seven-line workspace lock entry containing only sunbird-sdk.
+The 33-line plugin is unlisted, disabled by default, Windows x86-64 only;
+no native grant, gain setting, extra toggle, audio operation or network
+operation. Its sole status button reports unavailable and repeats the
+same text in a toast. No production runtime changes.
+
+Codex-reported SDK packaging, locked Cargo check and WASM manifest
+inspection passed. The local 17742-byte component digest and exact
+commands are in the immutable [handoff](https://github.com/01M/sunbird/blob/548f788ebc2b9836699b3d51d17aac7a6806b988/docs/volume-booster/TASK.md#execution-handoff-2026-12-09).
+Reviewer did not independently build or inspect the local WASM bytes.
+Pinned nightly lacks Clippy; client rendering, activation and audio
+behavior remain unverified. No release or live trial.
+
+The product shell is complete for this stage. Do not spend another task
+on generic SDK tests or inert UI additions. The remaining substantive
+blocker is a supported native participant-volume integration contract
+that can provide local received-audio gain, participant/session isolation,
+readback, and safe restoration without exporting extended settings to the
+service. The documented native library loading API alone is not evidence
+of such a volume interface. Prefer a supported host/SDK extension or
+maintainer-confirmed integration path; do not assume one exists.
+No further implementation assignment or upstream submission in this
+acceptance. Native First remains; N1/N2 unresolved, N3 blocked. The
+unverified VB-W05 cases remain qualification requirements, not a request
+to replay the whole test now.
