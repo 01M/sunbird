@@ -673,3 +673,23 @@ repeat the entire trial just for the omitted confirmation; require verified
 restoration before any later experiment for which it is an acceptance gate.
 No evidence of extended gain/state, persistence, complete account isolation,
 native merge, export containment or automatic rollback. N2 open, N3 blocked.
+
+## VB-W04 standalone Native API contract, 2026-12-09
+
+TESTED on Windows x64 at base `80442d63` with the diagnostic changes:
+locked GNU fixture and packer builds succeeded. Sunbird's SDK packer
+validated one unlisted Windows x86-64 WASM component. Six local DLL tests
+passed, including status, invalid input and unload/reinit. Two stock
+consent-format parser tests and two existing platform tests passed. The
+foreign-component test exercised the stock WASM host's refusal to start
+an unrelated synthetic component with an unsupported manifest.
+Commands, exit codes, hashes and the per-case evidence matrix are in
+[VB-W04](TASK.md#execution-handoff-2026-12-09).
+
+SOURCE: ordinary WASM startup follows Safe Mode, but the early loader can
+map a previously recorded DLL before looking for an early export. The
+fixture has no early export (verified directly). Ordinary cleanup retires
+library resources without unmapping the image. UNVERIFIED: actual
+approval/denial, host hash enforcement, native call and host-driven
+lifecycle for this package. No live client or production runtime changes.
+N2 open, N3 blocked.

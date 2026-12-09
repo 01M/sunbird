@@ -124,7 +124,7 @@ stand-in). No real-client launch, native audio mutation, network interception,
 new binary research or migration. Establish whether the supported interface
 can satisfy those requirements; if not, report the exact unsupported
 requirement and compare Held/Tweak only for that gap. Do not implement both.
-Architecture decision accepted after operator-reported independent review of 93fa80f (no objections; review not independently reproduced here). VB-W04 is the active bounded offline task; see TASK.md. Keep N2 open and N3 blocked. Stream support, persistence
+Architecture decision accepted after operator-reported independent review of 93fa80f (no objections; review not independently reproduced here). VB-W04 is in REVIEW. The local SDK package and synthetic DLL ABI passed offline. The host's consent, hash enforcement and lifecycle remain unverified. Source shows that Safe Mode suppresses the ordinary WASM session, but the early loader can map a recorded DLL before testing for its early export. See [VB-W04 handoff](TASK.md#execution-handoff-2026-12-09) for the contract assessment. Keep N2 open and N3 blocked. Stream support, persistence
 overlay, cross-platform expansion, release and upstream submission deferred.
 
 ## Evidence pointers

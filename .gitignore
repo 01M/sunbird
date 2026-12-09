@@ -57,6 +57,19 @@
 
 # VolumeBooster research diagnostics: source and synthetic fixtures only.
 !diagnostics/
+!diagnostics/volume-native-contract/
+!diagnostics/volume-native-contract/.gitignore
+!diagnostics/volume-native-contract/README.md
+!diagnostics/volume-native-contract/Cargo.toml
+!diagnostics/volume-native-contract/Cargo.lock
+!diagnostics/volume-native-contract/rust-toolchain.toml
+!diagnostics/volume-native-contract/check_fixture.py
+!diagnostics/volume-native-contract/.cargo/
+!diagnostics/volume-native-contract/.cargo/config.toml
+!diagnostics/volume-native-contract/*/
+!diagnostics/volume-native-contract/*/Cargo.toml
+!diagnostics/volume-native-contract/*/src/
+!diagnostics/volume-native-contract/*/src/lib.rs
 !diagnostics/volume-sync/
 !diagnostics/volume-sync/.gitignore
 !diagnostics/volume-sync/AGENTS.md
