@@ -815,9 +815,9 @@ unsafe fn finish(
 /// Hands Discord a 204 with no body for `req`, as Discord's API answers an
 /// interaction it took, and delivers `answer` once Discord has it. Discord's
 /// transport makes no response without a request, so `req` goes without its
-/// body to a path Discord answers at once with 404, and that response reaches
-/// Discord as the 204. The network error an empty URL gives would fail the
-/// interaction instead.
+/// body to a local listener that answers at once with 404, and that response
+/// reaches Discord as the 204. The network error an empty URL gives would fail
+/// the interaction instead.
 ///
 /// # Safety
 ///
@@ -1392,8 +1392,8 @@ unsafe fn replace_host_vec(
 // High-level session capture, hook dispatch & `phoenix.discord.*` transport
 // ---------------------------------------------------------------------------
 
-/// Points a canceled message send or edit at a path Discord answers with 404,
-/// without its body, so Discord marks the message failed. The network error
+/// Points a canceled message send or edit at a local 404, without its body, so
+/// Discord marks the message failed. The network error
 /// an empty URL gives makes Discord retry the message for about 45 s instead,
 /// holding every later send and edit behind it.
 fn fail_message(req: &mut HostRequest<'_>) -> bool {
@@ -1406,13 +1406,11 @@ fn fail_message(req: &mut HostRequest<'_>) -> bool {
    api_path(url).is_some_and(|path| writes_message(&method, path)) && redirect_to_missing(req)
 }
 
-/// Points an API request at a path Discord answers with 404, without its body.
+/// Points an API request at [`missing`]'s local 404, without its body, so no
+/// request reaches Discord. False when the listener is down or the URL's
+/// buffer is too small, and the request is left as it was.
 fn redirect_to_missing(req: &mut HostRequest<'_>) -> bool {
-   // SAFETY: reading a live field of the request.
-   let Some(failed) = unsafe { read_str(req.url) }.and_then(|url| {
-      let path = api_path(url)?;
-      Some([&url.as_bytes()[..url.len() - path.len()], b"/0"].concat())
-   }) else {
+   let Some(failed) = missing::url() else {
       return false;
    };
    if failed.len() > req.url.cap || req.url.ptr.is_null() {
@@ -1429,6 +1427,79 @@ fn redirect_to_missing(req: &mut HostRequest<'_>) -> bool {
       req.body.tag = req.empty_tag;
    }
    true
+}
+
+/// A loopback listener that answers every request the way Discord's API answers
+/// an unknown path, so a request Sunbird answers itself still gets a response
+/// from Discord's transport without leaving the machine. Requests carry the
+/// session's `authorization` header, so they are read only to find their end
+/// and never kept.
+mod missing {
+   use std::{
+      io::{
+         Read,
+         Write,
+      },
+      net::{
+         Ipv4Addr,
+         TcpListener,
+         TcpStream,
+      },
+      sync::OnceLock,
+      thread,
+      time::Duration,
+   };
+
+   const ANSWER: &[u8] = b"HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\n\
+      content-length: 40\r\nconnection: close\r\n\r\n{\"message\": \"404: Not Found\", \"code\": 0}";
+   /// Discord's request heads run a few KB, and a redirected request has no
+   /// body.
+   const MAX_HEAD: usize = 64 * 1024;
+   const WAIT: Duration = Duration::from_secs(2);
+
+   /// `http://127.0.0.1:<port>/0`, once the listener is up.
+   pub fn url() -> Option<&'static str> {
+      static URL: OnceLock<Option<String>> = OnceLock::new();
+      URL.get_or_init(|| {
+         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .inspect_err(|err| log::error!("commands: no local 404 listener: {err}"))
+            .ok()?;
+         let port = listener.local_addr().ok()?.port();
+         thread::Builder::new()
+            .name("sunbird-404".to_owned())
+            .spawn(move || {
+               // ponytail: one connection at a time, each bounded by WAIT; Discord sends
+               // these only for plugin commands and dropped messages.
+               for stream in listener.incoming().flatten() {
+                  answer(stream);
+               }
+            })
+            .inspect_err(|err| log::error!("commands: no local 404 listener: {err}"))
+            .ok()?;
+         Some(format!("http://127.0.0.1:{port}/0"))
+      })
+      .as_deref()
+   }
+
+   fn answer(mut stream: TcpStream) {
+      let _ = stream.set_read_timeout(Some(WAIT));
+      let _ = stream.set_write_timeout(Some(WAIT));
+      // Reading the whole head first keeps the close from resetting the
+      // connection before the client reads the answer.
+      let mut head = Vec::new();
+      let mut chunk = [0; 4096];
+      while !head.windows(4).any(|end| end == b"\r\n\r\n") && head.len() < MAX_HEAD {
+         match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(read) => head.extend_from_slice(&chunk[..read]),
+         }
+      }
+      drop(head);
+      let _ = stream.write_all(ANSWER);
+      let _ = stream.shutdown(std::net::Shutdown::Write);
+      // Waits for the client to close, so the close never resets the answer.
+      let _ = stream.read(&mut chunk);
+   }
 }
 
 /// Whether `method path` sends or edits a message, which Discord sends one

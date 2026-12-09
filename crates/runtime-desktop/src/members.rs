@@ -547,6 +547,12 @@ unsafe extern "C" fn dm_child_detour(
    row
 }
 
+/// The box member rows built from nodes give each icon, in px, as the DM row's
+/// GPUI pieces do. The header's 24 px box drew a full-height glyph 18 px tall
+/// next to a 12 px name on 100825; this one draws it level with the name and
+/// Discord's own badges.
+const ICON_SIZE: f32 = gpui::icon_px(gpui::NAME_PIECE_PX);
+
 /// The member row spaces its children 4 px apart and the DM row's name box
 /// does not, so DM decorations add that space themselves.
 const DM_LEAD: f32 = 4.0;
@@ -682,7 +688,7 @@ unsafe extern "C" fn add_name_detour<const SITE: usize>(
       return row;
    }
    match std::panic::catch_unwind(|| MEMBERS.lookup(user_id)) {
-      Ok(Some(drawn)) => crate::headers::append_to_node(row, drawn),
+      Ok(Some(drawn)) => crate::headers::append_to_node(row, drawn, ICON_SIZE),
       _ => row,
    }
 }
@@ -964,6 +970,7 @@ mod arm64 {
                   .flat_map(|item| item.icons)
                   .map(|icon| (icon.path(), icon.color))
                   .collect(),
+               super::ICON_SIZE,
             )
          },
          _ => row,

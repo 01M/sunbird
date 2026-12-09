@@ -32,6 +32,7 @@ use sunbird::plugin::{
       subscribe,
    },
    host::{
+      current_user,
       defer,
       running_on,
    },
@@ -88,7 +89,7 @@ struct Options {
    #[setting(
       key = "show_button",
       title = "Chat bar button",
-      description = "Show the Always super button in the chat bar",
+      description = "Show the Always super button in the chat bar (Nitro accounts only)",
       default = true
    )]
    show_button: bool,
@@ -213,10 +214,36 @@ fn set(on: bool) {
 }
 
 fn learn_nitro(user: &Value) {
-   NITRO.set(Some(
-      user.get("premium_type").and_then(|kind| kind.unsigned()).unwrap_or(0) > 0,
-   ));
+   let nitro = user.get("premium_type").and_then(|kind| kind.unsigned()).unwrap_or(0) > 0;
+   NITRO.set(Some(nitro));
    sync();
+   show_button(Options::load().show_button);
+   if !nitro {
+      warn_once();
+   }
+}
+
+/// Shows the composer button when asked for and the account has Nitro, so
+/// it never offers what Discord refuses.
+fn show_button(asked: bool) {
+   let wanted = asked && NITRO.get() == Some(true);
+   let shown = BUTTON.with_borrow(Option::is_some);
+   if wanted && !shown {
+      let _ = mount_button(ON.get());
+   } else if !wanted && shown {
+      BUTTON.with_borrow_mut(|button| drop(button.take()));
+   }
+}
+
+/// Says once per account that it does nothing without Nitro: the first start
+/// without it, which is when the plugin is turned on.
+fn warn_once() {
+   let key = format!("nitro_warned_{}", current_user().unwrap_or(0));
+   if storage::get(&key).is_some() {
+      return;
+   }
+   toast("Always super needs Nitro: Discord sends super reactions only from Nitro accounts");
+   let _ = storage::set(&key, "true");
 }
 
 /// `path` with its query's `type` set to 1, which makes the reaction a super
@@ -265,12 +292,7 @@ struct AlwaysSuper;
 )]
 impl Plugin for AlwaysSuper {
    async fn init() -> Result<(), String> {
-      let options = Options::load();
-      ON.set(options.enabled);
-
-      if options.show_button {
-         mount_button(options.enabled)?;
-      }
+      ON.set(Options::load().enabled);
 
       let mode = match take(Tweak::SuperReactions.name()) {
          Ok(_) => Mode::Native(None),
@@ -349,21 +371,12 @@ impl Plugin for AlwaysSuper {
 
    async fn setting_changed(_key: OptionsKey, options: Options) {
       set(options.enabled);
-
-      let shown = BUTTON.with_borrow(|button| button.is_some());
-      if options.show_button && !shown {
-         let _ = mount_button(ON.get());
-      } else if !options.show_button && shown {
-         BUTTON.with_borrow_mut(|button| drop(button.take()));
-      }
+      show_button(options.show_button);
    }
 
    async fn ui_event(_tag: u32, event: ui_handler::Event, _place: Place) {
       if let ui_handler::Event::Press = event {
          set(!ON.get());
-         if ON.get() && NITRO.get() == Some(false) {
-            toast("Super reactions need Nitro");
-         }
       }
    }
 }

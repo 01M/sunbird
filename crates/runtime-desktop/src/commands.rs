@@ -1,14 +1,18 @@
 //! `phoenix.commands` in Discord's own `/` list. Desktop draws that list from
 //! the application command index, so plugin commands join the index as the
 //! commands of a Sunbird app, and the interaction Discord sends for one runs
-//! the plugin instead of reaching Discord.
+//! the plugin instead of reaching Discord. So does the one it sends while a
+//! parameter the plugin suggests for is typed, which the plugin answers with
+//! the list's values.
 
 use std::{
    sync::{
       Mutex,
       PoisonError,
+      mpsc,
    },
    time::{
+      Duration,
       SystemTime,
       UNIX_EPOCH,
    },
@@ -19,6 +23,7 @@ use phoenix_runtime::{
       Argument,
       Input,
       InteractionOption,
+      OptionValue,
       Parameter,
    },
    discord::{
@@ -179,19 +184,22 @@ struct Command<'a> {
 #[derive(Serialize)]
 struct CommandOption<'a> {
    #[serde(rename = "type")]
-   kind:        u8,
-   name:        &'a str,
-   description: &'a str,
-   required:    bool,
+   kind:         u8,
+   name:         &'a str,
+   description:  &'a str,
+   required:     bool,
+   #[serde(skip_serializing_if = "std::ops::Not::not")]
+   autocomplete: bool,
 }
 
 impl<'a> From<&'a Parameter> for CommandOption<'a> {
    fn from(parameter: &'a Parameter) -> Self {
       Self {
-         kind:        parameter.kind.discord_type(),
-         name:        &parameter.name,
-         description: &parameter.description,
-         required:    parameter.required,
+         kind:         parameter.kind.discord_type(),
+         name:         &parameter.name,
+         description:  &parameter.description,
+         required:     parameter.required,
+         autocomplete: parameter.suggested,
       }
    }
 }
@@ -243,8 +251,20 @@ fn with_entries(body: Vec<u8>, entries: &[Entry]) -> Vec<u8> {
    serde_json::to_vec(&index).unwrap_or(body)
 }
 
+/// An interaction's `type` for a command picked from the list.
+const RUN: u8 = 2;
+/// An interaction's `type` while a parameter with suggestions is typed.
+const AUTOCOMPLETE: u8 = 4;
+/// How long the client waits on suggestions before it gets an empty list,
+/// a little over what the plugin is given.
+const SUGGEST_WAIT: Duration = Duration::from_secs(3);
+/// Discord's limit on a choice's name and value.
+const MAX_CHOICE: usize = 100;
+
 #[derive(Deserialize)]
 struct Interaction {
+   #[serde(rename = "type")]
+   kind:           u8,
    application_id: String,
    channel_id:     String,
    nonce:          Option<String>,
@@ -265,24 +285,53 @@ struct Answered<'a> {
    nonce: &'a str,
 }
 
+/// One row of the suggestions list.
+#[derive(Serialize)]
+struct Choice {
+   name:  String,
+   value: String,
+}
+
+/// What Discord would hear from an app that answered an autocomplete.
+#[derive(Serialize)]
+struct Suggested<'a> {
+   nonce:   &'a str,
+   choices: Vec<Choice>,
+}
+
 /// What the client hears once Discord has the interaction's 204.
 pub struct Answer {
    nonce:   Option<String>,
    channel: String,
+   /// The plugin's suggestions, for an autocomplete interaction.
+   choices: Option<mpsc::Receiver<Vec<Choice>>>,
 }
 
 impl Answer {
    /// Tells the client the app took the interaction, and removes its pending
    /// row: Phoenix keys that row by the nonce and keeps it after
    /// `INTERACTION_SUCCESS`, "thinking" until the app's message arrives, and a
-   /// plugin command answers with none. The removal goes to Phoenix alone,
-   /// ahead of the events, so plugins never see a deleted message.
+   /// plugin command answers with none. The removal goes to Phoenix alone, so
+   /// plugins never see a deleted message.
    pub fn deliver(self) {
       const DISCORD_EPOCH_MS: u128 = 1_420_070_400_000;
 
       let Some(nonce) = self.nonce else {
          return;
       };
+      if let Some(choices) = self.choices {
+         // The plugin may still be working, and this runs on Discord's
+         // transport.
+         std::thread::spawn(move || {
+            let choices = choices.recv_timeout(SUGGEST_WAIT).unwrap_or_default();
+            let suggested = Suggested {
+               nonce: &nonce,
+               choices,
+            };
+            gateway_send::inject("APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE", &suggested);
+         });
+         return;
+      }
       if !phoenix_runtime::local::delete(&self.channel, &nonce) {
          log::warn!("commands: no MESSAGE_DELETE handler, the pending command stays");
       }
@@ -309,21 +358,72 @@ pub fn intercept(method: &str, path: &str, body: &[u8]) -> Option<Answer> {
    if interaction.application_id.parse::<u64>() != Ok(APP_ID) {
       return None;
    }
-   let picked = interaction
-      .data
+   let choices = match interaction.kind {
+      RUN => {
+         run(interaction.data, interaction.channel_id.clone());
+         None
+      },
+      AUTOCOMPLETE => Some(suggest(interaction.data, interaction.channel_id.clone())),
+      _ => return None,
+   };
+   Some(Answer {
+      nonce: interaction.nonce,
+      channel: interaction.channel_id,
+      choices,
+   })
+}
+
+fn run(data: InteractionData, channel: String) {
+   let picked = data
       .options
       .into_iter()
       .map(Argument::from)
       .collect::<Vec<_>>();
-   let name = interaction.data.name;
-   let channel = interaction.channel_id.clone();
    std::thread::spawn(move || {
-      js::commands::run_and_send(&name, Input::Picked(picked), &channel);
+      js::commands::run_and_send(&data.name, Input::Picked(picked), &channel);
    });
-   Some(Answer {
-      nonce:   interaction.nonce,
-      channel: interaction.channel_id,
-   })
+}
+
+/// Asks the plugin for values of the parameter being typed, off Discord's
+/// transport, and hands them over once it answers.
+fn suggest(data: InteractionData, channel: String) -> mpsc::Receiver<Vec<Choice>> {
+   let (tx, rx) = mpsc::sync_channel(1);
+   let (focused, others) = data
+      .options
+      .into_iter()
+      .partition::<Vec<_>, _>(|option| option.focused);
+   let Some(focused) = focused.into_iter().next() else {
+      let _ = tx.send(Vec::new());
+      return rx;
+   };
+   let typed = match focused.value {
+      OptionValue::Text(text) => text,
+      OptionValue::Integer(number) => number.to_string(),
+      OptionValue::Number(number) => number.to_string(),
+      OptionValue::Boolean(flag) => flag.to_string(),
+   };
+   let others = others.into_iter().map(Argument::from).collect();
+   std::thread::spawn(move || {
+      let suggestions = phoenix_runtime::wasm::commands::suggest(
+         &data.name,
+         &focused.name,
+         typed,
+         others,
+         channel.parse().ok(),
+      )
+      .unwrap_or_default();
+      let choices = suggestions
+         .into_iter()
+         .map(|suggestion| {
+            Choice {
+               name:  suggestion.label.chars().take(MAX_CHOICE).collect(),
+               value: suggestion.value.chars().take(MAX_CHOICE).collect(),
+            }
+         })
+         .collect();
+      let _ = tx.send(choices);
+   });
+   rx
 }
 
 #[cfg(test)]
@@ -354,6 +454,7 @@ mod tests {
             description: "The GIF's name".to_owned(),
             kind:        ParameterKind::Integer,
             required:    true,
+            suggested:   false,
          }]),
       ];
       let index: serde_json::Value = serde_json::from_slice(&with_entries(body, &entries)).unwrap();
@@ -372,6 +473,38 @@ mod tests {
             {"type": 4, "name": "name", "description": "The GIF's name", "required": true},
          ])
       );
+   }
+
+   #[test]
+   fn suggested_parameters_list_as_autocomplete() {
+      let body = br#"{"applications":[],"application_commands":[]}"#.to_vec();
+      let entries = [entry("namedgif", vec![Parameter {
+         name:        "name".to_owned(),
+         description: "The GIF's name".to_owned(),
+         kind:        ParameterKind::Text,
+         required:    true,
+         suggested:   true,
+      }])];
+      let index: serde_json::Value = serde_json::from_slice(&with_entries(body, &entries)).unwrap();
+      assert_eq!(
+         index["application_commands"][0]["options"][0]["autocomplete"],
+         true
+      );
+   }
+
+   #[test]
+   fn autocomplete_with_nothing_focused_answers_empty() {
+      let body = r#"{"type":4,"application_id":"4194303","channel_id":"5","nonce":"9","data":{
+         "name":"namedgif","options":[{"type":3,"name":"name","value":"da"}]}}"#;
+      let answer = intercept("POST", "/interactions", body.as_bytes()).unwrap();
+      let choices = answer.choices.unwrap().recv().unwrap();
+      assert!(choices.is_empty());
+   }
+
+   #[test]
+   fn unknown_interaction_types_pass() {
+      let body = r#"{"type":5,"application_id":"4194303","channel_id":"5","data":{"name":"gif"}}"#;
+      assert!(intercept("POST", "/interactions", body.as_bytes()).is_none());
    }
 
    #[test]

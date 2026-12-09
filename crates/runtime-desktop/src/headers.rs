@@ -501,11 +501,13 @@ fn drawn(symbols: &Symbols, site: usize, frame: *const u8) -> Vec<RenderedAccess
    drawn_for_message(message_id)
 }
 
+/// Appends `icons` to `node`, each in a `size` px box.
 fn append_icons(
    mut node: *mut c_void,
    svg_new: SvgNewFn,
    push_svg: PushSvgFn,
    svg_color: usize,
+   size: f32,
    icons: Vec<(&'static str, Option<u32>)>,
 ) -> *mut c_void {
    for (path, color) in icons {
@@ -515,7 +517,7 @@ fn append_icons(
       // into its own string, and `push_svg` moves the leaf into the node and
       // returns the node's handle, which may be a fresh clone.
       unsafe {
-         svg_new(leaf, path.as_ptr(), path.len(), ICON_SIZE);
+         svg_new(leaf, path.as_ptr(), path.len(), size);
          if let Some(argb) = color {
             leaf.add(svg_color).cast::<u32>().write_unaligned(1);
             leaf
@@ -590,24 +592,30 @@ unsafe extern "C" fn name_detour<const SITE: usize>(
    let Ok(drawn) = std::panic::catch_unwind(|| drawn(symbols, SITE, frame)) else {
       return node;
    };
-   append_drawn(symbols, node, drawn)
+   append_drawn(symbols, node, drawn, ICON_SIZE)
 }
 
-/// Appends `drawn` to `node` as the member list's name builder hook does, or
-/// leaves it as it is before the header hooks are in.
+/// Appends `drawn` to `node` as the member list's name builder hook does, its
+/// icons in `icon_size` px boxes, or leaves it as it is before the header
+/// hooks are in.
 #[cfg(x86_desktop)]
-pub fn append_to_node(node: *mut c_void, drawn: Vec<RenderedAccessory>) -> *mut c_void {
-   SYMBOLS
-      .get()
-      .map_or(node, |symbols| append_drawn(symbols, node, drawn))
+pub fn append_to_node(
+   node: *mut c_void,
+   drawn: Vec<RenderedAccessory>,
+   icon_size: f32,
+) -> *mut c_void {
+   SYMBOLS.get().map_or(node, |symbols| {
+      append_drawn(symbols, node, drawn, icon_size)
+   })
 }
 
-/// Appends the decorations' icons to `node`, or their text where they drew
-/// none, and returns the node's handle.
+/// Appends the decorations' icons to `node` in `icon_size` px boxes, or their
+/// text where they drew none, and returns the node's handle.
 fn append_drawn(
    symbols: &Symbols,
    mut node: *mut c_void,
    drawn: Vec<RenderedAccessory>,
+   icon_size: f32,
 ) -> *mut c_void {
    // The name keeps its own gap, so only text right after other text needs one.
    // SVG leaves keep none, so icons right after any text get a space first.
@@ -641,6 +649,7 @@ fn append_drawn(
                symbols.svg_new,
                symbols.push_svg,
                symbols.svg_color,
+               icon_size,
                item
                   .icons
                   .into_iter()
@@ -673,6 +682,7 @@ pub mod arm64 {
 
    use super::{
       ChildNodeFn,
+      ICON_SIZE,
       LEAF_WORDS,
       PushSvgFn,
       SvgNewFn,
@@ -854,11 +864,12 @@ pub mod arm64 {
       ret
    }
 
-   /// Appends `icons` to `node` as the member list's name add hook does, or
-   /// leaves it as it is before the header hooks are in.
+   /// Appends `icons` to `node` in `size` px boxes as the member list's name
+   /// add hook does, or leaves it as it is before the header hooks are in.
    pub fn append_icons_to(
       node: *mut c_void,
       icons: Vec<(&'static str, Option<u32>)>,
+      size: f32,
    ) -> *mut c_void {
       SYMBOLS.get().map_or(node, |symbols| {
          append_icons(
@@ -866,6 +877,7 @@ pub mod arm64 {
             symbols.svg_new,
             symbols.push_svg,
             symbols.svg_color,
+            size,
             icons,
          )
       })
@@ -894,6 +906,7 @@ pub mod arm64 {
          symbols.svg_new,
          symbols.push_svg,
          symbols.svg_color,
+         ICON_SIZE,
          icons,
       )
    }

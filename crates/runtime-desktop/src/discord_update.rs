@@ -126,6 +126,16 @@ impl Distro {
          switch,
       }
    }
+
+   /// `pin` staged in the launcher's `manual` slot, which installs it even
+   /// over a newer Discord.
+   #[must_use]
+   pub fn replacing(pin: discord_pins::Pin) -> Self {
+      Self {
+         manual: true,
+         ..Self::pinned(pin, None)
+      }
+   }
 }
 
 /// A selectable Discord build pulled from live manifests or

@@ -78,9 +78,28 @@ static POLL_NEXT: [OnceLock<PollNextFn>; 2] = [OnceLock::new(), OnceLock::new()]
 // a frame queued while no socket is open must not land on the next one's
 // handshake
 const FRAME_TTL: Duration = Duration::from_secs(10);
+// heartbeat acks wake each gateway stream about every 41 s, so one quiet for
+// longer is closed
+const STREAM_IDLE: Duration = Duration::from_secs(120);
 
-static FRAMES: Mutex<VecDeque<(Instant, String)>> = Mutex::new(VecDeque::new());
-static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+/// A frame for each stream open when it was queued. Desktop opens a gateway
+/// per signed-in account, and nothing here tells which account a frame is
+/// for, so every one gets it, and the others ignore a nonce they never sent.
+struct Frame {
+   at:      Instant,
+   text:    String,
+   streams: Vec<usize>,
+}
+
+/// A gateway stream by address, and its last poll's waker.
+struct Stream {
+   at:     usize,
+   polled: Instant,
+   waker:  Waker,
+}
+
+static FRAMES: Mutex<VecDeque<Frame>> = Mutex::new(VecDeque::new());
+static STREAMS: Mutex<Vec<Stream>> = Mutex::new(Vec::new());
 
 #[derive(Serialize)]
 struct Dispatch<'a, T> {
@@ -194,8 +213,8 @@ fn install_recv(image: &Image<'static>, located: Found<GatewayRecv>, can_alloc: 
    }
 }
 
-/// Hands the gateway a dispatch frame for `event` as if Discord sent it. It
-/// carries no sequence number, so heartbeats and resumes keep Discord's.
+/// Hands each open gateway a dispatch frame for `event` as if Discord sent it.
+/// It carries no sequence number, so heartbeats and resumes keep Discord's.
 pub fn inject(event: &str, data: &impl Serialize) {
    if POLL_NEXT[0].get().is_none() {
       log::warn!("gateway receive: not hooked, {event} dropped");
@@ -211,12 +230,27 @@ pub fn inject(event: &str, data: &impl Serialize) {
       return;
    };
 
+   let open = {
+      let mut streams = STREAMS.lock().unwrap_or_else(PoisonError::into_inner);
+      streams.retain(|stream| stream.polled.elapsed() < STREAM_IDLE);
+      streams
+         .iter()
+         .map(|stream| (stream.at, stream.waker.clone()))
+         .collect::<Vec<_>>()
+   };
+   if open.is_empty() {
+      log::warn!("gateway receive: no gateway open, {event} dropped");
+      return;
+   }
    FRAMES
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
-      .push_back((Instant::now(), frame));
-   let waker = WAKER.lock().unwrap_or_else(PoisonError::into_inner).clone();
-   if let Some(waker) = waker {
+      .push_back(Frame {
+         at:      Instant::now(),
+         text:    frame,
+         streams: open.iter().map(|(at, _)| *at).collect(),
+      });
+   for (_, waker) in open {
       waker.wake();
    }
 }
@@ -233,18 +267,33 @@ unsafe extern "C" fn poll_next_detour<const STREAM: usize>(
    let injected = panic::catch_unwind(AssertUnwindSafe(|| {
       // SAFETY: cx is the poll's &mut Context, whose first word is its &Waker.
       let waker = unsafe { &**cx.cast::<*const Waker>() };
-      let mut saved = WAKER.lock().unwrap_or_else(PoisonError::into_inner);
-      if !saved.as_ref().is_some_and(|known| known.will_wake(waker)) {
-         *saved = Some(waker.clone());
+      let at = this.addr();
+      let mut streams = STREAMS.lock().unwrap_or_else(PoisonError::into_inner);
+      if let Some(stream) = streams.iter_mut().find(|stream| stream.at == at) {
+         stream.polled = Instant::now();
+         if !stream.waker.will_wake(waker) {
+            stream.waker.clone_from(waker);
+         }
+      } else {
+         streams.retain(|stream| stream.polled.elapsed() < STREAM_IDLE);
+         streams.push(Stream {
+            at,
+            polled: Instant::now(),
+            waker: waker.clone(),
+         });
       }
-      drop(saved);
+      drop(streams);
 
       let frame = {
          let mut frames = FRAMES.lock().unwrap_or_else(PoisonError::into_inner);
-         frames.retain(|(at, _)| at.elapsed() < FRAME_TTL);
-         frames.pop_front()
+         frames.retain(|frame| frame.at.elapsed() < FRAME_TTL && !frame.streams.is_empty());
+         frames.iter_mut().find_map(|frame| {
+            let index = frame.streams.iter().position(|&stream| stream == at)?;
+            frame.streams.swap_remove(index);
+            Some(frame.text.clone())
+         })
       };
-      let Some((_, frame)) = frame else {
+      let Some(frame) = frame else {
          return false;
       };
       // SAFETY: out is the caller's Poll<Option<WsMessage>> slot, and

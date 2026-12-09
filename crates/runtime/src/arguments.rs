@@ -61,6 +61,9 @@ pub struct Parameter {
    pub description: String,
    pub kind:        ParameterKind,
    pub required:    bool,
+   /// Whether the plugin suggests values for it as it is typed, which only
+   /// desktop lists.
+   pub suggested:   bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -311,8 +314,11 @@ pub fn joined(arguments: &[Argument]) -> String {
 /// An option of an interaction Discord's client sends for a picked command.
 #[derive(Deserialize)]
 pub struct InteractionOption {
-   pub name:  String,
-   pub value: OptionValue,
+   pub name:    String,
+   pub value:   OptionValue,
+   /// Set on the one being typed, in an autocomplete interaction.
+   #[serde(default)]
+   pub focused: bool,
 }
 
 #[derive(Deserialize)]
@@ -349,6 +355,7 @@ mod tests {
          description: String::new(),
          kind,
          required,
+         suggested: false,
       }
    }
 
