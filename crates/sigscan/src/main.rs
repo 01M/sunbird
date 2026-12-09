@@ -57,9 +57,12 @@ use phoenix_sigs::{
    registry::GatewayRegistry,
 };
 
+mod volume_voice;
+
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check | strings <text> | refs <addr> [end] | dis <addr> \
-                     [count] | explain <addr> | ops <addr> [count] | source <path suffix>]";
+                     [count] | explain <addr> | ops <addr> [count] | source <path suffix> | \
+                     volume-voice-check <trial gain at 400%>]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -141,6 +144,7 @@ fn main() -> misstep::Result<()> {
          Ok(())
       },
       Some("strings") => tools.strings(args.get(2).context(USAGE)?),
+      Some("volume-voice-check") => volume_voice::check(image, args.get(2).context(USAGE)?, base),
       Some("scan") => tools.scan(&args[2..].join(" ")),
       Some("refs") => {
          tools.refs(addr(2)?, args.get(3).map(|_| addr(3)).transpose()?);

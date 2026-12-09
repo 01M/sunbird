@@ -31,7 +31,7 @@ See [EVIDENCE.md](EVIDENCE.md) for precise distinctions between historical live 
 
 ## Where to resume
 
-Native First is the sole product architecture. Reuse the archived native setter, receiver and conversion crosswalk to identify the local volume record, its save/reload path, and both sync boundaries. The archive observed stock outgoing requests and native stock readback. The final outgoing serialization and incoming reducer for audio context settings are still unproven, as is native persistence of an extended value. See [PLAN.md](PLAN.md) and the [archived native state trace](https://github.com/01M/sunbird/blob/2113f8970d9aec3e4a48608024fee520435e9332/docs/volume-booster/NATIVE_STATE_TRACE.md).
+Native First is the sole product architecture. Stock voice volume has a confirmed offline reload on 2498. Stock cross-client changes were observed outside a call and after an online restart. The final outgoing serialization and incoming reducer for audio context settings are still unproven, as is native persistence of an extended value. See [PLAN.md](PLAN.md) and the [archived native state trace](https://github.com/01M/sunbird/blob/2113f8970d9aec3e4a48608024fee520435e9332/docs/volume-booster/NATIVE_STATE_TRACE.md).
 
 The results below describe the Hybrid experiment retained at `fc34728d`. Its existing procedure remains available in [INTEGRATION_TEST.md](INTEGRATION_TEST.md).
 
@@ -51,11 +51,56 @@ The results below describe the Hybrid experiment retained at `fc34728d`. Its exi
 - Read-only inspection of one on-disk `cache.sqlite` found nonempty
   `prefs` and `user_settings_proto` tables, each with a text key and a blob
   value. The inspection used the immutable database image, excluded pending
-  WAL changes and read no row keys or blobs. This identifies candidate
-  containers. It does not show that the user-volume map is written locally
-  or restored before a server refresh. The next discriminator is native
-  readback after restarting without a network connection, compared with
-  readback immediately after a stock slider change.
+  WAL changes and read no row keys or blobs. These remain candidate tables.
+- Operator-run Windows 2498 test using the archived read-only getter DLL.
+  After moving a participant's stock slider to 50%, the getter returned
+  `14.3587293624878` both before shutdown and after a full restart with
+  internet disconnected. This confirms recovery of that stock value from
+  local state in the tested setup. The backing table, persistence above 200%
+  and reconciliation after reconnect were not established. The run did not
+  include a final getter readback of the participant's original setting.
+- In the cross-client stock test, the primary client's getter remained at
+  `14.3587293624878` (50%) after internet access returned. The operator
+  saw 50% on the second client. Changing that client to 200% outside a
+  call was reflected on the primary client as `199.526229858398`.
+  While in a call, the operator changed the second client back to 50% and
+  reported that the primary client's slider stayed at 200% until a manual
+  online restart, when it displayed 50%. The manually launched client lacked
+  the getter listener, so that last result is an operator UI observation.
+  Update timing and audio application during the call were not measured.
+
+## Native First extended voice path on 2498
+
+The following locations were checked in the pinned Windows executable.
+They describe separate boundaries, so widening one does not widen the
+entire path.
+
+| Boundary | Static finding |
+| --- | --- |
+| Native write | The setter caps raw volume at 200 at `afb55d2`, then runs its snap logic before capturing the value for the native writer at `afb5660`. |
+| Audio receiver | The candidate receiver caps raw volume at 200 at `d9bcfeb` before updating its keyed state and constructing a downstream task. Its connection to the conversion wrapper remains unverified. |
+| Audio conversion | The call at `cfb8268` uses `5f6ac5`, which caps raw volume at 200 and divides by 100. Its result flows to `d0f2140`, which writes a tag-11 participant command with that gain at record offset `0x20`. |
+| Apply and reapply | The tag-11 consumer reads that gain field and clamps to 2.0 at `cda71b5`. The separate reapply branch also clamps to 2.0 at `cda8dfe`. Both call `fc47640`, which stores the nonnegative gain and applies the native multiplier. |
+
+The raw-200 and gain-2.0 literals have 164 and 538 code references
+respectively on this executable. Any extended prototype must target the
+specific voice instructions and keep the stock conversion and snap behavior.
+No native above-stock write, persistence round-trip or playback test was run.
+First qualify an isolated extended native value end to end. A connected
+extended test still needs the actual outgoing serialization boundary and
+incoming merge behavior for that value.
+
+The offline `sigscan <Discord.exe> volume-voice-check 3.9905245` check passed
+against the pinned 2498 image. It validated the existing menu callback and
+readback sites, the raw-to-gain call that builds the native participant
+command, and the apply and reapply sites. The candidate mapping reserves
+raw values up through 200 for stock readback. Every whole-percent step from
+201 to 400 produces a distinct raw value above that range and round-trips
+to its original percentage. At the example maximum, 400% maps to raw
+399.05246 and back to 400%. The archive's raw/100 conversion would produce
+about 3.99052 if the intervening caps were widened for this voice path.
+This is an isolated calculation with a trial maximum, not a live state or
+playback result.
 
 ## 2026-12-10: opt-in combined integration candidate
 

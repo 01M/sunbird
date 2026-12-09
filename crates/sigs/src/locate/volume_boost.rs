@@ -141,6 +141,36 @@ pub fn locate_forward_capture_2498(image: &Image<'_>, ui: VolumeBoost) -> Found<
    Ok(site)
 }
 
+/// Locate the call that converts a participant's raw volume into the gain
+/// carried by the native tag-11 command. Other callers share the converter.
+pub fn locate_voice_gain_conversion_2498(image: &Image<'_>) -> Found<usize> {
+   const WRAPPER: Pattern = Pattern::new(
+      "56 57 53 48 83 EC 20 0F 28 C3 4C 89 C6 48 89 D7 48 8B 59 70 48 83 C3 10 E8 ?? ?? ?? ?? 48 89 D9 48 89 FA 49 89 F0 0F 28 D8 48 83 C4 20 5B 5F 5E E9 ?? ?? ?? ??"
+   );
+   const CONVERTER: Pattern = Pattern::new(
+      "66 0F 7E C0 25 FF FF FF 7F 3D FF FF 7F 7F 7E 09 F3 0F 10 05 ?? ?? ?? ?? C3 0F 57 C9 F3 0F 5F C8 F3 0F 10 05 ?? ?? ?? ?? F3 0F 5D C1 F3 0F 5E 05 ?? ?? ?? ?? C3"
+   );
+   const COMMAND: Pattern = Pattern::new(
+      "48 C7 44 24 30 0B 00 00 00 4C 89 74 24 38 4C 89 7C 24 40 48 89 7C 24 48 F3 0F 11 74 24 50"
+   );
+   if !matches!(image.format, Format::Pe) || image.pointer_width != 8 {
+      return Err("volume conversion: requires PE64".into());
+   }
+   let sites: Vec<_> = image.scan(WRAPPER).into_iter().filter_map(|wrapper| {
+      let site = wrapper.checked_add(24)?;
+      let converter = call(image, site)?;
+      if CONVERTER.find_in(image.read(converter, 53)?).as_slice() != [0] {
+         return None;
+      }
+      for (offset, expected) in [(20, 1.0_f32), (36, 200.0), (48, 100.0)] {
+         let constant = relative(image, converter.checked_add(offset)?)?;
+         if image.read(constant, 4)? != expected.to_le_bytes() { return None; }
+      }
+      let setter = relative(image, wrapper.checked_add(49)?)?;
+      (COMMAND.find_in(entry(image, setter)?).len() == 1).then_some(site)
+   }).collect();
+   crate::one("native voice gain conversion", &sites)
+}
 
 const PARTICIPANT_CAP: Pattern = Pattern::new(
    "66 0F EF C0 F3 0F 5F C6 F3 0F 10 35 ?? ?? ?? ?? F3 0F 5D F0 F3 0F 11 B6 44 FE FF FF 48 83 BE C0 FE FF FF 00"
