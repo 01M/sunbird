@@ -304,6 +304,13 @@ pub fn object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
       "hooks",
       Function::new(ctx.clone(), |ctx: Ctx<'js>| json(&ctx, &observe::list()))?,
    )?;
+   #[cfg(all(windows, target_arch = "x86_64"))]
+   native.set(
+      "volumeIntegration",
+      Function::new(ctx.clone(), |action: String, participant: Opt<String>| {
+         crate::volume_integration::control(action, participant.0)
+      })?,
+   )?;
    Ok(native)
 }
 

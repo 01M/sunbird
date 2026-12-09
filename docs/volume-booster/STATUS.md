@@ -37,3 +37,7 @@ The next functional milestone is **local voice amplification through a supported
 Once available, the milestone is complete only when the operator can hear an increase for one selected participant and confirm that stock volume, other participants and mute are unaffected. Then connect the native slider and qualify the complete behavior against [PLAN.md](PLAN.md).
 
 The operator will build and perform live Windows verification. Do not report a passed live test without its result. Do not repeat historical diagnostics merely to complete old task numbers. No new build, test, or client run was performed for this documentation handoff.
+
+## 2026-12-10: opt-in combined integration candidate
+
+The Windows x86-64 experimental loader has a combined trial using archived UI and 2498 scoped gain call sites. It is inactive in normal builds; the standalone plugin stays disabled. Stock validation requires two distinct matching slider-to-participant observations before the explicit extended-menu trial can be enabled. The archived forward path is capped to stock raw values; the selected request is local, and only a fresh matching scoped participant update may receive extra gain. No stream test, account switches, reconnect, or persistence. This is a bounded operator-controlled trial, not a released plugin or complete same-value reapplication/lifecycle solution. No Windows build or live result yet. See [INTEGRATION_TEST.md](INTEGRATION_TEST.md).

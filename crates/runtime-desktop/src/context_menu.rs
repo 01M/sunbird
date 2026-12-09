@@ -880,6 +880,12 @@ unsafe extern "C" fn target_detour<const KIND: usize>(
    };
    let held = BUILDING.replace((active(target.kind()) > 0).then_some((rows_slot, target)));
    // SAFETY: forwards all arguments verbatim to the original builder.
+   #[cfg(all(windows, target_arch = "x86_64"))]
+   let out = crate::volume_integration::with_menu_user((KIND == 0).then_some(id), || {
+      // SAFETY: forward all arguments to the same original builder.
+      unsafe { build(sret, id, a2, a3, s0, s1, s2, s3) }
+   });
+   #[cfg(not(all(windows, target_arch = "x86_64")))]
    let out = unsafe { build(sret, id, a2, a3, s0, s1, s2, s3) };
    BUILDING.set(held);
    out
