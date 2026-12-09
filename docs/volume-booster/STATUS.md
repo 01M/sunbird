@@ -1,7 +1,7 @@
 # VolumeBooster status
 
 Updated 2026-12-09. Upstream main 14bc5ea (Sunbird 0.8.0) integrated at 0ca4afe. Stock baseline verified offline at 1d46d909. Live runtime verification remains pending.
-Last accepted task: [VB-N26-03](https://github.com/01M/sunbird/blob/bfd9ae4e03660f949450dfb93763dac582f3fac0/docs/volume-booster/TASK.md) (reviewed 472c0a6, not independently rerun). [VB-W02](TASK.md) is in REVIEW.
+Last accepted task: [VB-W02](TASK.md) (report 9bb5a3ef, accepted after report and diff review; not independently rerun). Next: diagnostic readiness for getter v4 when operator is ready.
 Windows x86-64 only. Native First; no production architecture selected.
 
 ## Baseline

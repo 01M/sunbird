@@ -1,6 +1,6 @@
 # VB-W02: Restore the Windows laboratory baseline on Sunbird 0.8.0
 
-State: REVIEW. Planning base: bfd9ae4 (upstream 14bc5ea integrated at 0ca4afe).
+State: ACCEPTED. Planning base: bfd9ae4 (upstream 14bc5ea integrated at 0ca4afe).
 Read root and research AGENTS.md, STATUS.md, and relevant gates in
 IMPLEMENTATION_PLAN.md. Prior accepted [VB-N26-03 and getter v4 handoff](https://github.com/01M/sunbird/blob/bfd9ae4e03660f949450dfb93763dac582f3fac0/docs/volume-booster/TASK.md).
 The operator expects to be available for a separate voice test soon.
@@ -92,3 +92,17 @@ The current stock baseline is verified offline. Getter v4 is syntax-checked
 and source-reviewed, with live readiness pending a proven diagnostic DLL
 and the operator prerequisites. No client launch, attach, diagnostic build,
 getter execution or subsequent task. N2 open, N3 blocked.
+
+## Planning acceptance
+
+Accepted after reviewing the published report at 9bb5a3ef and its diff from
+1d46d909. Only TASK and STATUS changed. Windows execution is Codex-reported,
+not independently rerun. Stock baseline restoration meets VB-W02's scope;
+no dependency fetch or source repair was needed. Getter v4 syntax and
+restoration design are reviewed, not live-validated. The old shadow DLL
+remains unverified and is not approved for reuse. Do not repeat the stock
+build without a source or environment change. Next, when the operator is
+ready for the trial, establish a reproducible compatible diagnostic build
+and isolated test environment in a separately scoped preparation step.
+No launch or extended-value test is authorized by this acceptance.
+N2 remains open; N3 remains blocked.
