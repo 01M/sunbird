@@ -38,12 +38,13 @@ static SLIDER_CALLS: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Copy)]
 struct Pending {
+   participant: u64,
    selection: NativeSelection,
    at: Instant,
 }
 impl Pending {
-   fn matches(self, gain: f32, now: Instant) -> bool {
-      now.saturating_duration_since(self.at) <= EVENT_WINDOW
+   fn matches(self, participant: u64, gain: f32, now: Instant) -> bool {
+      self.participant == participant && now.saturating_duration_since(self.at) <= EVENT_WINDOW
          && gain.is_finite() && gain > 0.0
          && (gain - self.selection.stock_raw() / 100.0).abs() <= 0.00005
    }
@@ -94,8 +95,8 @@ impl Trial {
       self.active = false;
       self.pending = None;
    }
-   fn take_selection(&mut self, gain: f32, now: Instant) -> Option<NativeSelection> {
-      let pending = self.pending.filter(|pending| pending.matches(gain, now))?;
+   fn take_selection(&mut self, participant: u64, gain: f32, now: Instant) -> Option<NativeSelection> {
+      let pending = self.pending.filter(|pending| pending.matches(participant, gain, now))?;
       self.pending = None;
       Some(pending.selection)
    }
@@ -188,8 +189,8 @@ pub fn install(image: &Image<'static>) {
    let Ok(ui) = locate::locate(image) else {
       return log::warn!("volume integration: archived UI locator unavailable");
    };
-   let Ok(forward) = locate::locate_forward_trace(image) else {
-      return log::warn!("volume integration: archived forward locator unavailable");
+   let Ok(forward) = locate::locate_forward_capture_2498(image, ui) else {
+      return log::warn!("volume integration: archived forward participant capture unavailable");
    };
    let Ok(scope) = locate::locate_scope_evidence_2498(image) else {
       return log::warn!("volume integration: archived 2498 scope locator unavailable");
@@ -207,8 +208,14 @@ pub fn install(image: &Image<'static>) {
    // SAFETY: the archived wrapper takes and returns one f32.
    let Some(orig) = (unsafe { crate::hook_call::<Inverse>(image, ui.inverse_call, inverse as *const () as usize, "volume trial inverse") }) else { return };
    let _ = INVERSE.set(orig);
-   // SAFETY: the archived wrapper takes and returns one f32.
-   let Some(orig) = (unsafe { crate::hook_call::<Forward>(image, forward, forward_value as *const () as usize, "volume trial forward") }) else { return };
+   // SAFETY: the validated caller keeps the live capture in RDI. The wrapper
+   // takes one f32, so RDX is available for the detour's second argument.
+   let Some(orig): Option<Forward> = (unsafe {
+      crate::typed(
+         image.hook_call(forward, &[0x48, 0x89, 0xfa], forward_value as *const () as usize),
+         "volume trial forward",
+      )
+   }) else { return };
    let _ = FORWARD.set(orig);
    // SAFETY: forward the validated constructor's unchanged ABI.
    let Some(orig) = (unsafe { crate::hook_call::<Slider>(image, ui.slider_call, slider as *const () as usize, "volume trial slider") }) else { return };
@@ -255,7 +262,7 @@ extern "C" fn slider(out: *mut u8, min: f32, max: f32, value: f32) -> *mut u8 {
    unsafe { SLIDER.wait()(out, min, ceiling, value) }
 }
 
-extern "C" fn forward_value(value: f32) -> f32 {
+extern "C" fn forward_value(value: f32, capture: usize) -> f32 {
    // SAFETY: forward the original UI coordinate to the native conversion.
    let raw = unsafe { FORWARD.wait()(value) };
    if !READY.load(Ordering::Acquire) { return raw; }
@@ -263,12 +270,12 @@ extern "C" fn forward_value(value: f32) -> f32 {
    let now = Instant::now();
    if let Ok(mut state) = TRIAL.lock() {
       if let Some(s) = state.as_mut() {
-         if s.live(now) {
+         if s.live(now) && voice_participant(capture) == Some(s.target) {
             s.forward_calls = s.forward_calls.saturating_add(1);
             s.record(format!("forward: slider={value:.1}% native_raw={raw:.4}"));
             s.pending = selection
                .filter(|v| v.extended().is_none() || s.active)
-               .map(|selection| Pending { selection, at: now });
+               .map(|selection| Pending { participant: s.target, selection, at: now });
          }
       }
    }
@@ -295,6 +302,11 @@ fn read(addr: usize, len: usize) -> Option<Vec<u8>> {
 }
 fn word(bytes: &[u8], offset: usize) -> Option<usize> {
    Some(usize::from_le_bytes(bytes.get(offset..offset + 8)?.try_into().ok()?))
+}
+fn voice_participant(capture: usize) -> Option<u64> {
+   let fields = read(capture.checked_add(0x38)?, 9)?;
+   if fields[8] != 0 { return None; }
+   word(&fields, 0).map(|id| id as u64)
 }
 fn decode(record: usize) -> Option<(u64, f32)> {
    let data = read(record, 40)?;
@@ -447,7 +459,7 @@ fn proposed_gain(object: usize, gain: f32) -> f32 {
             if let Some(s) = state.as_mut().filter(|s| s.target == f.id) {
                let now = Instant::now();
                if s.live(now) {
-                  if let Some(selection) = s.take_selection(gain, now) {
+                  if let Some(selection) = s.take_selection(f.id, gain, now) {
                      f.selection = Some(selection);
                      if s.active {
                         if let Some(boosted) = selection.boosted_gain(gain, false) {
@@ -495,15 +507,16 @@ mod tests {
    #[test]
    fn pending_selection_matches_only_fresh_stock_endpoint() {
       let now = Instant::now();
-      let p = Pending { selection: NativeSelection::from_ui_raw(794.3282).unwrap(), at: now };
-      assert!(p.matches(1.9952623, now));
-      assert!(!p.matches(0.0, now));
-      assert!(!p.matches(0.5, now));
-      assert!(!p.matches(1.9952623, now + EVENT_WINDOW + Duration::from_millis(1)));
+      let p = Pending { participant: 1, selection: NativeSelection::from_ui_raw(794.3282).unwrap(), at: now };
+      assert!(p.matches(1, 1.9952623, now));
+      assert!(!p.matches(1, 0.0, now));
+      assert!(!p.matches(1, 0.5, now));
+      assert!(!p.matches(1, 1.9952623, now + EVENT_WINDOW + Duration::from_millis(1)));
       let mut trial = Trial::new(1, now);
       trial.pending = Some(p);
-      assert_eq!(trial.take_selection(0.5, now), None);
-      assert_eq!(trial.take_selection(1.9952623, now), Some(p.selection));
-      assert_eq!(trial.take_selection(1.9952623, now), None);
+      assert_eq!(trial.take_selection(2, 1.9952623, now), None);
+      assert_eq!(trial.take_selection(1, 0.5, now), None);
+      assert_eq!(trial.take_selection(1, 1.9952623, now), Some(p.selection));
+      assert_eq!(trial.take_selection(1, 1.9952623, now), None);
    }
 }

@@ -121,6 +121,26 @@ pub fn locate_forward_trace(image: &Image<'_>) -> Found<usize> {
     crate::one("volume boost forward trace", &sites)
 }
 
+/// Validate the callback's capture register and participant field before the
+/// runtime passes the capture to its forward conversion detour.
+pub fn locate_forward_capture_2498(image: &Image<'_>, ui: VolumeBoost) -> Found<usize> {
+   let site = locate_forward_trace(image)?;
+   let (callback, _) = image.function_bounds(site).ok_or("volume callback bounds")?;
+   let body = entry(image, callback).ok_or("volume callback body")?;
+   let capture = Pattern::new("48 89 D3 48 89 CF 49 8B 40 18");
+   let capture_use = Pattern::new("48 8B 47 38 48 89 01 66 0F 7E 71 10");
+   let (builder, _) = image.function_bounds(ui.inverse_call).ok_or("volume menu bounds")?;
+   let builder = entry(image, builder).ok_or("volume menu body")?;
+   let capture_init = Pattern::new("4D 89 28 4D 89 60 08 41 88 70 21 49 89 78 18");
+   if capture.find_in(body).len() != 1
+      || capture_use.find_in(body).len() != 1
+      || capture_init.find_in(builder).len() != 1
+   {
+      return Err("volume participant capture layout differs".into());
+   }
+   Ok(site)
+}
+
 
 const PARTICIPANT_CAP: Pattern = Pattern::new(
    "66 0F EF C0 F3 0F 5F C6 F3 0F 10 35 ?? ?? ?? ?? F3 0F 5D F0 F3 0F 11 B6 44 FE FF FF 48 83 BE C0 FE FF FF 00"
