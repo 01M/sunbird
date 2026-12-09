@@ -1,6 +1,6 @@
 # VolumeBooster status
 
-Updated 2026-12-06. Research baseline: 2d890f5; upstream main 30b2793 integrated at eb1c7b9 (post-merge stock build and targeted tests verified at ef39975).
+Updated 2026-12-09. Research baseline: 2d890f5; upstream main 14bc5ea (Sunbird 0.8.0) integrated at 0ca4afe. Merge tree verified; compilation/runtime not yet verified. Last tested stock baseline remains ef39975 (upstream 30b2793).
 Last accepted task: [VB-N26-03](TASK.md) (reviewed 472c0a6, not independently rerun). Next: pending stock getter A/B test when prerequisites are available, based on the [independent review](INDEPENDENT_REVIEW_2026-12-06.md).
 Windows x86-64 only. Native First; no production architecture selected.
 
@@ -48,6 +48,17 @@ Closed experiments: current registry/transport capability census, cache census, 
 stack, Rust metadata, incoming names and bounded static name-based series.
 No new dump or live trial without an explicit decision-changing question.
 No separate preference store, coordinator or recovery implementation.
+
+## Resume review, 2026-12-09
+
+Source review at [Sunbird 14bc5ea](https://github.com/sunbird-tools/sunbird/tree/14bc5ea86842ebb876d4422c141913c0fbb65dbe); not new executable evidence.
+
+- The Windows x64 stable package pin in [web/discord.json](https://github.com/sunbird-tools/sunbird/blob/14bc5ea86842ebb876d4422c141913c0fbb65dbe/web/discord.json) remains 2498, with unchanged package SHA-256. Still verify the installed executable separately.
+- [Native API](https://github.com/sunbird-tools/sunbird/blob/14bc5ea86842ebb876d4422c141913c0fbb65dbe/crates/runtime/src/native.rs) supports user-approved hash-pinned libraries, host-provided locator index/cache, and host-managed hook cleanup. This is a new integration candidate, not an accepted production design or proof of restoring audio state. Libraries can remain mapped; early initialization, Safe Mode, opt-out and restoration need explicit validation. Existing Held/tweak integration remains a comparison candidate.
+- [Hosted UI](https://github.com/sunbird-tools/sunbird/blob/14bc5ea86842ebb876d4422c141913c0fbb65dbe/wit/ui.wit) adds native slider controls. [Hosted slider locator](https://github.com/sunbird-tools/sunbird/blob/14bc5ea86842ebb876d4422c141913c0fbb65dbe/crates/sigs/src/locate/hosted/slider.rs) is a useful source reference for GPUI research. Creating a plugin slider does not extend an existing voice/stream slider or establish audio/state behavior.
+- [READY](https://github.com/sunbird-tools/sunbird/blob/14bc5ea86842ebb876d4422c141913c0fbb65dbe/crates/runtime-desktop/src/ready.rs) now uses a session-handler/frame-text rewrite with consistent repeated reads; texts over 2 MiB still pass without rewrite. This may improve startup handling, not establish complete settings reconciliation. Ordinary WASM event lookup still depends on the native registry. Generic HTTP hooks still have fallback paths that deliver the original request/response, so no complete containment claim.
+- External comparison: [PhoeCord #330](https://github.com/Nanda070/phoecord/pull/330) merged 2026-12-07 and adapts VolumeBooster to 2498. Its listed live results concern other UI/hooks; the [phase-2 plan at 53c207d](https://github.com/Nanda070/phoecord/blob/53c207d608df8dda3e186d042ec3c3f655686488/docs/phase-2/README.md) still places voice-call validation in 2.5.1. Do not equate implementation completeness with verified gain or sync safety. Sunbird [issue #530](https://github.com/sunbird-tools/sunbird/issues/530) had only the operator's comment at review time. No competing Sunbird plugin found in reviewed public sources.
+- Resume order: verify a current stock build once, verify the local reference fingerprint and compatible read-only test setup, then finish the existing getter A/B v4 with consenting participants. Reuse evidence rather than reopen broad static research. Native API versus Held integration is a later bounded architecture decision; no new Codex assignment or extended-value experiment authorized. N2 open, N3 blocked.
 
 ## Evidence pointers
 
