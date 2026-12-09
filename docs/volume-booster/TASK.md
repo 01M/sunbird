@@ -233,8 +233,9 @@ cleanup, account containment or audio restoration established.
 
 ## Next development task — VB-W06: standalone VolumeBooster package (offline)
 
-State: READY. Implement the minimal actual product package, not another
-diagnostic fixture. Reuse the existing SDK packaging conventions and the
+State: COMPLETE OFFLINE, pending review.
+
+Implement the minimal product package using the existing SDK conventions and the
 accepted Native First design. Windows x86-64, voice-only scope. Keep it
 unlisted, disabled by default, and explicitly not ready for active gain
 until N1/N2/N3 requirements are met. Preserve all prior evidence.
@@ -258,3 +259,63 @@ until N1/N2/N3 requirements are met. Preserve all prior evidence.
   for review. The next active audio implementation remains gated; carry
   forward missing VB-W05 cases for later qualification rather than start
   a generic Native API research cycle.
+
+### Execution handoff, 2026-12-09
+
+- TESTED: `git fetch fork experiment/volume-booster` and
+  `git merge --ff-only b2df114` both exited 0 on the clean branch. The
+  implementation is based on `b2df1149`.
+- SOURCE: `plugins/volume-booster` uses the existing Sunbird SDK 0.8.0
+  in the plugins workspace. Its sole settings row, Voice boost status,
+  describes the unavailable feature and repeats the status in a toast
+  when pressed. No gain setting, extra opt-in switch or native grant is
+  present. The host's standard plugin toggle provides opt-in.
+- TESTED: SDK packer and locked Cargo check both exited 0 on Windows
+  with the existing nightly-2026-11-20 toolchain targeting
+  `wasm32-unknown-unknown`. Commands from the repository root:
+
+```powershell
+$env:CARGO_NET_OFFLINE = 'true'
+$env:RUSTUP_AUTO_INSTALL = '0'
+$env:CARGO_TARGET_DIR = "$PWD\target-vb-w06"
+& ./target-vb-w04-pack/dev-fast/plugin-pack.exe plugins/volume-booster --out target-vb-w06/out
+Push-Location plugins
+cargo check --offline --locked --release -p volume-booster
+Pop-Location
+```
+
+- TESTED: A local Node byte inspection of the packaged component exited
+  0. It checked the component header and parsed the embedded
+  `sunbird:manifest` in the core module. Version 0.1.0, Windows x86-64
+  only, disabled by default, unlisted, voice calls and unavailable
+  wording all matched. The settings and UI interfaces, settings handler,
+  lifecycle and types were the only Sunbird interface names found.
+  The status title, key and unavailable text were present in the bytes.
+- STATIC: `target-vb-w06/out/volume-booster.wasm` is ignored and local,
+  17742 bytes, SHA-256
+  `DF01AC1AD9D8080FAA43D1B97F7D1F345917A9FE7D7CC2091A0AC12339F950B5`.
+- UNVERIFIED: Rendering and button behavior in Phoenix, host enable
+  behavior and native audio behavior. The client was neither launched
+  nor used to install the package. Clippy was unavailable on the pinned
+  nightly. No binaries were published, and VB-W04/VB-W05 were not rerun.
+
+### Requirements for active voice gain
+
+N1 still requires a supported-build locator set for the native participant
+slider and value conversion, client setter, receiver and replay path.
+Existing 2498 getter evidence covers stock values only. Keep the native
+participant UI and the received-audio path, preserving scope and mute/deafen.
+Require the full locator set before enabling the extension on a build.
+
+N2 still requires native per-participant state ownership across account
+and session changes, persistence and restart evidence, containment at all
+outbound settings paths and reconciliation of incoming stock updates with
+local values. Synthetic transport fixtures do not establish native coverage.
+N3 remains blocked until containment and rollback are established. Then
+verify native readback and effective gain together, including restoration
+on disable, restart or failure, before offering a gain setting.
+
+Carry forward VB-W05's unverified consent refusal, digest rejection, native
+call, disable/re-enable, restart, Safe Mode, uninstall and restoration for
+qualification before active functionality. Host-managed hook cleanup and
+audio restoration also require evidence when those resources exist.

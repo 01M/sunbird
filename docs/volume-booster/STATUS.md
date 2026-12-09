@@ -1,5 +1,13 @@
 # VolumeBooster status
 
+VB-W06 is complete offline and pending review. The standalone
+`plugins/volume-booster` SDK package builds as an unlisted, default-off
+Windows x86-64 voice plugin. Its status row reports that voice boost is
+unavailable. The component manifest and status strings were checked offline.
+Client rendering and activation remain unverified. N2 is open and N3 remains
+blocked. See [TASK.md](TASK.md#execution-handoff-2026-12-09) for the artifact
+and the requirements that remain before active gain.
+
 Updated 2026-12-09. Upstream main 14bc5ea (Sunbird 0.8.0) integrated at 0ca4afe. Stock baseline verified offline at 1d46d909. Bounded stock-range getter live evidence is now available; full baseline/lifecycle verification remains pending.
 Earlier accepted tasks: [VB-W02](https://github.com/01M/sunbird/blob/0de30ec7e6fa31b2beda49c2ac41eb4c0cbd2740/docs/volume-booster/TASK.md) (report 9bb5a3ef, accepted after report and diff review; not independently rerun). [VB-W03](https://github.com/01M/sunbird/blob/5800aeb7e17618c18bde344b3a0c28de4145aba5/docs/volume-booster/TASK.md) accepted after report and diff review (cd382108; not independently rerun). Getter v4 three-phase result accepted as bounded live evidence; full restoration readback not performed. Latest accepted task: VB-W04, offline scope only (c4130ff3; [acceptance](https://github.com/01M/sunbird/blob/80039472becdfd5029ea57acc95518dec3df9560/docs/volume-booster/TASK.md)). Operator reports independent review complete. VB-W05 preparation accepted; host result partial (TASK.md). Next: offline product package development; no further generic Native API trial assigned.
 Windows x86-64 only. Native First; Native API preferred for standalone delivery (design decision, not validated production architecture).
