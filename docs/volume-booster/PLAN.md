@@ -1,6 +1,6 @@
 # Product roadmap
 
-Deliver a working native VolumeBooster on current Windows Phoenix and Sunbird. Use Vencord as a behavioral reference, independently implement the product, and prefer existing client UI, audio behavior and supported integration interfaces. Historical research is evidence, not a mandatory task queue.
+Deliver a working native VolumeBooster on current Windows Phoenix and Sunbird. Use Vencord VolumeBooster as the primary reference for feature parity, and prefer existing client UI, audio behavior and supported integration interfaces. Historical research is evidence, not a mandatory task queue.
 
 Current stage: **1 — voice integration**. See [STATUS.md](STATUS.md).
 
