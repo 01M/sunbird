@@ -1,7 +1,7 @@
 # VolumeBooster status
 
 Updated 2026-12-09. Upstream main 14bc5ea (Sunbird 0.8.0) integrated at 0ca4afe. Stock baseline verified offline at 1d46d909. Bounded stock-range getter live evidence is now available; full baseline/lifecycle verification remains pending.
-Last accepted task: [VB-W02](https://github.com/01M/sunbird/blob/0de30ec7e6fa31b2beda49c2ac41eb4c0cbd2740/docs/volume-booster/TASK.md) (report 9bb5a3ef, accepted after report and diff review; not independently rerun). [VB-W03](TASK.md) accepted after report and diff review (cd382108; not independently rerun). Getter v4 three-phase result accepted as bounded live evidence; full restoration readback not performed. Next: review the standalone integration decision below.
+Earlier accepted tasks: [VB-W02](https://github.com/01M/sunbird/blob/0de30ec7e6fa31b2beda49c2ac41eb4c0cbd2740/docs/volume-booster/TASK.md) (report 9bb5a3ef, accepted after report and diff review; not independently rerun). [VB-W03](https://github.com/01M/sunbird/blob/5800aeb7e17618c18bde344b3a0c28de4145aba5/docs/volume-booster/TASK.md) accepted after report and diff review (cd382108; not independently rerun). Getter v4 three-phase result accepted as bounded live evidence; full restoration readback not performed. Latest accepted task: VB-W04, offline scope only (c4130ff3; see TASK.md).
 Windows x86-64 only. Native First; Native API preferred for standalone delivery (design decision, not validated production architecture).
 
 ## Baseline
@@ -16,7 +16,7 @@ Windows x86-64 only. Native First; Native API preferred for standalone delivery 
   See [VB-W02](https://github.com/01M/sunbird/blob/0de30ec7e6fa31b2beda49c2ac41eb4c0cbd2740/docs/volume-booster/TASK.md#execution-handoff-2026-12-09) for commands and hashes.
 - Getter v4: VB-W03 built fresh stock-range shadow artifacts offline at
   3dc48779 in `target-vb-w03-getter-2498` and reproduced zero PowerShell
-  parser errors. See [the handoff](TASK.md#execution-handoff-2026-12-09)
+  parser errors. See [the handoff](https://github.com/01M/sunbird/blob/5800aeb7e17618c18bde344b3a0c28de4145aba5/docs/volume-booster/TASK.md#execution-handoff-2026-12-09)
   for flags, hashes and preflight findings. The subsequent v4 run passed its readiness handshake and three stock phases; restoration readback unconfirmed. See TEST_RESULTS.md.
   The historical shadow DLL's provenance remains unverified.
 - Previous offline baseline: ef39975 (upstream 30b2793 integrated), stock locked GNU dev-fast,
@@ -124,7 +124,7 @@ stand-in). No real-client launch, native audio mutation, network interception,
 new binary research or migration. Establish whether the supported interface
 can satisfy those requirements; if not, report the exact unsupported
 requirement and compare Held/Tweak only for that gap. Do not implement both.
-Architecture decision accepted after operator-reported independent review of 93fa80f (no objections; review not independently reproduced here). VB-W04 is in REVIEW. The local SDK package and synthetic DLL ABI passed offline. The host's consent, hash enforcement and lifecycle remain unverified. Source shows that Safe Mode suppresses the ordinary WASM session, but the early loader can map a recorded DLL before testing for its early export. See [VB-W04 handoff](TASK.md#execution-handoff-2026-12-09) for the contract assessment. Keep N2 open and N3 blocked. Stream support, persistence
+Architecture decision accepted after operator-reported independent review of 93fa80f (no objections; review not independently reproduced here). VB-W04 accepted after source/diff review. The local SDK package and synthetic DLL ABI passed offline (Codex-reported; not independently rerun). The host's consent, hash enforcement and lifecycle remain unverified. Source shows that Safe Mode suppresses the ordinary WASM session, but the early loader can map a recorded DLL before testing for its early export. See [VB-W04 handoff](TASK.md#execution-handoff-2026-12-09) for the contract assessment. No further offline packaging cycle is warranted. A separate, benign host lifecycle trial may be considered with explicit authorization and supported artifact delivery. Startup must remain inert; do not rely on early initialization or image unmapping. Keep N2 open and N3 blocked. Stream support, persistence
 overlay, cross-platform expansion, release and upstream submission deferred.
 
 ## Evidence pointers

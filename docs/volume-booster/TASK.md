@@ -1,6 +1,6 @@
 # VB-W04: Validate the standalone Native API contract
 
-State: REVIEW. Planning base: 93fa80f4b39113f680b933efff4194163d84eb1d.
+State: ACCEPTED (offline scope only). Planning base: 93fa80f4b39113f680b933efff4194163d84eb1d.
 Architecture decision accepted by operator after independent review reported
 without objections. Prior [Getter v4 handoff and evidence](https://github.com/01M/sunbird/blob/93fa80f4b39113f680b933efff4194163d84eb1d/docs/volume-booster/TASK.md)
 is immutable; three phases passed, restoration readback not performed.
@@ -157,3 +157,38 @@ from early mapping in Safe Mode, and the supported HTTPS/consent path
 requires a separate authorized host trial. No runtime changes or client
 operations were required. N2 remains open and N3 blocked. Independent
 review and the integration decision are pending.
+
+## VB-W04 acceptance (c4130ff3)
+
+SOURCE/diff review confirms direct parent 80442d6 and changes limited to
+the diagnostic workspace, ignore rules and three documentation files.
+The unlisted, disabled-by-default Windows x86-64 SDK component uses the
+documented native grant. The benign DLL checks ABI v1, accepts only the
+fixed synthetic input, returns a fixed reply when initialized, and clears
+its local active flag on unload. It retains no host pointer, registers no
+hooks or host resources, and has no early export. The direct Python tests
+exercise local exports rather than the host import. The default .invalid
+URL deliberately cannot support a fresh host load.
+
+ACCEPTED within the assigned offline scope: Codex-reported SDK build and
+package validation, six direct fixture tests and four existing runtime
+tests (two consent-format and two platform tests). Review did not rebuild,
+rerun Windows tests or independently hash the local binaries. The initial
+failed attempts and eventual successful commands are retained in the
+[handoff](https://github.com/01M/sunbird/blob/c4130ff39f9bb7e6df5bb8d41d73215180481650/docs/volume-booster/TASK.md#execution-handoff-2026-12-09).
+
+Native API remains the preferred delivery direction. Source evidence
+does not guarantee image unmapping or absence of early mapping in Safe
+Mode. Keep startup inert and do not depend on early initialization for
+the first design; mapping is not equivalent to activation or proof of
+restoration. Actual host consent, digest enforcement, load/call, disable,
+reload, uninstall, Safe Mode and restart remain unverified. Host-driven
+resource cleanup is not tested by a fixture that owns no host resources.
+
+No further offline packaging or generic research cycle is warranted.
+A possible next checkpoint is one separately authorized, non-audio
+host lifecycle trial using the same inert fixture and documented delivery,
+with ordinary user consent; no bypass of approval, no audio changes or
+production runtime changes. A supported artifact delivery route is still
+needed. No live trial, publication or new Codex assignment is authorized
+by this acceptance. N2 open, N3 blocked.
