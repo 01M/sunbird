@@ -1,6 +1,6 @@
 # VB-W05: One benign Native API host contract trial
 
-State: PREPARED. The fixture is published and both local WASM variants are ready. The host scenario awaits the operator.
+State: PARTIAL (preparation accepted; host qualification incomplete).
 Planning base: 9a1219cdf81bc67588ff6529f73c052a658ba621.
 VB-W04 accepted; operator reports independent review complete.
 [Previous acceptance and artifacts](https://github.com/01M/sunbird/blob/80039472becdfd5029ea57acc95518dec3df9560/docs/volume-booster/TASK.md).
@@ -197,3 +197,64 @@ next bounded VolumeBooster-specific design/development step under the
 existing Native First gates. N2 and N3 safety criteria are unchanged.
 No above-stock connected-account writes, audio mutation or production
 release authorized.
+
+## VB-W05 outcome — partial evidence, 2026-12-09
+
+Preparation accepted within its scope: reviewer confirmed remote HEAD
+f3f4b0cf, prerelease title/state, one asset with matching digest and size,
+and tag target c4130ff3 through GitHub metadata. Anonymous byte download
+and both local package builds are Codex-reported; not independently rerun.
+The operator reports completing the scenario approximately as planned.
+The client is closed. Subsequent local examination found no retained logs:
+Windows stderr was not redirected and the in-memory console was lost on
+exit. No client relaunch or rebuild was performed during recovery.
+
+| Case | Surviving evidence |
+| --- | --- |
+| Correct library consent and init | Operator/Codex-reported local state: native.json contains the correct digest and running entry. SOURCE: ordinary successful init precedes recording running. Bounded support for normal library initialization; no independent inspection of the local state. |
+| First refusal | UNVERIFIED: Not Now not recorded. |
+| Incorrect digest | UNVERIFIED: compiled wrong WASM in cache does not prove host digest rejection. |
+| native.call | UNVERIFIED: success marker not retained; init is not proof of call success. |
+| Disable/re-enable, restart, Safe Mode | Operator broadly reports completion; individual outcomes not retained. UNVERIFIED for formal acceptance. |
+| Uninstall and restoration | UNVERIFIED; correct variant still listed as installed and enabled in isolated home when inspected. |
+
+No FAIL inferred solely from missing evidence. The full VB-W05 protocol is
+not accepted; preparation and bounded initialization evidence are accepted.
+Keep the isolated home intact and do not use it as an ordinary profile;
+remove the diagnostic normally at the next authorized use. No new generic
+Native API investigation or full scenario replay is assigned. Carry the
+missing contract cases into later qualification before enabling active
+functionality; for any future live test preserve minimal plugin-specific
+evidence before closing the session (capture only sanitized relevant output).
+The lack of complete host qualification does not prevent offline development
+of the product's inert package and supported settings interface. Native API
+remains preferred; N2 open, N3 blocked. No actual boost, host resource
+cleanup, account containment or audio restoration established.
+
+## Next development task — VB-W06: standalone VolumeBooster package (offline)
+
+State: READY. Implement the minimal actual product package, not another
+diagnostic fixture. Reuse the existing SDK packaging conventions and the
+accepted Native First design. Windows x86-64, voice-only scope. Keep it
+unlisted, disabled by default, and explicitly not ready for active gain
+until N1/N2/N3 requirements are met. Preserve all prior evidence.
+
+- Create the minimal product manifest and supported SDK settings/status
+  surface. Show unavailable/not ready rather than advertise functional
+  amplification. Do not expose a maximum setting that cannot yet take
+  effect. Reuse existing conventions, no separate framework or duplicated
+  audio policy/storage model.
+- Keep the implementation inert: no native audio writes, process-memory
+  operations, hooks, network interception, debug shell, new reverse
+  engineering or loading unverified native code. No client launch,
+  install, publication, production runtime changes or dependency expansion.
+- Build/package with the already available SDK and verify the manifest,
+  default disabled state and honest readiness status using the smallest
+  available offline checks. Do not repeat VB-W04 or VB-W05. Document the
+  concrete remaining audio integration requirements from existing evidence;
+  do not invent a second architecture or claim working gain.
+- Report actual paths, commands, results and limitations in TASK, update
+  STATUS for durable changes, commit to the experimental branch and stop
+  for review. The next active audio implementation remains gated; carry
+  forward missing VB-W05 cases for later qualification rather than start
+  a generic Native API research cycle.

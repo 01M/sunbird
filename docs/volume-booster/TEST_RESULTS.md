@@ -684,7 +684,7 @@ consent-format parser tests and two existing platform tests passed. The
 foreign-component test exercised the stock WASM host's refusal to start
 an unrelated synthetic component with an unsupported manifest.
 Commands, exit codes, hashes and the per-case evidence matrix are in
-[VB-W04](TASK.md#execution-handoff-2026-12-09).
+[VB-W04](https://github.com/01M/sunbird/blob/80039472becdfd5029ea57acc95518dec3df9560/docs/volume-booster/TASK.md#execution-handoff-2026-12-09).
 
 SOURCE: ordinary WASM startup follows Safe Mode, but the early loader can
 map a previously recorded DLL before looking for an early export. The
@@ -728,3 +728,36 @@ with ordinary user consent; no bypass of approval, no audio changes or
 production runtime changes. A supported artifact delivery route is still
 needed. No live trial, publication or new Codex assignment is authorized
 by this acceptance. N2 open, N3 blocked.
+
+## VB-W05 outcome — partial evidence, 2026-12-09
+
+Preparation accepted within its scope: reviewer confirmed remote HEAD
+f3f4b0cf, prerelease title/state, one asset with matching digest and size,
+and tag target c4130ff3 through GitHub metadata. Anonymous byte download
+and both local package builds are Codex-reported; not independently rerun.
+The operator reports completing the scenario approximately as planned.
+The client is closed. Subsequent local examination found no retained logs:
+Windows stderr was not redirected and the in-memory console was lost on
+exit. No client relaunch or rebuild was performed during recovery.
+
+| Case | Surviving evidence |
+| --- | --- |
+| Correct library consent and init | Operator/Codex-reported local state: native.json contains the correct digest and running entry. SOURCE: ordinary successful init precedes recording running. Bounded support for normal library initialization; no independent inspection of the local state. |
+| First refusal | UNVERIFIED: Not Now not recorded. |
+| Incorrect digest | UNVERIFIED: compiled wrong WASM in cache does not prove host digest rejection. |
+| native.call | UNVERIFIED: success marker not retained; init is not proof of call success. |
+| Disable/re-enable, restart, Safe Mode | Operator broadly reports completion; individual outcomes not retained. UNVERIFIED for formal acceptance. |
+| Uninstall and restoration | UNVERIFIED; correct variant still listed as installed and enabled in isolated home when inspected. |
+
+No FAIL inferred solely from missing evidence. The full VB-W05 protocol is
+not accepted; preparation and bounded initialization evidence are accepted.
+Keep the isolated home intact and do not use it as an ordinary profile;
+remove the diagnostic normally at the next authorized use. No new generic
+Native API investigation or full scenario replay is assigned. Carry the
+missing contract cases into later qualification before enabling active
+functionality; for any future live test preserve minimal plugin-specific
+evidence before closing the session (capture only sanitized relevant output).
+The lack of complete host qualification does not prevent offline development
+of the product's inert package and supported settings interface. Native API
+remains preferred; N2 open, N3 blocked. No actual boost, host resource
+cleanup, account containment or audio restoration established.
