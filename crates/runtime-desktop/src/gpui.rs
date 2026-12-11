@@ -484,6 +484,7 @@ struct UiState {
    filter_open:         bool,
    catalog_filter:      Option<CatalogGroup>,
    catalog_filter_open: bool,
+   catalog_installed:   Installed,
    #[cfg(any(windows, target_os = "linux"))]
    manifest_open:       bool,
 }
@@ -491,6 +492,13 @@ struct UiState {
 /// The release this build belongs to. `update::VERSION` is the build stamp
 /// the site compares, which reads as noise in the header.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
+
+/// Whether the catalog lists the plugins that are already installed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Installed {
+   Shown,
+   Hidden,
+}
 
 /// The catalog's plugins by desktop support.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -508,6 +516,7 @@ impl Default for UiState {
          filter_open:         false,
          catalog_filter:      None,
          catalog_filter_open: false,
+         catalog_installed:   Installed::Shown,
          #[cfg(any(windows, target_os = "linux"))]
          manifest_open:       false,
       }
@@ -533,6 +542,8 @@ enum Action {
    ToggleFilterMenu,
    SetCatalogFilter(Option<CatalogGroup>),
    ToggleCatalogFilterMenu,
+   /// The catalog's Hide Installed tick box, with what a press sets.
+   SetCatalogInstalled(Installed),
    OpenPlugin(String),
    ToggleStaff,
    ToggleDeveloperMode,
@@ -661,6 +672,17 @@ unsafe fn switch_callback(
          },
          Action::TogglePlugin(name) => phoenix_runtime::set_enabled(&name, on),
          Action::ToggleTheme(file) => themes::toggle(file, on),
+         Action::SetCatalogInstalled(_) => {
+            UI_STATE
+               .lock()
+               .unwrap_or_else(PoisonError::into_inner)
+               .catalog_installed = if on {
+               Installed::Hidden
+            } else {
+               Installed::Shown
+            };
+            crate::settings::refresh();
+         },
          _ => {},
       }
    });
@@ -736,6 +758,12 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
          Action::ToggleCatalogFilterMenu => {
             let mut ui = UI_STATE.lock().unwrap_or_else(PoisonError::into_inner);
             ui.catalog_filter_open = !ui.catalog_filter_open;
+         },
+         Action::SetCatalogInstalled(installed) => {
+            UI_STATE
+               .lock()
+               .unwrap_or_else(PoisonError::into_inner)
+               .catalog_installed = installed;
          },
          Action::OpenPlugin(name) => plugin_page::open(&name, window, app),
          Action::ReloadAll => phoenix_runtime::reload_all(),
