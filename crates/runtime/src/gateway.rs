@@ -891,7 +891,7 @@ unsafe fn run_detour(
       },
       Arrival::Other => {},
    }
-   if crate::remote::enabled() {
+   if crate::remote::listening() {
       crate::remote::record(&crate::remote::Trace::Gateway {
          event: name,
          bytes: data().map_or(0, str::len),

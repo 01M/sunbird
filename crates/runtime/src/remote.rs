@@ -26,7 +26,7 @@ use std::{
       OnceLock,
       PoisonError,
       atomic::{
-         AtomicBool,
+         AtomicU8,
          Ordering,
       },
    },
@@ -58,8 +58,13 @@ const MAX_BODY: usize = 4 << 20;
 const MAX_EVENTS_LOG: usize = 256;
 
 static SHELL: Mutex<Shell> = Mutex::new(Shell::Off);
-/// Trace producers read this on every event, so keep the disabled path lock-free.
-static ENABLED: AtomicBool = AtomicBool::new(false);
+/// [`Shell::bits`] of `SHELL`, which only [`enter`] stores. Trace producers
+/// read it on every event, so the path that records nothing takes no lock.
+static BITS: AtomicU8 = AtomicU8::new(0);
+/// The user's switch is on.
+const ON: u8 = 1;
+/// The listener thread is up.
+const BOUND: u8 = 2;
 
 static EVENTS: Ring = Ring::new(MAX_EVENTS_LOG);
 
@@ -78,10 +83,10 @@ impl Ring {
       }
    }
 
-   /// Keeps `entry` when the debug shell is on, dropping the oldest past the
-   /// capacity.
+   /// Keeps `entry` while the debug shell listens, dropping the oldest past
+   /// the capacity.
    pub fn push(&self, entry: &impl Serialize) {
-      if !enabled() {
+      if !listening() {
          return;
       }
       let entry = match serde_json::value::to_raw_value(entry) {
@@ -150,7 +155,7 @@ pub enum Trace<'a> {
    },
 }
 
-/// Records `trace` into the debug event log when the debug shell is on.
+/// Records `trace` into the debug event log while the debug shell listens.
 pub fn record(trace: &impl Serialize) {
    EVENTS.push(trace);
 }
@@ -171,25 +176,60 @@ enum Shell {
    Stopping(SocketAddr),
 }
 
+impl Shell {
+   const fn bits(&self) -> u8 {
+      match self {
+         Self::Off => 0,
+         Self::Armed => ON,
+         Self::Listening(_) => ON | BOUND,
+         Self::Stopping(_) => BOUND,
+      }
+   }
+}
+
 fn shell() -> MutexGuard<'static, Shell> {
    SHELL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Moves the shell to `next`. Every change of state goes through here, so
+/// [`enabled`] and [`listening`] never disagree with it.
+fn enter(state: &mut Shell, next: Shell) {
+   BITS.store(next.bits(), Ordering::Relaxed);
+   *state = next;
+}
+
+/// Whether the user's switch is on, with or without a listener.
 #[must_use]
 pub fn enabled() -> bool {
-   ENABLED.load(Ordering::Relaxed)
+   BITS.load(Ordering::Relaxed) & ON != 0
+}
+
+/// Whether the switch is on and a listener is up to read what is recorded.
+///
+/// Producers record on this and not on [`enabled`]: desktop restores the
+/// saved switch at every start and listens only once `DevTools` opens. A
+/// phone binds at launch whenever the switch is on, so there the switch
+/// alone counts and what plugins do while starting is still recorded.
+#[must_use]
+pub fn listening() -> bool {
+   let bits = BITS.load(Ordering::Relaxed);
+   if cfg!(any(target_os = "android", target_os = "ios")) {
+      bits & ON != 0
+   } else {
+      bits == ON | BOUND
+   }
 }
 
 /// Flips the switch without starting a listener.
 pub fn set_flag(on: bool) {
    let mut state = shell();
-   *state = match (on, &*state) {
+   let next = match (on, &*state) {
       (true, Shell::Off | Shell::Armed) => Shell::Armed,
       (true, Shell::Listening(addr) | Shell::Stopping(addr)) => Shell::Listening(*addr),
       (false, Shell::Off | Shell::Armed) => Shell::Off,
       (false, Shell::Listening(addr) | Shell::Stopping(addr)) => Shell::Stopping(*addr),
    };
-   ENABLED.store(on, Ordering::Relaxed);
+   enter(&mut state, next);
    drop(state);
    if !on {
       crate::traffic::clear();
@@ -346,7 +386,7 @@ pub fn ensure_started() {
          return;
       },
    };
-   *state = Shell::Listening(addr);
+   enter(&mut state, Shell::Listening(addr));
    drop(state);
    write_token_file();
    let _ = listener.set_nonblocking(true);
@@ -356,8 +396,7 @@ pub fn ensure_started() {
       loop {
          let mut state = shell();
          if matches!(*state, Shell::Stopping(_)) {
-            *state = Shell::Off;
-            ENABLED.store(false, Ordering::Relaxed);
+            enter(&mut state, Shell::Off);
             break;
          }
          drop(state);
@@ -1101,9 +1140,96 @@ pub fn err(status: &'static str, message: &str) -> Reply {
    )
 }
 
+/// The shell for tests, whose state is one per process while tests run in
+/// parallel.
+#[cfg(test)]
+pub(crate) mod testing {
+   use super::*;
+
+   static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+   /// Keeps other tests off the shell until dropped.
+   pub struct Held(#[expect(dead_code, reason = "held for its drop")] MutexGuard<'static, ()>);
+
+   /// Takes the shell switched off with nothing recorded, and leaves it so.
+   pub fn hold() -> Held {
+      let held = Held(ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner));
+      reset();
+      held
+   }
+
+   /// What [`ensure_started`] does once it has bound, with no socket behind
+   /// it: a test must not take the port of a client running on this machine.
+   pub fn listen() {
+      let mut state = shell();
+      if matches!(*state, Shell::Armed) {
+         enter(
+            &mut state,
+            Shell::Listening(SocketAddr::from(([127, 0, 0, 1], 0))),
+         );
+      }
+   }
+
+   // No listener thread runs here to leave `Stopping`, so switching off is
+   // not enough.
+   fn reset() {
+      enter(&mut shell(), Shell::Off);
+      clear_events();
+      crate::traffic::clear();
+   }
+
+   impl Drop for Held {
+      fn drop(&mut self) {
+         reset();
+      }
+   }
+}
+
 #[cfg(test)]
 mod tests {
    use super::*;
+
+   #[test]
+   fn records_only_while_listening() {
+      let _shell = testing::hold();
+      let request = |channel: &str| {
+         let url = format!("https://discord.com/api/v9/channels/{channel}/pins");
+         crate::discord::watch_logged("GET", &url, &[], b"", None).is_some()
+      };
+      let requests = || String::from_utf8(crate::traffic::list().2).unwrap();
+      let event = |name: &str| {
+         record(&Trace::Gateway {
+            event: name,
+            bytes: 0,
+         });
+         String::from_utf8(EVENTS.recent(&format!("match={name}"), 50).2)
+            .unwrap()
+            .contains(name)
+      };
+
+      set_flag(true);
+      assert!(enabled());
+      assert!(!request("armed"));
+      assert!(!requests().contains("/channels/armed/pins"));
+      assert!(!event("ARMED_PROBE"));
+
+      testing::listen();
+      assert!(enabled());
+      assert!(request("listening"));
+      assert!(requests().contains("/channels/listening/pins"));
+      assert!(event("LISTENING_PROBE"));
+
+      set_flag(false);
+      assert!(!enabled());
+      assert!(!requests().contains("/channels/listening/pins"));
+      assert!(!request("stopping"));
+      assert!(!event("STOPPING_PROBE"));
+
+      set_flag(true);
+      assert!(request("again"));
+      assert!(requests().contains("/channels/again/pins"));
+      assert!(event("AGAIN_PROBE"));
+   }
 
    #[test]
    fn validates_loopback_hosts_and_origins() {
