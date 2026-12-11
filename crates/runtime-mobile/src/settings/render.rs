@@ -258,14 +258,17 @@ impl Settings {
             | Press::Reload(_)
             | Press::ApplyUpdate
             | Press::Listed(_)
+            | Press::RepoListed(..)
+            | Press::RemoveRepo(_)
+            | Press::RefetchRepos
             | Press::StartDiscordUpdate
             | Press::ThemeParam(..),
          )
          | Job::Picked(_)
          | Job::PickedTheme(_)
-         | Job::Submit(Field::Install | Field::Setting(..) | Field::ThemeParam(..)) => {
-            self.rerender_all(None)
-         },
+         | Job::Submit(
+            Field::Install | Field::Repository | Field::Setting(..) | Field::ThemeParam(..),
+         ) => self.rerender_all(None),
          Job::Submit(Field::ThemeUrl) => {
             let mut ops = self.clear_ops(Field::ThemeUrl);
             ops.extend(self.rerender_all(None));
