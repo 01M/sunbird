@@ -19,6 +19,7 @@ members  = [
   "desktop-themes",
   "disable-call-idle",
   "double-click-voice-channel",
+  "edit-users",
   "emoji-spam",
   "example",
   "fake-profile-themes",

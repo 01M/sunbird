@@ -873,6 +873,7 @@ struct ReceivedMedia {
 
 #[derive(Default, Deserialize)]
 struct ReceivedAuthor {
+   global_name:            Option<String>,
    avatar_decoration_data: Option<AvatarDecoration>,
 }
 
@@ -886,6 +887,12 @@ struct ReceivedFile {
 const IS_SPOILER: u64 = 1 << 3;
 
 impl Received {
+   /// The display name its author shows under, where they set one.
+   #[must_use]
+   pub fn author_name(&self) -> Option<&str> {
+      self.author.global_name.as_deref()
+   }
+
    /// How many stickers came with it.
    #[must_use]
    pub const fn stickers(&self) -> usize {
