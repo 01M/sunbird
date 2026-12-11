@@ -24,6 +24,7 @@ mod context_menu;
 mod counts;
 #[cfg(any(x86_desktop, target_os = "macos"))]
 mod ctrl_enter;
+mod custom_sounds;
 mod discord;
 mod discord_pins;
 #[cfg(any(windows, target_os = "linux"))] mod discord_prompt;
@@ -182,6 +183,7 @@ use phoenix_runtime::{
    Platform,
    Plugin,
    ShortcutSpec,
+   SoundSource,
    Started,
    ThemeInfo,
    Tweak,
@@ -632,6 +634,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("call_idle_dm", || call_idle::install_dm(&image, &ix));
    feature("call_idle_afk", || call_idle::install_guild_afk(&image, &ix));
    feature("sound_volume", || sound_volume::install(&image, &ix));
+   feature("custom_sounds", || custom_sounds::install(&image, &ix));
    feature("gpui_font", || gpui_font::install(&image, &ix));
    feature("mana_theme", || mana_theme::install(&image, &ix));
    feature("gpui_theme", || gpui_theme::install(&image, &ix));
@@ -1310,6 +1313,23 @@ impl Platform for Desktop {
          Holding::StreamCodecs(id) => phoenix_runtime::codecs::release(id),
          Holding::Tweak(id) | Holding::Hidden(id) => holds::release(id),
       }
+   }
+
+   fn sounds(&self) -> Result<Vec<String>, UiRefusal> {
+      custom_sounds::names().ok_or(UiRefusal::NotFoundInThisBuild)
+   }
+
+   fn replace_sound(
+      &self,
+      plugin: &str,
+      name: &str,
+      source: SoundSource,
+   ) -> Result<Holding, UiRefusal> {
+      custom_sounds::replace(plugin, name, source)
+   }
+
+   fn import_sound(&self, _plugin: &str, name: &str) -> Result<bool, UiRefusal> {
+      custom_sounds::import(name)
    }
 
    fn pickers(&self, picker: Picker, on: bool) {
