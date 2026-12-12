@@ -59,7 +59,7 @@ for which in pin previous; do
    # shellcheck disable=SC2016 # $p is jq's, from --arg
    filter='.distros[$p] // empty'
    [ "$which" = previous ] && filter="$filter | .previous // empty"
-   entry=$(jq -c --arg p "$platform" "$filter" "$here/web/discord.json")
+   entry=$(jq -c --arg p "$platform" "$filter" "${DISCORD_PINS:-$here/web/discord.json}")
    if [ -z "$entry" ]; then
       echo "web/discord.json has no $which for $platform"
       continue

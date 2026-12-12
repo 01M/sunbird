@@ -18,7 +18,10 @@ use std::{
    },
    net::TcpStream,
    thread,
-   time::Duration,
+   time::{
+      Duration,
+      Instant,
+   },
 };
 
 use phoenix_runtime::{
@@ -256,16 +259,18 @@ fn script(shell: &str, token: &str, step: &'static str, body: &str) -> Result<St
        failed; }}); 'started'"
    );
    ask(shell, token, "POST", "/eval", run.as_bytes())?;
-   let poll = Duration::from_millis(500);
-   let mut waited = Duration::ZERO;
-   while waited < SCRIPT {
-      thread::sleep(poll);
-      waited += poll;
+   let start = Instant::now();
+   let mut poll = Duration::from_millis(25);
+
+   while start.elapsed() < SCRIPT {
+      thread::sleep(poll.min(SCRIPT.saturating_sub(start.elapsed())));
+      poll = (poll * 2).min(Duration::from_millis(500));
       let done = ask(shell, token, "POST", "/eval", b"globalThis.__probed")?;
       if done != "undefined" {
          return Ok(done);
       }
    }
+
    Err(Error::Slow { step })
 }
 
@@ -281,7 +286,7 @@ pub struct Set<'a> {
 }
 
 /// How long the canary gets to start and Discord to draw a frame with it.
-const DRAW: Duration = Duration::from_secs(6);
+pub const DRAW: Duration = Duration::from_secs(6);
 
 /// Installs `wasm`, the built `plugins/canary`, on the client at `shell` and
 /// reads from the log which places it got and which Discord drew.
@@ -294,10 +299,21 @@ const DRAW: Duration = Duration::from_secs(6);
 ///
 /// When the debug shell cannot be asked or does not take the plugin.
 pub fn canary(shell: &str, token: &str, wasm: &[u8]) -> Result<Report, Error> {
+   check_canary(shell, token, wasm, || {
+      thread::sleep(DRAW);
+      ask(shell, token, "GET", "/logs", &[])
+   })
+}
+
+pub fn check_canary(
+   shell: &str,
+   token: &str,
+   wasm: &[u8],
+   read: impl FnOnce() -> Result<String, Error>,
+) -> Result<Report, Error> {
    ask(shell, token, "PUT", "/plugins/canary", wasm)?;
    ask(shell, token, "POST", "/plugins/canary/enable", &[])?;
-   thread::sleep(DRAW);
-   let log = ask(shell, token, "GET", "/logs", &[]);
+   let log = read();
    ask(shell, token, "DELETE", "/plugins/canary", &[])?;
    let log = log?;
 

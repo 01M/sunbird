@@ -178,17 +178,20 @@ fn wait<T>(
    mut step: impl FnMut() -> Option<T>,
 ) -> Result<T, Error> {
    let start = Instant::now();
+   let mut poll = Duration::from_millis(25);
+
    loop {
       if let Some(found) = step() {
          return Ok(found);
       }
-      if start.elapsed() > limit {
+      if start.elapsed() >= limit {
          return Err(Error::Never {
             what,
             seconds: limit.as_secs(),
          });
       }
-      thread::sleep(Duration::from_millis(250));
+      thread::sleep(poll.min(limit.saturating_sub(start.elapsed())));
+      poll = (poll * 2).min(Duration::from_millis(250));
    }
 }
 
@@ -397,8 +400,24 @@ impl Live<'_> {
       // A second start hands its link to the running client and ends, on
       // some builds only when that client does.
       thread::spawn(move || second.wait());
-      thread::sleep(DRAWN);
-      report.take(probe::canary(shell, token, self.canary)?);
+
+      report.take(probe::check_canary(shell, token, self.canary, || {
+         let start = Instant::now();
+
+         loop {
+            let log = ask(shell, token, "GET", "/logs", &[])?;
+            let remaining = (DRAWN + probe::DRAW).saturating_sub(start.elapsed());
+            let initialized = log.contains("canary: got cache");
+            let drew_message = log.contains("canary: drew message-");
+
+            if remaining.is_zero() || (initialized && drew_message) {
+               return Ok(log);
+            }
+
+            thread::sleep(remaining.min(Duration::from_millis(250)));
+         }
+      })?);
+
       report.take(probe::buttons(shell, token)?);
 
       let pushes = SAID

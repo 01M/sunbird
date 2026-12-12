@@ -6,7 +6,8 @@
   hostDeps,
   scenarioArgs,
   pins,
-  desktopLocators,
+  standIn,
+  desktopBuilds,
   androidLocators,
 }:
 
@@ -20,20 +21,24 @@ let
     pkgs.runCommand "sunbird-plugins-${name}" { } ''
       for events in ${locators}/*.events; do
         echo "Discord $(basename "$events" .events)"
-        ${lib.getExe' harness "plugin-harness"} ${harness}/lib/libstand_in.so "$events" \
+        ${lib.getExe' harness "plugin-harness"} ${standIn}/lib/libstand_in.so "$events" \
           ${plugins}/plugins ${host}
       done
       touch "$out"
     '';
 
   pluginChecks = lib.mapAttrs' (
-    name: locators:
+    platform: builds:
     let
-      platform = lib.removePrefix "locators-" name;
       host = lib.head (lib.splitString "-" platform);
+      checks = lib.mapAttrsToList (version: pluginsOn "${platform}-${version}" host) builds;
     in
-    lib.nameValuePair "plugins-${platform}" (pluginsOn platform host locators)
-  ) desktopLocators;
+    lib.nameValuePair "plugins-${platform}" (
+      pkgs.runCommand "sunbird-plugins-${platform}" { inherit checks; } ''
+        touch "$out"
+      ''
+    )
+  ) desktopBuilds;
 
   # One Discord build's events per client, as the plugins' tests take them. `pick` takes each
   # platform's pin or the build before it.
@@ -49,7 +54,7 @@ let
               pin = pick pins.distros.${platform};
             in
             lib.optionalString (pin != null) ''
-              cp ${desktopLocators."locators-${platform}"}/${pin.version}.events "$out/${host}.events"
+              cp ${desktopBuilds.${platform}.${pin.version}}/${pin.version}.events "$out/${host}.events"
             ''
           )
           {
@@ -96,7 +101,7 @@ pluginChecks
   plugin-tests =
     pkgs.runCommand "sunbird-plugin-tests"
       {
-        SUNBIRD_STAND_IN = "${harness}/lib/libstand_in.so";
+        SUNBIRD_STAND_IN = "${standIn}/lib/libstand_in.so";
         SUNBIRD_PLUGINS = "${plugins}/plugins";
       }
       ''
@@ -112,7 +117,9 @@ pluginChecks
         src = lib.fileset.toSource {
           root = ../.;
           fileset = lib.fileset.unions [
-            ../plugins
+            (lib.fileset.fileFilter (
+              file: file.hasExt "ts" || file.hasExt "tsx" || file.name == "tsconfig.json"
+            ) ../plugins)
             ../crates/runtime/phoenix.d.ts
           ];
         };

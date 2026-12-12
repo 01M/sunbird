@@ -13,33 +13,42 @@ let
 
   # Every locator against the two Discord builds a release is tested with on each desktop
   # platform, the pin and its `previous`.
-  desktopLocators = lib.mapAttrs' (
+  desktopBuilds = lib.mapAttrs (
     platform: pin:
-    lib.nameValuePair "locators-${platform}" (
-      pkgs.runCommand "sunbird-locators-${platform}"
-        {
-          src = lib.fileset.toSource {
-            root = ../.;
-            fileset = lib.fileset.unions [
-              ../scripts/check-discord.sh
-              ../web/discord.json
-            ];
-          };
-          nativeBuildInputs = [
-            pkgs.brotli
-            pkgs.jq
-            pkgs.python3
-          ];
-        }
-        ''
-          mkdir distro
-          ${lib.concatMapStrings (pin: ''
-            ln -s ${package platform pin} distro/${pin.sha256}.distro
-          '') ([ pin ] ++ lib.optional (pin ? previous) pin.previous)}
-          sh "$src/scripts/check-discord.sh" ${platform} ${lib.getExe' sigscan "sigscan"} distro "$out"
-        ''
+    let
+      check =
+        build:
+        lib.nameValuePair build.version (
+          pkgs.runCommand "sunbird-locators-${platform}-${build.version}"
+            {
+              DISCORD_PINS = builtins.toFile "discord.json" (builtins.toJSON { distros.${platform} = build; });
+              nativeBuildInputs = [
+                pkgs.brotli
+                pkgs.jq
+                pkgs.python3
+              ];
+            }
+            ''
+              mkdir distro
+              ln -s ${package platform build} distro/${build.sha256}.distro
+              sh ${../scripts/check-discord.sh} ${platform} ${lib.getExe' sigscan "sigscan"} distro "$out"
+            ''
+        );
+    in
+    lib.listToAttrs (
+      map check ([ (removeAttrs pin [ "previous" ]) ] ++ lib.optional (pin ? previous) pin.previous)
     )
   ) pins.distros;
+
+  desktopLocators = lib.mapAttrs' (
+    platform: builds:
+    lib.nameValuePair "locators-${platform}" (
+      pkgs.symlinkJoin {
+        name = "sunbird-locators-${platform}";
+        paths = lib.attrValues builds;
+      }
+    )
+  ) desktopBuilds;
 
   androidLocators =
     lib.mapAttrs'
@@ -78,6 +87,7 @@ in
     package
     tls
     desktopLocators
+    desktopBuilds
     androidLocators
     ;
 }

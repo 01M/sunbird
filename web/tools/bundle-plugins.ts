@@ -100,10 +100,12 @@ for (const name of readdirSync(`${root}plugins`).sort()) {
   });
 }
 // Rust plugins (plugins/<name>/Cargo.toml) build to web/plugins/<name>.wasm through plugin-pack.
-const crates = readdirSync(`${root}plugins`)
-  .filter((name) => existsSync(`${root}plugins/${name}/Cargo.toml`) && (only.length === 0 || only.includes(name)))
-  .sort();
-if (crates.length > 0) {
+const packPlugins = (): string => {
+  const crates = readdirSync(`${root}plugins`)
+    .filter((name) => existsSync(`${root}plugins/${name}/Cargo.toml`) && (only.length === 0 || only.includes(name)))
+    .sort();
+  if (crates.length === 0) return '';
+
   const pack = process.env.PLUGIN_PACK
     ? [process.env.PLUGIN_PACK]
     : ['cargo', 'run', '--quiet', '--release', '--manifest-path', `${root}Cargo.toml`, '-p', 'plugin-pack', '--'];
@@ -111,19 +113,22 @@ if (crates.length > 0) {
   const r = spawnSync(pack[0], [...pack.slice(1), ...(dev ? ['--dev'] : []), ...crates.map((name) => `${root}plugins/${name}`), '--out', out],
     { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' });
   if (r.status !== 0) process.exit(r.status ?? 1);
-  for (const line of r.stdout.split('\n').filter(Boolean)) {
-    const { name, manifest }: Packed = JSON.parse(line);
-    if (manifest.unlisted && !dev) continue;
-    wasm.push(name);
-    if (manifest.version) versions[name] = manifest.version;
-    index.push({
-      name,
-      description: manifest.description,
-      platform: manifest.platform,
-      ...(manifest.warning ? { warning: manifest.warning } : {}),
-      format: 'wasm',
-    });
-  }
+  return r.stdout;
+};
+
+const manifests = args[0] === '--packed' ? readFileSync(args[1], 'utf8') : packPlugins();
+for (const line of manifests.split('\n').filter(Boolean)) {
+  const { name, manifest }: Packed = JSON.parse(line);
+  if (manifest.unlisted && !dev) continue;
+  wasm.push(name);
+  if (manifest.version) versions[name] = manifest.version;
+  index.push({
+    name,
+    description: manifest.description,
+    platform: manifest.platform,
+    ...(manifest.warning ? { warning: manifest.warning } : {}),
+    format: 'wasm',
+  });
 }
 index.sort((a, b) => a.name.localeCompare(b.name));
 if (dev) process.exit(0);

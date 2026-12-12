@@ -23,6 +23,16 @@ let
     cargoArtifacts = hostDeps;
   };
 
+  clippyDeps =
+    craneLib: args: targets:
+    craneLib.buildDepsOnly (
+      args
+      // {
+        doCheck = false;
+        buildPhaseCargoCommand = "cargoWithProfile clippy ${args.cargoExtraArgs} ${targets}";
+      }
+    );
+
   androidChecks = lib.mapAttrs' (
     abi:
     { target, clangTarget }:
@@ -33,7 +43,7 @@ let
       craneNightly.cargoClippy (
         args
         // {
-          cargoArtifacts = craneNightly.buildDepsOnly (args // { doCheck = false; });
+          cargoArtifacts = clippyDeps craneNightly args "";
           cargoClippyExtraArgs = "-- -D warnings";
         }
       )
@@ -89,10 +99,11 @@ let
   windowsLoader = windowsBuild windowsApps;
 
   build =
-    roots:
+    profile: name:
     let
+      roots = [ name ];
       args = common // {
-        CARGO_PROFILE = "release";
+        CARGO_PROFILE = profile;
         cargoExtraArgs = "--locked ${members.flags roots}";
         doCheck = false;
       };
@@ -101,11 +112,9 @@ let
 
   # The stand-in is built optimized because the runtime reads its handlers' success word out of
   # their code, which unoptimized code computes instead of storing.
-  harness = build [
-    "plugin-harness"
-    "stand-in"
-  ];
-  loader = build [ "phoenix-loader" ];
+  standIn = build "release" "stand-in";
+  harness = build "dev-fast" "plugin-harness";
+  loader = build "release" "phoenix-loader";
 
   sigscanArgs =
     common
@@ -125,6 +134,7 @@ let
     package
     tls
     desktopLocators
+    desktopBuilds
     androidLocators
     ;
   pluginChecks = import ./plugin-checks.nix {
@@ -135,7 +145,8 @@ let
       plugins
       hostDeps
       pins
-      desktopLocators
+      standIn
+      desktopBuilds
       androidLocators
       ;
     scenarioArgs =
@@ -188,7 +199,7 @@ androidChecks
     windowsClippy
     // windowsSource
     // {
-      cargoArtifacts = craneStable.buildDepsOnly (windowsClippy // { doCheck = false; });
+      cargoArtifacts = clippyDeps craneStable windowsClippy "--all-targets";
       cargoClippyExtraArgs = "--all-targets -- -D warnings";
     }
   );
