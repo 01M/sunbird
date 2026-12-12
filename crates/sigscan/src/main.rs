@@ -34,10 +34,12 @@
 //! RVA. Every address printed carries its RVA too, for a live process's base.
 
 mod matcher;
+mod matrix;
 
 use std::{
    collections::HashMap,
    convert::Infallible,
+   env::args_os,
    fs,
    io::{
       self,
@@ -200,6 +202,11 @@ impl FromStr for Explained {
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
+
+   if args_os().nth(1).is_some_and(|arg| arg == "matrix") {
+      return matrix::run();
+   }
+
    let cli = Cli::parse();
    let path = cli.binary.display().to_string();
    let data = fs::read(&cli.binary).with_context(|| format!("reading {path}"))?;

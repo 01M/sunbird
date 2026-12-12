@@ -1804,6 +1804,8 @@ dependencies = [
  "phoenix-sigs",
  "phoenix-themes",
  "pound",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
