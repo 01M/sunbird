@@ -650,6 +650,10 @@ impl<'img> Index<'img> {
       self.range(&self.tables().addrs, targets).collect()
    }
 
+   pub fn all_loads(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+      self.range(&self.tables().addrs, 0..usize::MAX)
+   }
+
    /// Every call and every tail jump out of a function, `(site, target)`,
    /// sorted by target.
    pub fn all_calls(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
@@ -987,15 +991,17 @@ impl<'ix> Func<'ix> {
       self
          .steps()
          .iter()
-         .filter_map(|step| {
-            let callee = match step.op {
-               Op::Call(target) => self.through_outlined(target),
-               Op::Jump(target) if !(self.start..self.end).contains(&target) => Some(target),
-               _ => None,
-            }?;
-            Some((step.at, callee))
-         })
+         .filter_map(|step| self.callee(step).map(|target| (step.at, target)))
          .collect()
+   }
+
+   #[must_use]
+   pub fn callee(&self, step: &Step) -> Option<usize> {
+      match step.op {
+         Op::Call(target) => self.through_outlined(target),
+         Op::Jump(target) if !(self.start..self.end).contains(&target) => Some(target),
+         _ => None,
+      }
    }
 
    pub(crate) fn through_outlined(&self, target: usize) -> Option<usize> {

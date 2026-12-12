@@ -91,6 +91,12 @@ impl<'ix> Side<'ix> {
       if let Some(&known) = self.literals.get(&target) {
          return known;
       }
+      let key = self.literal_key(target);
+      self.literals.insert(target, key);
+      key
+   }
+
+   fn literal_key(&self, target: usize) -> Option<u64> {
       let bytes = match self.strs.get(&target) {
          Some(&(ptr, len)) => self.ix.image.read(ptr, len.min(KEY_BYTES)),
          None => {
@@ -103,16 +109,14 @@ impl<'ix> Side<'ix> {
             })
          },
       };
-      let key = bytes
+      bytes
          .filter(|bytes| {
             bytes.len() >= 4
                && bytes[..4]
                   .iter()
                   .all(|b| b.is_ascii_graphic() || *b == b' ')
          })
-         .map(|bytes| hashed(b'L', bytes));
-      self.literals.insert(target, key);
-      key
+         .map(|bytes| hashed(b'L', bytes))
    }
 
    fn features(&mut self, start: usize) -> Option<&Features> {
@@ -130,8 +134,11 @@ impl<'ix> Side<'ix> {
          Isa::X86_64 { .. } => 4,
       };
       let mut tokens = Vec::new();
+      let mut calls = Vec::new();
+
       for step in func.steps() {
          match step.op {
+            Op::Call(_) | Op::Jump(_) => calls.extend(func.callee(&step)),
             Op::Addr { target, .. } | Op::Global { target, .. } => {
                if let Some(key) = self.literal(target) {
                   tokens.push((key, 3.0));
@@ -155,7 +162,6 @@ impl<'ix> Side<'ix> {
       }
       tokens.sort_unstable_by_key(|&(token, _)| token);
       tokens.dedup_by_key(|&mut (token, _)| token);
-      let mut calls = func.calls();
       calls.sort_unstable();
       calls.dedup();
       let callers = func.callers().iter().map(|caller| caller.start).collect();
@@ -294,17 +300,25 @@ fn propose(old: &mut Side<'_>, new: &mut Side<'_>, seeds: &[usize]) -> (Matches,
       .flat_map(|features| features.tokens.iter().map(|&(token, _)| token))
       .collect::<HashSet<u64>>();
    let mut loaders = HashMap::<u64, HashSet<usize>>::new();
-   for (site, target) in new.ix.loads_of(0..usize::MAX) {
-      let Some(key) = new.literal(target) else {
+   let mut previous = None;
+   let mut literal = None;
+
+   for (site, target) in new.ix.all_loads() {
+      if previous != Some(target) {
+         previous = Some(target);
+         literal = new.literal_key(target).filter(|key| wanted.contains(key));
+      }
+
+      let Some(key) = literal else {
          continue;
       };
-      if !wanted.contains(&key) {
-         continue;
-      }
-      if let Some(func) = new.ix.function(site) {
-         loaders.entry(key).or_default().insert(func.start);
+      let group = loaders.entry(key).or_default();
+
+      if group.len() <= ANCHOR && let Some(func) = new.ix.function(site) {
+         group.insert(func.start);
       }
    }
+
    let anchors = loaders
       .values()
       .filter(|funcs| funcs.len() <= ANCHOR)
