@@ -426,8 +426,8 @@ fn video_star(ix: &Index<'_>, abi: Abi, accessory: usize, animated: usize) -> Fo
 /// before handing it to the selector.
 fn context_tag(ix: &Index<'_>, method: usize) -> Option<u32> {
    let context = ix.isa.arg(1)?;
-   let func = ix.function(method).filter(|func| func.size() <= 64)?;
-   func.head(4).iter().find_map(|step| {
+   let func = ix.function(method).filter(|func| func.size() <= 128)?;
+   func.head(8).iter().find_map(|step| {
       match step.op {
          Op::CmpMem {
             base,
@@ -999,6 +999,9 @@ pub struct PosterStar {
 /// [`FavoriteMedia::poster`] with why it is `None`, for `sigscan check`.
 pub fn poster(ix: &Index<'_>, found: &FavoriteMedia) -> Found<PosterStar> {
    let video = video(ix, found)?;
+   if let VideoContext::Shared(_) = video.context {
+      return Err("poster context is shared".to_owned());
+   }
    poster_star(ix, Abi::of(ix.isa)?, found.render, &video)
 }
 

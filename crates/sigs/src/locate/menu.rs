@@ -1011,13 +1011,22 @@ pub struct TargetMenus {
 /// they outlive a menu being renamed.
 #[cfg(desktop_locators)]
 fn builder_of(ix: &Index<'_>, what: &str, ids: &[&[u8]]) -> Found<usize> {
+   // 101321 on arm64 returns some ids from leaf functions that only load
+   // the string and its hash, so their callers count as loading it.
+   const THUNK: usize = 0x20;
    let loaders = |needle: &[u8]| {
       let mut found = ix
          .text(needle)
          .into_iter()
          .flat_map(|hit| ix.loads_of(hit..hit + 1))
          .filter_map(|(site, _)| ix.function(site))
-         .map(|func| func.start)
+         .flat_map(|func| {
+            if func.end - func.start <= THUNK && func.calls().is_empty() {
+               func.callers().iter().map(|caller| caller.start).collect()
+            } else {
+               vec![func.start]
+            }
+         })
          .collect::<Vec<_>>();
       found.sort_unstable();
       found.dedup();
@@ -1269,21 +1278,23 @@ fn item_menu(ix: &Index<'_>, build: usize) -> Found<TargetMenu> {
       })
       .ok_or("the server menu's push copies no item size")?;
    let rows = menu_rows(ix, build, size)?;
-   let new = item_new(ix, &func.flat_steps(), b"privacy")?;
+   let flat = func.flat_steps();
+   let new = item_new(ix, &flat, b"privacy")?;
    let text = ix
       .func(new)?
-      .head(16)
+      .flat_steps()
       .iter()
+      .take(16)
       .find_map(|step| match step.op {
          Op::Call(target) => Some(target),
          _ => None,
       })
       .ok_or("the server menu item constructor makes no id")?;
-   let id_arg = id_arg(ix, &func.head(MENU_HEAD))
+   let id_arg = id_arg(ix, &flat[..flat.len().min(MENU_HEAD)])
       .ok_or_else(|| format!("the server menu {build:#x} takes no id"))?;
    let (select, action_tag) = item_select(ix, &func)?;
-   Abi::plain(&[Ptr, Ptr, Scalar, Ptr]).check(ix, "server menu item new", new)?;
-   Abi::plain(&[Ptr, Ptr, Scalar]).check(ix, "server menu text", text)?;
+   Abi::sret(&[Ptr, Scalar, Ptr]).check(ix, "server menu item new", new)?;
+   Abi::sret(&[Ptr, Scalar]).check(ix, "server menu text", text)?;
    Ok(TargetMenu {
       build,
       rows,
@@ -1346,11 +1357,19 @@ fn id_arg(ix: &Index<'_>, head: &[Step]) -> Option<usize> {
    let mut live = args.clone();
    let mut frames = HashSet::from([sp]);
    let mut sized = false;
+   let probed = if ix.isa == crate::index::Isa::Aarch64 { 15 } else { 0 };
    for step in head {
       // Windows probes a large frame's stack with a call taking its size.
-      let probe = std::mem::replace(&mut sized, matches!(step.op, Op::Imm { reg: 0, .. }));
+      let probe = std::mem::replace(
+         &mut sized,
+         matches!(step.op, Op::Imm { reg, .. } if reg == probed),
+      );
       match step.op {
-         Op::Offset { reg, base, .. } if frames.contains(&base) => {
+         Op::Offset { reg, base, .. }
+         | Op::Move {
+            dst: reg,
+            src: base,
+         } if frames.contains(&base) => {
             frames.insert(reg);
          },
          Op::Store {
@@ -1360,6 +1379,19 @@ fn id_arg(ix: &Index<'_>, head: &[Step]) -> Option<usize> {
             ..
          } if frames.contains(&base) => {
             if let Some(arg) = live.iter().position(|&reg| reg == value) {
+               return Some(arg);
+            }
+         },
+         Op::StorePair {
+            values,
+            base,
+            size: 8,
+            ..
+         } if frames.contains(&base) => {
+            if let Some(arg) = values
+               .iter()
+               .find_map(|&value| live.iter().position(|&reg| reg == value))
+            {
                return Some(arg);
             }
          },
@@ -1401,7 +1433,9 @@ fn item_select(ix: &Index<'_>, build: &Func<'_>) -> Found<(usize, u64)> {
          };
          let mut tag = None;
          let mut vtable = false;
-         flow::follow(ix.isa, &handler.head(MENU_HEAD), out, |step, holds| {
+         let flat = handler.flat_steps();
+         let head = &flat[..flat.len().min(MENU_HEAD)];
+         flow::follow(ix.isa, head, out, |step, holds| {
             if let Some((base, 0, 8)) = clears(ix, step)
                && holds(base)
             {
@@ -1415,8 +1449,20 @@ fn item_select(ix: &Index<'_>, build: &Func<'_>) -> Found<(usize, u64)> {
                   size: 8,
                } if holds(base) => tag = Some(value),
                Op::Store {
+                  value,
+                  base,
+                  offset: 0,
+                  size: 8,
+               } if holds(base) && ix.isa.is_zero(value) => tag = Some(0),
+               Op::Store {
                   base,
                   offset: 16,
+                  size: 8,
+                  ..
+               } if holds(base) => vtable = true,
+               Op::StorePair {
+                  base,
+                  offset: 8 | 16,
                   size: 8,
                   ..
                } if holds(base) => vtable = true,
