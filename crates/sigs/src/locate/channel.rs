@@ -24,6 +24,7 @@ use crate::{
    locate::{
       CodePatch,
       Frame,
+      clickable::moved_block,
       rows,
       selectable::holders,
    },
@@ -485,10 +486,15 @@ pub fn channel_toolbar(ix: &Index<'_>) -> Found<ChannelToolbar> {
       .collect::<Vec<_>>();
    let (on_click, button_size) = one("members toolbar click handler", &handlers)?;
    let toolbar_arg = ix.isa.slot_arg(0).ok_or("no toolbar argument register")?;
-   let toolbar_size = one(
-      "members toolbar append copy",
-      &copies_from(ix, &ix.func(append)?.flat_steps(), toolbar_arg),
-   )?;
+   let append_steps = ix.func(append)?.flat_steps();
+   let mut toolbar_copies = copies_from(ix, &append_steps, toolbar_arg);
+   // 101557's arm64 `append` moves the toolbar with `ldp q` and `stp q`.
+   if toolbar_copies.is_empty()
+      && let Some((0, size)) = moved_block(ix.isa, &append_steps)
+   {
+      toolbar_copies.push(size);
+   }
+   let toolbar_size = one("members toolbar append copy", &toolbar_copies)?;
    if on_click + 16 > button_size {
       return Err(format!(
          "the toolbar button click handler +{on_click:#x} sits past its {button_size:#x} bytes"
@@ -579,7 +585,7 @@ fn copies_from(ix: &Index<'_>, steps: &[Step], src: Reg) -> Vec<usize> {
          }
       };
       let size = match (step.op, step.native) {
-         (Op::Call(_) | Op::Jump(_), _) if holds(from) => imm(len),
+         _ if (flow::calls(step) || matches!(step.op, Op::Jump(_))) && holds(from) => imm(len),
          (_, Native::X86(Mnemonic::Movsb)) if holds(6) => imm(1),
          (_, Native::X86(Mnemonic::Movsq)) if holds(6) => imm(1).map(|words| words * 8),
          _ => None,
