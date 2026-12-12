@@ -60,6 +60,7 @@ use crate::{
       RcFnVtbl,
       Scratch,
       SharedString,
+      VecPusher,
    },
 };
 
@@ -135,7 +136,6 @@ type WithIdFn =
    unsafe extern "C" fn(*mut RawMenuItem, *mut RawMenuItem, *const u8, usize) -> *mut RawMenuItem;
 type WithIconFn = unsafe extern "C" fn(*mut RawMenuItem, *mut RawMenuItem, u16) -> *mut RawMenuItem;
 type WithColorFn = unsafe extern "C" fn(*mut RawMenuItem, *mut RawMenuItem, u8) -> *mut RawMenuItem;
-type VecPushFn = unsafe extern "C" fn(*mut RawMenuVec, *mut RawMenuItem);
 
 struct MenuSymbols {
    /// x86's [`BuildMenuFn`]; arm64 keeps its own in `arm64::ORIG`.
@@ -149,7 +149,7 @@ struct MenuSymbols {
    /// `None` on a build where it does not decode, where danger items keep the
    /// default color.
    with_color:        Option<WithColorFn>,
-   vec_push:          VecPushFn,
+   vec_push:          VecPusher,
    /// `MenuItem::Separator`'s tag, `None` when arm64's push doesn't decode.
    separator_tag:     Option<u64>,
    layout:            MenuLayout,
@@ -718,7 +718,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
          with_color:        menu
             .with_color
             .map(|func| std::mem::transmute::<usize, WithColorFn>(func)),
-         vec_push:          std::mem::transmute::<usize, VecPushFn>(menu.vec_push),
+         vec_push:          VecPusher::new(menu.vec_push),
          separator_tag:     Some(layout::MENU_ITEM_SEPARATOR_TAG),
          layout:            menu.layout,
          id_offset:         None,
@@ -1205,7 +1205,7 @@ fn append_plugin_actions(syms: &MenuSymbols, vec: *mut RawMenuVec, target: Targe
       let mut sep = RawMenuItem::zeroed();
       sep.put(0, tag);
       // SAFETY: `vec_push` copies one `MenuItem`, which fits `sep`.
-      unsafe { (syms.vec_push)(vec, &raw mut sep) };
+      unsafe { syms.vec_push.push(vec.cast(), sep.as_mut_ptr()) };
    }
 
    for action in &visible {
@@ -1216,14 +1216,14 @@ fn append_plugin_actions(syms: &MenuSymbols, vec: *mut RawMenuVec, target: Targe
       if children.peek().is_none() {
          if let Some(mut item) = action_item(syms, action, target) {
             // SAFETY: `vec_push` copies one `MenuItem`, which fits `item`.
-            unsafe { (syms.vec_push)(vec, &raw mut item) };
+            unsafe { syms.vec_push.push(vec.cast(), item.as_mut_ptr()) };
          }
       } else if let Some(mut item) = syms
          .submenu
          .and_then(|submenu| submenu_item(syms, &submenu, action, target))
       {
          // SAFETY: `vec_push` copies one `MenuItem`, which fits `item`.
-         unsafe { (syms.vec_push)(vec, &raw mut item) };
+         unsafe { syms.vec_push.push(vec.cast(), item.as_mut_ptr()) };
       } else {
          // Without one of Discord's submenus to copy, the children go flat.
          let mut inline: Vec<ActionMeta> = children.cloned().collect();
@@ -1234,7 +1234,7 @@ fn append_plugin_actions(syms: &MenuSymbols, vec: *mut RawMenuVec, target: Targe
          for child in &inline {
             if let Some(mut item) = action_item(syms, child, target) {
                // SAFETY: `vec_push` copies one `MenuItem`, which fits `item`.
-               unsafe { (syms.vec_push)(vec, &raw mut item) };
+               unsafe { syms.vec_push.push(vec.cast(), item.as_mut_ptr()) };
             }
          }
       }
@@ -1581,7 +1581,7 @@ unsafe extern "C" fn build_submenu(out: *mut RawMenuVec, data: *const u64) -> *m
          if let Some(mut item) = action_item(syms, child, pending.target) {
             // SAFETY: `out` is the empty `Vec<MenuItem>` written above, grown
             // by Discord's own push.
-            unsafe { (syms.vec_push)(out, &raw mut item) };
+            unsafe { syms.vec_push.push(out.cast(), item.as_mut_ptr()) };
          }
       }
    });
@@ -1615,6 +1615,7 @@ mod arm64 {
       MenuSymbols,
       RawMenuVec,
       Target,
+      VecPusher,
       active,
       append_plugin_actions,
    };
@@ -1688,7 +1689,7 @@ mod arm64 {
                .with_color
                .and_then(sret_caller)
                .map(|func| std::mem::transmute::<usize, super::WithColorFn>(func)),
-            vec_push:          std::mem::transmute::<usize, super::VecPushFn>(menu.vec_push),
+            vec_push:          VecPusher::new(menu.vec_push),
             separator_tag:     menu.separator_tag,
             layout:            menu.layout,
             id_offset:         None,

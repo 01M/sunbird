@@ -27,6 +27,11 @@ use crate::{
          Arg,
       },
       stack_arity,
+      vec_push::{
+         InlineSite,
+         VecPush,
+         inline_sites,
+      },
       x86_frame,
    },
    one,
@@ -349,9 +354,7 @@ pub struct SidebarRows {
    /// The render's call of `selected`, which macOS rewrites, calling it
    /// directly with no room for an entry hook.
    pub selected_call: usize,
-   /// `fn(&mut Vec<Entry>, &mut Entry)`, moving the entry in.
-   pub push:          usize,
-   pub entry_size:    usize,
+   pub push:          VecPush,
    /// `fn(out, id_ptr, id_len, &SharedString, icon: u16, selected: bool,
    /// danger: bool, &closure)`, boxing the closure with Log Out's click.
    pub row:           usize,
@@ -370,6 +373,10 @@ pub struct SidebarGroup {
    pub kind:      usize,
    pub separator: u32,
    pub icons:     [u16; 5],
+   /// Where an inlined push keeps the `Vec`, as an offset from the entry the
+   /// category constructor fills. `len` is read again after the constructor
+   /// returns, so its hook can append before the category goes in.
+   pub list:      Option<isize>,
 }
 
 pub fn settings_sidebar_group(ix: &Index<'_>, rows: &SidebarRows) -> Found<SidebarGroup> {
@@ -400,28 +407,45 @@ pub fn settings_sidebar_group(ix: &Index<'_>, rows: &SidebarRows) -> Found<Sideb
       .ok_or("sidebar category constructor not found")?;
 
    let entry_arg = ix.isa.arg(1).ok_or("sidebar push has no entry argument")?;
+   let (inline, offset) = match rows.push {
+      VecPush::Function { .. } => (HashMap::new(), None),
+      VecPush::Inline { grow, .. } => {
+         let pushes = inline_sites(ix, &sidebar, grow);
+         let (entry, vec) = inline_list(ix, &sidebar, heading, &pushes)?;
+         let entries = pushes.iter().map(|site| (site.step, site.vec - vec + entry));
+         (entries.collect(), Some(vec - entry))
+      },
+   };
    let mut stores = HashMap::new();
    let mut separator = None;
-   flow::walk(ix.isa, &steps[..at], |_, step, regs| {
-      match step.op {
-         Op::Store {
-            value,
-            base,
-            offset,
-            size: 4,
-         } => {
+   flow::walk(ix.isa, &steps[..at], |index, step, regs| {
+      let entry = match (step.op, rows.push) {
+         (
+            Op::Store {
+               value,
+               base,
+               offset,
+               size: 4,
+            },
+            _,
+         ) => {
             if let Val::Stack(base) = regs[usize::from(base)] {
                stores.insert(base + offset, flow::imm_of(value, regs));
             }
+            return;
          },
-         Op::Call(target) if sidebar.through_outlined(target) == Some(rows.push) => {
-            separator = match regs[usize::from(entry_arg)] {
-               Val::Stack(slot) => stores.get(&slot).copied().flatten(),
-               _ => None,
-            };
+         (Op::Call(target), VecPush::Function { push, .. })
+            if sidebar.through_outlined(target) == Some(push) =>
+         {
+            regs[usize::from(entry_arg)]
          },
-         _ => {},
-      }
+         _ if inline.contains_key(&index) => Val::Stack(inline[&index]),
+         _ => return,
+      };
+      separator = match entry {
+         Val::Stack(slot) => stores.get(&slot).copied().flatten(),
+         _ => None,
+      };
    });
    let separator = separator
       .filter(|value| *value < 32)
@@ -440,7 +464,49 @@ pub fn settings_sidebar_group(ix: &Index<'_>, rows: &SidebarRows) -> Found<Sideb
          "Download",
       ]
       .map(|name| mana_icon(ix, name).unwrap_or(rows.gear)),
+      list: offset,
    })
+}
+
+/// `(entry, list)`, the frame slots of the entry every category constructor
+/// call fills and of the `Vec` the inlined push right after appends it to,
+/// reading `len` only once the constructor returns. The runtime appends at
+/// that offset from any entry the constructor fills, so the sidebar must be
+/// its only caller.
+fn inline_list(
+   ix: &Index<'_>,
+   sidebar: &Func<'_>,
+   heading: usize,
+   sites: &[InlineSite],
+) -> Found<(isize, isize)> {
+   const NEAR: usize = 40;
+   let slot = ix.isa.slot().ok_or("no return slot register")?;
+   let callers = ix.func(heading)?.flat_callers();
+   if callers.iter().any(|caller| caller.start != sidebar.start) {
+      return Err("the category constructor has callers besides the sidebar".into());
+   }
+   let steps = sidebar.flat_steps();
+   let mut found = Vec::new();
+   flow::walk(ix.isa, &steps, |index, step, regs| {
+      let Op::Call(target) = step.op else {
+         return;
+      };
+      if sidebar.through_outlined(target) != Some(heading) {
+         return;
+      }
+      let Val::Stack(entry) = regs[usize::from(slot)] else {
+         return;
+      };
+      if let Some(site) = sites
+         .iter()
+         .find(|site| site.load > index && site.step <= index + NEAR)
+      {
+         found.push((entry, site.vec));
+      }
+   });
+   found.sort_unstable();
+   found.dedup();
+   one("inlined category push", &found)
 }
 
 fn category_descriptor(steps: &[Step], ix: &Index<'_>, key: &[u8]) -> Found<(usize, usize)> {
@@ -524,19 +590,8 @@ fn sidebar_render<'ix>(ix: &'ix Index<'ix>) -> Found<(Func<'ix>, Vec<Step>, usiz
 
 pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<SidebarRows> {
    let (sidebar, steps, row, push) = sidebar_render(ix)?;
-   let entry_size = ix
-      .func(push)?
-      .steps()
-      .iter()
-      .find_map(|step| {
-         // Windows arm64 prologues first store -2 into the frame's UnwindHelp
-         // slot.
-         match step.op {
-            Op::Imm { value, .. } if value != u64::MAX - 1 => usize::try_from(value).ok(),
-            _ => None,
-         }
-      })
-      .ok_or("sidebar entry push copies no fixed size")?;
+   let push = VecPush::decode(ix, push)?;
+   let entry_size = push.size();
    // Flattened, and on arm64 ELF builds the store may trail the address by a
    // few steps (an outlined stub's moves, or loads scheduled between).
    let row_steps = ix.func(row)?.flat_steps();
@@ -609,7 +664,6 @@ pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<Sideba
       selected_via,
       selected_call,
       push,
-      entry_size,
       row,
       click_vtable,
       click_offset,

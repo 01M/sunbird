@@ -51,7 +51,10 @@ use phoenix_hook::image::Image;
 use phoenix_sigs::{
    Found,
    index::Isa,
-   locate::settings as locate,
+   locate::{
+      settings as locate,
+      vec_push::VecPush,
+   },
 };
 
 use crate::gpui::{
@@ -61,6 +64,7 @@ use crate::gpui::{
    Scratch,
    SharedString,
    Tab,
+   VecPusher,
 };
 
 /// The last flag-gated settings page, `Other -> Phoenix` (24 up to 2.0.100825,
@@ -264,6 +268,9 @@ struct Group {
    separator: u32,
    icons:     [u16; 5],
    clicks:    [RcFnVtbl; 5],
+   /// The inlined push and the `Vec`'s offset from the category entry, where
+   /// the sidebar has no push to hook.
+   inline:    Option<(VecPusher, isize)>,
 }
 
 pub fn has_sidebar_pages() -> bool {
@@ -490,6 +497,8 @@ fn sidebar_group(
       separator: group.separator,
       icons: group.icons,
       clicks: callbacks.map(|callback| RcFnVtbl::sized(callback, size, align)),
+      // SAFETY: the push the locator decoded in this image.
+      inline: group.list.map(|list| (unsafe { VecPusher::new(rows.push) }, list)),
    })
 }
 
@@ -511,10 +520,10 @@ fn install_entry(
    ) else {
       return false;
    };
-   if rows.entry_size > MAX_ENTRY {
+   if rows.push.size() > MAX_ENTRY {
       log::warn!(
          "desktop settings: sidebar entries are {:#x} bytes",
-         rows.entry_size
+         rows.push.size()
       );
       return false;
    }
@@ -529,8 +538,12 @@ fn install_entry(
       log::warn!("desktop settings: Log Out's click captures {size:#x} bytes");
       return false;
    }
-   let (Some(_), Some(_), Some(row), Some(pages)) = (
-      found(ix.hookable(rows.push)),
+   let push = match rows.push {
+      VecPush::Function { push, .. } => found(ix.hookable(push)).map(|_| Some(push)),
+      VecPush::Inline { .. } => Some(None),
+   };
+   let (Some(push), Some(_), Some(row), Some(pages)) = (
+      push,
       found(ix.hookable(changed)),
       found(crate::sret_wrap(rows.row).map_err(str::to_owned)),
       found(crate::located::get("locate::settings_page_select", || {
@@ -542,6 +555,10 @@ fn install_entry(
    // SAFETY: the setter the locator decoded, `fn(state, page, cx)`.
    let _ = SETTER.set(unsafe { std::mem::transmute::<usize, SetterFn>(pages.setter) });
    let group = sidebar_group(image, ix, &rows, size, align);
+   if push.is_none() && group.as_ref().is_none_or(|group| group.inline.is_none()) {
+      log::warn!("desktop settings: the sidebar inlines its push and its categories don't decode");
+      return false;
+   }
    let _ = ROWS.set(Rows {
       // SAFETY: the constructor the locator decoded, called with its out
       // pointer first as `RowFn` has it.
@@ -566,20 +583,22 @@ fn install_entry(
    };
    let _ = ORIG_PAGE_CHANGED.set(orig);
    hook_select(image, ix, pages.select);
-   // SAFETY: as above; the detour has the push's `fn(list, entry)` ABI.
-   let Some(orig) = (unsafe {
-      crate::hook::<PushFn>(
-         image,
-         rows.push,
-         push_detour as *const () as usize,
-         "desktop settings: sidebar push hook failed",
-      )
-   }) else {
-      return false;
-   };
-   let _ = ORIG_PUSH.set(orig);
+   if let Some(push) = push {
+      // SAFETY: as above; the detour has the push's `fn(list, entry)` ABI.
+      let Some(orig) = (unsafe {
+         crate::hook::<PushFn>(
+            image,
+            push,
+            push_detour as *const () as usize,
+            "desktop settings: sidebar push hook failed",
+         )
+      }) else {
+         return false;
+      };
+      let _ = ORIG_PUSH.set(orig);
+   }
    log::info!(
-      "desktop settings: hooked sidebar push @ {:#x}, page changes @ {changed:#x}",
+      "desktop settings: sidebar push {:x?}, page changes @ {changed:#x}",
       rows.push
    );
    if !hook_unselect(image, ix, &rows) {
@@ -966,11 +985,19 @@ unsafe extern "C" fn heading_detour(out: *mut u8, heading: *const Heading) -> *m
    };
    // SAFETY: forwards the host's live descriptor and return slot unchanged.
    let result = unsafe { orig(out, heading) };
-   if let Some(group) = ROWS.get().and_then(|rows| rows.group.as_ref()) {
+   if let Some(rows) = ROWS.get()
+      && let Some(group) = &rows.group
+   {
       if heading as usize == group.after {
          AFTER_EXPERIENCE.set(true);
       } else if AFTER_EXPERIENCE.replace(false) {
-         NEXT_CATEGORY.set(out);
+         match group.inline {
+            Some((push, list)) => {
+               let list = out.wrapping_offset(list).cast::<c_void>();
+               let _ = std::panic::catch_unwind(|| push_sunbird(push, list, rows));
+            },
+            None => NEXT_CATEGORY.set(out),
+         }
       }
    }
    result
@@ -999,7 +1026,7 @@ unsafe extern "C" fn push_detour(list: *mut c_void, entry: *mut u8) {
          }) == rows.click_vtable
       };
       if insert {
-         let _ = std::panic::catch_unwind(|| push_sunbird(orig, list, rows));
+         let _ = std::panic::catch_unwind(|| push_sunbird(VecPusher::Function(orig), list, rows));
       }
    }
    // SAFETY: forwards both arguments verbatim to the original push.
@@ -1008,7 +1035,7 @@ unsafe extern "C" fn push_detour(list: *mut c_void, entry: *mut u8) {
 
 /// Uses the host's category and row constructors so Sunbird follows its sidebar
 /// styling.
-fn push_sunbird(push: PushFn, list: *mut c_void, rows: &Rows) {
+fn push_sunbird(push: VecPusher, list: *mut c_void, rows: &Rows) {
    if let Some(group) = &rows.group {
       let mut entry = Scratch::<MAX_ENTRY>::zeroed();
       let heading = Heading {
@@ -1023,7 +1050,7 @@ fn push_sunbird(push: PushFn, list: *mut c_void, rows: &Rows) {
       // label data.
       unsafe {
          (group.heading)(entry.as_mut_ptr(), &raw const heading);
-         push(list, entry.as_mut_ptr());
+         push.push(list, entry.as_mut_ptr());
       }
       // Each click selects its tab by position in `ALL`, so a hidden tab is
       // skipped only after the zip.
@@ -1036,13 +1063,20 @@ fn push_sunbird(push: PushFn, list: *mut c_void, rows: &Rows) {
       let mut separator = Scratch::<MAX_ENTRY>::zeroed();
       separator.put(0, group.separator);
       // SAFETY: push moves the entry.
-      unsafe { push(list, separator.as_mut_ptr()) };
+      unsafe { push.push(list, separator.as_mut_ptr()) };
    } else {
       push_page(push, list, rows, Tab::General, rows.icon, &rows.click);
    }
 }
 
-fn push_page(push: PushFn, list: *mut c_void, rows: &Rows, tab: Tab, icon: u16, click: &RcFnVtbl) {
+fn push_page(
+   push: VecPusher,
+   list: *mut c_void,
+   rows: &Rows,
+   tab: Tab,
+   icon: u16,
+   click: &RcFnVtbl,
+) {
    let id = tab.id();
    let mut entry = Scratch::<MAX_ENTRY>::zeroed();
    let closure = Scratch::<MAX_CLOSURE>::zeroed();
@@ -1064,7 +1098,7 @@ fn push_page(push: PushFn, list: *mut c_void, rows: &Rows, tab: Tab, icon: u16, 
          closure.as_ptr(),
       );
       entry.put(rows.click_offset, ptr::from_ref(click));
-      push(list, entry.as_mut_ptr());
+      push.push(list, entry.as_mut_ptr());
    }
 }
 

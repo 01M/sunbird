@@ -18,6 +18,7 @@ use crate::{
       Value,
    },
 };
+#[cfg(desktop_locators)] use crate::locate::vec_push::VecPush;
 #[cfg(desktop_locators)]
 use crate::{
    index::{
@@ -294,8 +295,7 @@ pub struct MessageMenu {
    /// `with_color(out, item, color)`, which Discord calls with 2 (danger) on
    /// destructive actions.
    pub with_color:             Option<usize>,
-   /// `Vec<MenuItem>::push(vec, item)`.
-   pub vec_push:               usize,
+   pub vec_push:               VecPush,
    /// `MenuItem::Separator`'s tag, from a push of an item that is only a tag.
    pub separator_tag:          Option<u64>,
    pub layout:                 MenuLayout,
@@ -661,22 +661,11 @@ fn menu_from(ix: &Index<'_>, build: Func<'_>) -> Found<MessageMenu> {
    let after_icon = calls
       .windows(2)
       .filter_map(|pair| (pair[0].1 == with_icon).then_some(pair[1].1));
-   let vec_push = most_common(after_icon, 3).ok_or("Vec<MenuItem>::push not found")?;
-   let push = ix.func(vec_push)?;
-   let push_steps = push.flat_steps();
-   let size = copies(ix, &push_steps, &regs_of(ix, &push_steps))
-      .first()
-      .map(|copy| copy.len)
-      .ok_or("Vec<MenuItem>::push copy not found")?;
+   let pushed = most_common(after_icon, 3).ok_or("Vec<MenuItem>::push not found")?;
+   let vec_push = VecPush::decode(ix, pushed)?;
+   let size = vec_push.size();
 
-   let with_color = with_color(
-      ix,
-      &build,
-      &calls,
-      &regs,
-      [with_icon, with_id, vec_push],
-      value,
-   );
+   let with_color = with_color(ix, &build, &calls, &regs, [with_icon, with_id, pushed], value);
 
    let mut decoded = Vec::new();
    let mut seen = HashSet::new();
@@ -753,7 +742,10 @@ fn menu_from(ix: &Index<'_>, build: Func<'_>) -> Found<MessageMenu> {
       with_icon,
       with_color,
       vec_push,
-      separator_tag: separator_tag(ix, &push, &layout),
+      separator_tag: match vec_push {
+         VecPush::Function { push, .. } => separator_tag(ix, &ix.func(push)?, &layout),
+         VecPush::Inline { .. } => None,
+      },
       layout,
    })
 }

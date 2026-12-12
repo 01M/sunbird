@@ -106,6 +106,7 @@ pub mod stream;
 pub mod user_link;
 #[cfg(desktop_locators)]
 pub mod user_panel;
+pub mod vec_push;
 #[cfg(desktop_locators)]
 pub mod video;
 #[cfg(desktop_locators)]
@@ -1308,7 +1309,10 @@ pub const LOCATORS: &[Locator] = &[
                   (None, _) => Err(err),
                }
             })?,
-            hookable(ix, rows.push)?
+            match rows.push {
+               vec_push::VecPush::Function { push, .. } => hookable(ix, push)?,
+               vec_push::VecPush::Inline { grow, .. } => format!("inline, grow {grow:#x}"),
+            }
          ))
       },
    },
