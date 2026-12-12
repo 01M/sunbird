@@ -307,6 +307,28 @@ pub static WAYLAND_FRAME: Locator<locate::WaylandFrame> =
 pub static SUBMENU: Locator<SubmenuLayout> = Locator::new("menu::submenu", |ix| menu::submenu(ix));
 pub static MANA_THEME: Locator<ManaTheme> =
    Locator::new("mana_theme::mana_theme", |ix| mana_theme::mana_theme(ix));
+pub static ELEMENT_LAYOUT: Locator<locate::elements::ElementLayout> =
+   Locator::new("elements::element_layout", |ix| locate::elements::element_layout(ix));
+pub static ELEMENT_STYLES: Locator<locate::elements::ElementStyles> =
+   Locator::new("elements::element_styles", |ix| {
+      let layouts = GPUI_LAYOUTS.get(ix)?;
+      // The names and arguments `gpui::locate_svg` and `locate_img` save these under.
+      let svg = get("svg::svg_builders", || locate::svg::svg_builders(ix))?;
+      let img = get("image::img_builders", || {
+         locate::image::img_builders(ix, layouts.div.interactivity_size)
+      })?;
+      locate::elements::element_styles(ix, &GPUI.get(ix)?, &layouts, &svg, &img)
+   });
+pub static ELEMENT_NODES: Locator<locate::elements::NodeLayout> =
+   Locator::new("elements::node_layout", |ix| locate::elements::node_layout(ix));
+pub static ELEMENT_SVG: Locator<locate::svg::SvgLayout> = Locator::new("svg::svg_layout", |ix| {
+   locate::svg::svg_layout(
+      ix,
+      &get("svg::svg_builders", || locate::svg::svg_builders(ix))?,
+   )
+});
+pub static ELEMENT_PAINTS: Locator<locate::paint::Paints> =
+   Locator::new("paint::paints", |ix| locate::paint::paints(ix));
 pub static SCENE_DRAW: Locator<SceneDraw> =
    Locator::new("mana_theme::scene_draw", |ix| mana_theme::scene_draw(ix));
 #[cfg(all(x86_desktop, any(windows, target_os = "linux")))]

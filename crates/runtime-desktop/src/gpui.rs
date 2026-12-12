@@ -86,6 +86,26 @@ impl SharedString {
       }
    }
 
+   /// Where the text of the `SharedString` at `at` lies, read without
+   /// touching the text: inline after its tag, a static's own, or an
+   /// `Arc<str>`'s after its two counts. `None` for a tag no `SharedString`
+   /// has, or a null or misaligned pointer.
+   ///
+   /// # Safety
+   /// `at` is readable for a `SharedString`'s 24 bytes, aligned or not.
+   pub unsafe fn text_at(at: *const u8) -> Option<(*const u8, usize)> {
+      // SAFETY: the caller's 24 readable bytes; a copy owns nothing to drop.
+      let string = unsafe { at.cast::<Self>().read_unaligned() };
+      match string.tag {
+         len @ 0..Self::STATIC => Some((at.wrapping_add(1), len.into())),
+         Self::STATIC if !string.ptr.is_null() => Some((string.ptr, string.len)),
+         Self::ARC if !string.ptr.is_null() && string.ptr.addr().is_multiple_of(8) => {
+            Some((string.ptr.wrapping_add(16), string.len))
+         },
+         _ => None,
+      }
+   }
+
    /// An `Arc<str>` on Discord's heap, which Discord frees with the element
    /// it moves into. Interned only before the builders resolve.
    pub fn from_str(s: &str) -> Self {
@@ -263,6 +283,13 @@ pub enum BtnSize {
 /// Encodes `Some(Length::Definite(DefiniteLength::Fraction(1.0)))` (`w_full` /
 /// `h_full`) in GPUI's `StyleRefinement`.
 pub const W_FULL: u64 = 0x3F80_0000_0000_0002;
+
+/// Encodes `Some(Length::Auto)`.
+pub const LENGTH_AUTO: u64 = 0xFFFF_FFFF;
+
+/// `Option<Display>`'s `None` variant of taffy's `Display { Block, Flex, Grid,
+/// None }`.
+pub const DISPLAY_NONE: u8 = 3;
 
 /// Encodes `Some(AbsoluteLength::Pixels(px))` in GPUI's `StyleRefinement`.
 pub fn gpui_px(px: f32) -> u64 {
@@ -984,6 +1011,14 @@ pub struct Style {
 }
 
 impl Style {
+   /// The `StyleRefinement` at `ptr`.
+   ///
+   /// # Safety
+   /// `ptr` is a live `StyleRefinement` of `at.bytes` bytes.
+   pub const unsafe fn at(ptr: *mut u8, at: &'static StyleOffsets) -> Self {
+      Self { ptr, at }
+   }
+
    fn put<T>(&self, field: usize, value: T) {
       if field + size_of::<T>() <= self.at.bytes {
          // SAFETY: `ptr` is the live `StyleRefinement` of `at.bytes` bytes that
@@ -1042,6 +1077,19 @@ impl Style {
 
    pub fn shared_string(&self, field: usize, value: SharedString) {
       self.put(field, value);
+   }
+
+   /// The color of a `Some(Background::Solid(hsla))`: tag `0`, a color space
+   /// that is not `None`'s `2`.
+   pub fn solid(&self) -> Option<[f32; 4]> {
+      let field = self.at.background;
+      (field + 0x18 <= self.at.bytes)
+         .then(|| {
+            // SAFETY: `ptr` is a live `StyleRefinement` of `at.bytes` bytes.
+            unsafe { self.ptr.add(field).cast::<[u32; 6]>().read_unaligned() }
+         })
+         .filter(|words| words[0] == 0 && words[1] != 2)
+         .map(|words| std::array::from_fn(|at| f32::from_bits(words[2 + at])))
    }
 
    /// `Some(Background::Solid(hsla))`: tag `0`, the color at `+8`, and zeroed
@@ -1512,8 +1560,7 @@ pub fn hover_background(div: &mut RawDiv, id: &str, color: [f32; 4]) {
 /// A fresh `Div`'s untouched base `StyleRefinement`, for builds that inline
 /// `StyleRefinement::default`. Its unset fields own nothing, so byte copies
 /// of it are independent defaults.
-#[cfg(x86_desktop)]
-fn unset_refinement() -> Option<&'static [u8]> {
+pub fn unset_refinement() -> Option<&'static [u8]> {
    static UNSET: OnceLock<Option<Box<[u8]>>> = OnceLock::new();
    UNSET
       .get_or_init(|| {
@@ -2205,17 +2252,10 @@ pub fn native_select(
 /// # Safety
 /// `ss` points to a live `SharedString`.
 pub unsafe fn shared_str(ss: *const SharedString) -> Option<String> {
-   // SAFETY: the caller's `SharedString`, whose tag says where its bytes are.
+   // SAFETY: the caller's live `SharedString`, whose text lives with it.
    let bytes = unsafe {
-      let ss = &*ss;
-      match ss.tag {
-         SharedString::STATIC => slice::from_raw_parts(ss.ptr, ss.len),
-         SharedString::ARC => slice::from_raw_parts(ss.ptr.add(16), ss.len),
-         len @ 0..SharedString::STATIC => {
-            slice::from_raw_parts(ptr::from_ref(ss).cast::<u8>().add(1), len.into())
-         },
-         _ => return None,
-      }
+      let (text, len) = SharedString::text_at(ss.cast())?;
+      slice::from_raw_parts(text, len)
    };
    str::from_utf8(bytes).ok().map(str::to_owned)
 }
