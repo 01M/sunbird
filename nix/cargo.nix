@@ -17,6 +17,7 @@ let
       ../Cargo.toml
       ../Cargo.lock
       ../crates
+      ../docs/element-rules.md
       ../wit
     ];
   };

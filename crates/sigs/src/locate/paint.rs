@@ -314,6 +314,7 @@ fn quad_shape(ix: &Index<'_>, quad: &Func<'_>, arg: Reg) -> Found<QuadShape> {
          bytes = bytes.max(at + size);
          pairs.extend((size == 8).then_some(at));
       }
+      products.extend(held.products(&float, through));
       let field = |operand, size| held.field(operand, size, through);
       match float {
          Float::Add { a, b, .. } => {
@@ -326,15 +327,6 @@ fn quad_shape(ix: &Index<'_>, quad: &Func<'_>, arg: Reg) -> Found<QuadShape> {
             }
          },
          Float::Mul { a, lanes: true, .. } => scaled.extend(field(a, 16)),
-         Float::Mul {
-            a, b, lanes: false, ..
-         } => {
-            match (field(a, 4), field(b, 4)) {
-               (Some(at), None) => products.push((b, at)),
-               (None, Some(at)) => products.push((a, at)),
-               _ => {},
-            }
-         },
          Float::Cmp(a, b) if held.zero(b) => zeroed.extend(field(a, 4)),
          Float::Cmp(a, b) if held.zero(a) => zeroed.extend(field(b, 4)),
          _ => {},
@@ -344,7 +336,7 @@ fn quad_shape(ix: &Index<'_>, quad: &Func<'_>, arg: Reg) -> Found<QuadShape> {
    let background = only(words, "PaintQuad background")?;
    let solid = background + 8 + ALPHA;
    let gradient = background..background + layout::BACKGROUND;
-   let fades = |by: Operand| products.contains(&(by, solid));
+   let fades = |by: Source| products.contains(&(by, solid));
    let border_color = products
       .iter()
       .filter(|&&(by, at)| fades(by) && !gradient.contains(&at))
@@ -356,22 +348,30 @@ fn quad_shape(ix: &Index<'_>, quad: &Func<'_>, arg: Reg) -> Found<QuadShape> {
          .filter(|&&(by, _)| !fades(by))
          .map(|&(_, at)| at),
    );
+   let sides = zeroed
+      .iter()
+      .copied()
+      .filter(|&at| (1..4).all(|side| zeroed.contains(&(at + 4 * side))))
+      .collect();
+   let bounds = only(bounds(sums, &addends, &pairs), "PaintQuad bounds")?;
+   let border_widths = only(sides, "PaintQuad border widths")?;
+   scaled.retain(|&at| {
+      [bounds, border_widths]
+         .iter()
+         .all(|&part| !(part..part + 16).contains(&at))
+         && !gradient.contains(&at)
+   });
    let corner_radii = scaled
       .iter()
       .min()
       .copied()
       .filter(|&corners| scaled.iter().all(|&at| at < corners + 16))
       .ok_or_else(|| format!("PaintQuad corner radii are no one set: {scaled:x?}"))?;
-   let sides = zeroed
-      .iter()
-      .copied()
-      .filter(|&at| (1..4).all(|side| zeroed.contains(&(at + 4 * side))))
-      .collect();
    let shape = QuadShape {
       background,
-      bounds: only(bounds(sums, &addends, &pairs), "PaintQuad bounds")?,
+      bounds,
       corner_radii,
-      border_widths: only(sides, "PaintQuad border widths")?,
+      border_widths,
       border_color: only(border_color, "PaintQuad border color")?,
       bytes,
    };
@@ -401,15 +401,98 @@ fn bounds(sums: Vec<usize>, addends: &[usize], pairs: &[usize]) -> Vec<usize> {
 }
 
 /// What a function's float registers and the stack slots it spills them to
-/// hold: a field of what a pointer leads to, as its offset and width, or zero.
-#[derive(Default)]
+/// hold: a field of what a pointer leads to, as its offset and width, or zero,
+/// and where each 4-byte lane came from.
 struct Held {
    fields: [Option<(usize, usize)>; 32],
    zeros:  u32,
    spills: HashMap<(Reg, isize), (usize, usize)>,
+   lanes:  [[Source; 4]; 32],
+   kept:   HashMap<(Reg, isize), [Source; 4]>,
+   next:   usize,
+}
+
+/// Where a float lane came from. Windows 2498 fades the border color's alpha
+/// in a lane beside three corner radii, so the multiplier is told by lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+   /// The 4-byte field at this offset of what the pointer leads to.
+   Field(usize),
+   /// What one instruction computed, numbered in order.
+   Value(usize),
+   /// Other memory.
+   Memory(Operand),
+}
+
+impl Default for Held {
+   fn default() -> Self {
+      Self {
+         fields: [None; 32],
+         zeros:  0,
+         spills: HashMap::new(),
+         lanes:  std::array::from_fn(|reg| {
+            std::array::from_fn(|lane| Source::Value(reg * 4 + lane))
+         }),
+         kept:   HashMap::new(),
+         next:   32 * 4,
+      }
+   }
 }
 
 impl Held {
+   /// The fields `float` multiplies, each with what it multiplies it by.
+   fn products(&self, float: &Float, through: &dyn Fn(Reg) -> bool) -> Vec<(Source, usize)> {
+      let (a, b) = match *float {
+         Float::Mul {
+            a, b, lanes: false, ..
+         } => {
+            let field = |operand| self.field(operand, 4, through);
+            let source = |operand| self.lanes(operand, through)[0];
+            return match (field(a), field(b)) {
+               (Some(at), None) => vec![(source(b), at)],
+               (None, Some(at)) => vec![(source(a), at)],
+               _ => Vec::new(),
+            };
+         },
+         Float::MulLanes { a, b, .. } => (a, b),
+         _ => return Vec::new(),
+      };
+      self
+         .lanes(a, through)
+         .into_iter()
+         .zip(self.lanes(b, through))
+         .filter_map(|lanes| {
+            match lanes {
+               (Source::Field(_), Source::Field(_)) => None,
+               (Source::Field(at), by) | (by, Source::Field(at)) => Some((by, at)),
+               _ => None,
+            }
+         })
+         .collect()
+   }
+
+   /// Where each lane of `operand` came from.
+   fn lanes(&self, operand: Operand, through: &dyn Fn(Reg) -> bool) -> [Source; 4] {
+      match operand {
+         Operand::Reg(reg) => self.lanes[usize::from(reg)],
+         Operand::Mem { base, offset, .. } if through(base) => {
+            std::array::from_fn(|lane| {
+               usize::try_from(offset)
+                  .map_or(Source::Memory(operand), |at| Source::Field(at + 4 * lane))
+            })
+         },
+         _ => [Source::Memory(operand); 4],
+      }
+   }
+
+   /// Gives every lane of `reg` a new value.
+   fn renew(&mut self, reg: Reg) {
+      for lane in &mut self.lanes[usize::from(reg)] {
+         *lane = Source::Value(self.next);
+         self.next += 1;
+      }
+   }
+
    /// The offset of the `size`-byte field `operand` holds, `through` telling
    /// which registers point to the quad.
    fn field(&self, operand: Operand, size: usize, through: &dyn Fn(Reg) -> bool) -> Option<usize> {
@@ -449,6 +532,15 @@ impl Held {
                   self.spills.get(&(load.base, slot)).copied()
                };
                self.set(reg, field, false);
+               self.renew(reg);
+               let lanes = &mut self.lanes[usize::from(reg)];
+               if let Some((at, size)) = field {
+                  for (lane, source) in lanes.iter_mut().enumerate().take(size / 4) {
+                     *source = Source::Field(at + 4 * lane);
+                  }
+               } else if let Some(&kept) = self.kept.get(&(load.base, slot)) {
+                  *lanes = kept;
+               }
             }
          },
          Float::Spill { reg, base, offset } => {
@@ -456,6 +548,7 @@ impl Held {
                Some(field) => self.spills.insert((base, offset), field),
                None => self.spills.remove(&(base, offset)),
             };
+            self.kept.insert((base, offset), self.lanes[usize::from(reg)]);
          },
          Float::Copy { dst, src } => {
             self.set(
@@ -463,10 +556,23 @@ impl Held {
                self.fields[usize::from(src)],
                self.zero(Operand::Reg(src)),
             );
+            self.lanes[usize::from(dst)] = self.lanes[usize::from(src)];
          },
-         Float::Zero(dst) => self.set(dst, None, true),
-         Float::Add { dst, .. } | Float::Mul { dst, .. } | Float::Write(dst) => {
+         Float::Shuffle { dst, picks } => {
             self.set(dst, None, false);
+            self.lanes[usize::from(dst)] =
+               picks.map(|(reg, lane)| self.lanes[usize::from(reg)][usize::from(lane)]);
+         },
+         Float::Zero(dst) => {
+            self.set(dst, None, true);
+            self.renew(dst);
+         },
+         Float::Add { dst, .. }
+         | Float::Mul { dst, .. }
+         | Float::MulLanes { dst, .. }
+         | Float::Write(dst) => {
+            self.set(dst, None, false);
+            self.renew(dst);
          },
          Float::Cmp(..) => {},
       }
@@ -536,6 +642,17 @@ pub(super) enum Float {
       b:     Operand,
       lanes: bool,
    },
+   /// `dst = a * b`, lane by lane.
+   MulLanes {
+      dst: Reg,
+      a:   Operand,
+      b:   Operand,
+   },
+   /// `dst`'s lanes taken from these lanes of these registers.
+   Shuffle {
+      dst:   Reg,
+      picks: [(Reg, u8); 4],
+   },
    /// Flags from comparing `a` with `b`.
    Cmp(Operand, Operand),
    /// Writes `reg` some other way.
@@ -561,7 +678,10 @@ impl Float {
    const fn read(&self) -> Option<(Reg, isize, usize)> {
       match *self {
          Self::Load(ref load) => Some((load.base, load.offset, load.regs.len() * load.size)),
-         Self::Add { b, .. } | Self::Mul { b, .. } | Self::Cmp(_, b) => {
+         Self::Add { b, .. }
+         | Self::Mul { b, .. }
+         | Self::MulLanes { b, .. }
+         | Self::Cmp(_, b) => {
             match b {
                Operand::Mem { base, offset, size } => Some((base, offset, size)),
                _ => None,
@@ -710,8 +830,44 @@ fn x86_float(ix: &Index<'_>, step: &Step) -> Option<Float> {
             lanes: false,
          }
       },
+      (Mnemonic::Mulps, Operand::Reg(dst), Some(b)) => {
+         Float::MulLanes {
+            dst,
+            a: Operand::Reg(dst),
+            b,
+         }
+      },
+      (mnemonic, Operand::Reg(dst), Some(Operand::Reg(src))) if shuffle(mnemonic).is_some() => {
+         let picks = shuffle(mnemonic)?;
+         let imm = insn.immediate8();
+         Float::Shuffle {
+            dst,
+            picks: std::array::from_fn(|lane| {
+               let (from_src, pick) = picks[lane];
+               let pick = pick.unwrap_or((imm >> (2 * lane)) & 3);
+               (if from_src { src } else { dst }, pick)
+            }),
+         }
+      },
       (Mnemonic::Ucomiss | Mnemonic::Comiss, a, Some(b)) => Float::Cmp(a, b),
       (_, Operand::Reg(dst), _) => Float::Write(dst),
+   })
+}
+
+/// For each lane of an SSE shuffle's result, whether it comes from the source
+/// rather than the destination, and which lane, `None` for `shufps`'s
+/// immediate.
+const fn shuffle(mnemonic: iced_x86::Mnemonic) -> Option<[(bool, Option<u8>); 4]> {
+   use iced_x86::Mnemonic;
+   let (dst, src) = (false, true);
+   Some(match mnemonic {
+      Mnemonic::Shufps => [(dst, None), (dst, None), (src, None), (src, None)],
+      Mnemonic::Unpcklps => [(dst, Some(0)), (src, Some(0)), (dst, Some(1)), (src, Some(1))],
+      Mnemonic::Movlhps => [(dst, Some(0)), (dst, Some(1)), (src, Some(0)), (src, Some(1))],
+      Mnemonic::Movsd => [(src, Some(0)), (src, Some(1)), (dst, Some(2)), (dst, Some(3))],
+      Mnemonic::Movsldup => [(src, Some(0)), (src, Some(0)), (src, Some(2)), (src, Some(2))],
+      Mnemonic::Movshdup => [(src, Some(1)), (src, Some(1)), (src, Some(3)), (src, Some(3))],
+      _ => return None,
    })
 }
 

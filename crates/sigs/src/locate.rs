@@ -2032,37 +2032,44 @@ fn hands_on_to_platform(ix: &Index<'_>, func: &Func<'_>) -> bool {
    };
    head.truncate(call + 1);
    let carriers = selectable::holders(ix.isa, &head, this);
+   let slots = |op: Op| -> Vec<(Reg, Reg, isize)> {
+      match op {
+         Op::Load {
+            reg,
+            base,
+            offset,
+            size: 8,
+         } => vec![(reg, base, offset)],
+         Op::LoadPair {
+            regs: [low, high],
+            base,
+            offset,
+            size: 8,
+         } => vec![(low, base, offset), (high, base, offset + 8)],
+         _ => Vec::new(),
+      }
+   };
    let vtables = head
       .iter()
       .zip(carriers)
-      .filter_map(|(step, set)| {
-         match step.op {
-            Op::Load {
-               reg,
-               base,
-               offset: 8,
-               size: 8,
-            } if set & 1 << base != 0 => Some(reg),
-            _ => None,
-         }
+      .flat_map(|(step, set)| {
+         slots(step.op)
+            .into_iter()
+            .filter(move |&(_, base, offset)| offset == 8 && set & 1 << base != 0)
+            .map(|(reg, ..)| reg)
       })
       .collect::<Vec<_>>();
    let method = head.iter().any(|step| {
-      let slot = match (step.op, step.native) {
-         (
-            Op::Load {
-               base,
-               offset: FIRST_METHOD,
-               size: 8,
-               ..
-            },
-            _,
-         ) => Some(base),
-         (Op::Other, Native::X86(_)) if flow::calls(step) => {
+      let slot = match step.native {
+         Native::X86(_) if flow::calls(step) => {
             x86_memory(ix, step)
                .and_then(|(base, offset, _)| (offset == FIRST_METHOD).then_some(base))
          },
-         _ => None,
+         _ => {
+            slots(step.op)
+               .into_iter()
+               .find_map(|(_, base, offset)| (offset == FIRST_METHOD).then_some(base))
+         },
       };
       slot.is_some_and(|base| vtables.contains(&base))
    });
