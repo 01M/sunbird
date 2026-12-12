@@ -1457,7 +1457,7 @@ pub const LOCATORS: &[Locator] = &[
             let gpui = gpui::gpui(ix)?;
             let layout = gpui_layout::gpui_layouts(ix, &gpui)?;
             let svg = svg::svg_builders(ix)?;
-            let img = image::img_builders(ix, layout.div.interactivity_size)?;
+            let img = image::img_builders(ix, &layout.div)?;
             elements::element_styles(ix, &gpui, &layout, &svg, &img)
                .map(|found| format!("{found:x?}"))
          })

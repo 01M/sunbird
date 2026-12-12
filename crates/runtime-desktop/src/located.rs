@@ -315,7 +315,7 @@ pub static ELEMENT_STYLES: Locator<locate::elements::ElementStyles> =
       // The names and arguments `gpui::locate_svg` and `locate_img` save these under.
       let svg = get("svg::svg_builders", || locate::svg::svg_builders(ix))?;
       let img = get("image::img_builders", || {
-         locate::image::img_builders(ix, layouts.div.interactivity_size)
+         locate::image::img_builders(ix, &layouts.div)
       })?;
       locate::elements::element_styles(ix, &GPUI.get(ix)?, &layouts, &svg, &img)
    });
