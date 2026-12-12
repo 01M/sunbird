@@ -15,11 +15,19 @@
 //!   shipping against it. With `out`, it also writes `events` to `out.events`.
 //! - `dis <addr> [count]`: the bounds of the function holding `addr`, and
 //!   `count` instructions from `addr` to that function's end.
+//! - `explain <locator> <check> [--old <binary> <check>]`: the locator's line
+//!   in this file's `check` output, and with a build it passed on, the three
+//!   functions here most like each one it found there.
+//! - `match <new> <old check> [new check]`: where each function a locator found
+//!   sits on another build, from what both builds' functions load and call
+//!   (`matcher.rs`).
 //! - `colors`: a mobile library's color tables for `scripts/mobile-colors.py`.
 //!   Its last line says whether the slot list Sunbird ships fits them.
 //!
 //! Addresses are hex at the file's preferred base. One below the base is an
 //! RVA. Every address printed carries its RVA too, for a live process's base.
+
+mod matcher;
 
 use std::{
    collections::HashMap,
@@ -76,8 +84,9 @@ use phoenix_themes::mobile::SlotMap;
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
                      main.jsbundle> [check [out] | events | strings <text> | refs <addr> [end] | \
-                     dis <addr> [count] | explain <addr> | ops <addr> [count] | source <path \
-                     suffix> | colors]";
+                     dis <addr> [count] | explain <addr> | explain <locator> <check> [--old <old \
+                     binary> <old check>] | ops <addr> [count] | source <path suffix> | colors | \
+                     match <new binary> <old check> [new check]]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -137,11 +146,19 @@ fn main() -> misstep::Result<()> {
          }
          Ok(())
       },
-      Some("explain") => {
+      Some("explain")
+         if args
+            .get(2)
+            .is_some_and(|arg| usize::from_str_radix(arg.trim_start_matches("0x"), 16).is_ok()) =>
+      {
          let ix = Index::new(image, isa_of(image, parsed.machine()));
          explain(&ix, addr(2)?, base);
          Ok(())
       },
+      Some("explain") => {
+         explain_locator(&Index::new(image, isa_of(image, parsed.machine())), &args)
+      },
+      Some("match") => match_builds(&Index::new(image, isa_of(image, parsed.machine())), &args),
       Some("colors") => colors(&Index::new(image, isa_of(image, parsed.machine()))),
       Some("strings") => tools.strings(args.get(2).context(USAGE)?),
       Some("scan") => tools.scan(&args[2..].join(" ")),
@@ -177,6 +194,45 @@ const fn isa_of(image: &Image<'_>, machine: Machine) -> Isa {
       Machine::Aarch64 => Isa::Aarch64,
       Machine::Arm => Isa::Thumb2,
    }
+}
+
+/// `explain <locator> <check> [--old <binary> <check>]` on the build `ix`
+/// indexes.
+fn explain_locator(ix: &Index<'_>, args: &[String]) -> misstep::Result<()> {
+   let old_data = match args.get(4).map(String::as_str) {
+      Some("--old") => {
+         let path = args.get(5).context(USAGE)?;
+         Some((fs::read(path).with_context(|| format!("reading {path}"))?, path))
+      },
+      _ => None,
+   };
+   let old_parsed = old_data
+      .as_ref()
+      .map(|(data, path)| BinaryFile::parse(path, data))
+      .transpose()?;
+   let old_ix = old_parsed
+      .as_ref()
+      .map(|parsed| Index::new(parsed.image(), isa_of(parsed.image(), parsed.machine())));
+   matcher::explain(
+      ix,
+      args.get(3).context(USAGE)?,
+      args.get(2).context(USAGE)?,
+      old_ix.as_ref().zip(args.get(6).map(String::as_str)),
+   )
+}
+
+/// `match <new binary> <old check> [new check]` from the build `old` indexes.
+fn match_builds(old: &Index<'_>, args: &[String]) -> misstep::Result<()> {
+   let new_path = args.get(2).context(USAGE)?;
+   let new_data = fs::read(new_path).with_context(|| format!("reading {new_path}"))?;
+   let new_parsed = BinaryFile::parse(new_path, &new_data)?;
+   let new_image = new_parsed.image();
+   matcher::run(
+      old,
+      &Index::new(new_image, isa_of(new_image, new_parsed.machine())),
+      args.get(3).context(USAGE)?,
+      args.get(4).map(String::as_str),
+   )
 }
 
 /// What the function holding `addr` is reachable from: the panic locations,
