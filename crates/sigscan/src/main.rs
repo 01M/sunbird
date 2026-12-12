@@ -145,13 +145,17 @@ enum Command {
    Source { suffix: String },
    /// explain the function holding an address, or a locator's line in check
    Explain {
-      /// a hex address or a locator name
+      /// a hex address, a locator name or `misses` for all failures
       target: Explained,
       /// this file's `check` output, for a locator
       check:  Option<PathBuf>,
       /// a build the locator passed on, then that build's `check` output
       #[pound(long, num_args = 2, max_values = 2, value_name = "PATH")]
       old:    Vec<PathBuf>,
+      #[pound(long)]
+      after:  Option<PathBuf>,
+      #[pound(long)]
+      brief:  bool,
    },
    /// find each function a locator found here on another build
    Match {
@@ -255,8 +259,14 @@ fn main() -> misstep::Result<()> {
       },
       Command::Explain {
          target: Explained::Addr(addr),
+         after,
+         brief,
          ..
       } => {
+         if after.is_some() || brief {
+            return Err(misstep::Report::msg("--after and --brief need a locator name"));
+         }
+
          explain(&index(), addr.resolve(base), base);
          Ok(())
       },
@@ -264,9 +274,11 @@ fn main() -> misstep::Result<()> {
          target: Explained::Locator(locator),
          check,
          old,
+         after,
+         brief,
       } => {
          let check = check.context("explain <locator> needs this file's check output")?;
-         explain_locator(&index(), &locator, &check, &old)
+         explain_locator(&index(), &locator, &check, &old, after.as_deref(), brief)
       },
       Command::Match {
          new,
@@ -314,6 +326,8 @@ fn explain_locator(
    locator: &str,
    check: &Path,
    old: &[PathBuf],
+   after: Option<&Path>,
+   brief: bool,
 ) -> misstep::Result<()> {
    let old_data = match old {
       [binary, _] => {
@@ -337,6 +351,8 @@ fn explain_locator(
       check,
       locator,
       old_ix.as_ref().zip(old.get(1).map(PathBuf::as_path)),
+      after,
+      brief,
    )
 }
 

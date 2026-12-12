@@ -24,15 +24,22 @@ use std::{
    time::Instant,
 };
 
-use misstep::ResultExt;
+use misstep::{
+   OptionExt,
+   Report,
+   ResultExt,
+};
 use phoenix_hook::{
    arm64,
    x86,
 };
-use phoenix_sigs::index::{
-   Index,
-   Isa,
-   op::Op,
+use phoenix_sigs::{
+   index::{
+      Index,
+      Isa,
+      op::Op,
+   },
+   locate::LOCATORS,
 };
 
 /// Callers or callees a function can have before the walk stops expanding it,
@@ -202,17 +209,34 @@ fn hashed(kind: u8, bytes: &[u8]) -> u64 {
 /// of 0x400000 or more it printed with the field it came from.
 type Found = (bool, Vec<(String, usize)>);
 
+fn check_row(line: &str) -> Option<(bool, &str, &str)> {
+   let (passed, rest) = match line.split_at_checked(6)? {
+      ("ok    ", rest) => (true, rest),
+      ("MISS  ", rest) => (false, rest),
+      _ => return None,
+   };
+
+   let (name, values) = rest.split_at_checked(21)?;
+
+   if !name.ends_with(' ') {
+      let full = LOCATORS
+         .iter()
+         .map(|entry| entry.name)
+         .filter(|key| {
+            rest
+               .strip_prefix(key)
+               .is_some_and(|tail| tail.starts_with(' '))
+         })
+         .max_by_key(|key| key.len())?;
+      return Some((passed, full, rest.get(full.len() + 1..)?));
+   }
+
+   Some((passed, name.trim_end(), values))
+}
+
 fn parse_check(text: &str) -> BTreeMap<String, Found> {
    let mut out = BTreeMap::new();
-   for line in text.lines() {
-      let (ok, rest) = if let Some(rest) = line.strip_prefix("ok    ") {
-         (true, rest)
-      } else if let Some(rest) = line.strip_prefix("MISS  ") {
-         (false, rest)
-      } else {
-         continue;
-      };
-      let (name, values) = rest.split_at(rest.len().min(21));
+   for (ok, name, values) in text.lines().filter_map(check_row) {
       let mut found = Vec::new();
       let mut key = String::new();
       for (index, word) in values
@@ -238,7 +262,7 @@ fn parse_check(text: &str) -> BTreeMap<String, Found> {
          }
          key.clear();
       }
-      out.insert(name.trim().to_owned(), (ok, found));
+      out.insert(name.to_owned(), (ok, found));
    }
    out
 }
@@ -361,10 +385,13 @@ fn propose(old: &mut Side<'_>, new: &mut Side<'_>, seeds: &[usize]) -> (Matches,
          .into_iter()
          .map(|(hit, dot)| {
             let cosine = dot / (own * new_norms[&hit]).max(f64::MIN_POSITIVE);
-            (hit, 0.8f64.mul_add(cosine, 0.2 * shape(features, new_features[&hit])))
+            (
+               hit,
+               0.8f64.mul_add(cosine, 0.2 * shape(features, new_features[&hit])),
+            )
          })
          .collect::<Vec<(usize, f64)>>();
-      scored.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
+      scored.sort_unstable_by(|left, right| right.1.total_cmp(&left.1).then(left.0.cmp(&right.0)));
       scored.truncate(8);
       content.insert(start, scored);
    }
@@ -405,7 +432,12 @@ fn propose(old: &mut Side<'_>, new: &mut Side<'_>, seeds: &[usize]) -> (Matches,
             }
          }
       }
-      pairs.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+      pairs.sort_unstable_by(|left, right| {
+         right
+            .0
+            .total_cmp(&left.0)
+            .then((left.1, left.2).cmp(&(right.1, right.2)))
+      });
       let mut taken_old = HashSet::new();
       let mut taken_new = HashSet::new();
       let mut next = Matches::new();
@@ -537,53 +569,195 @@ pub fn explain(
    new_check: &Path,
    locator: &str,
    old: Option<(&Index<'_>, &Path)>,
+   after: Option<&Path>,
+   brief: bool,
 ) -> misstep::Result<()> {
    let clock = Instant::now();
-   let text =
-      fs::read_to_string(new_check).with_context(|| format!("reading {}", new_check.display()))?;
-   let line = text
-      .lines()
-      .find(|line| line.get(6..).is_some_and(|rest| rest.starts_with(locator)))
-      .ok_or_else(|| {
-         misstep::Report::msg(format!("{} has no line for {locator}", new_check.display()))
-      })?;
-   println!("{line}");
-   let Some((old, old_check)) = old else {
+   let read =
+      |path: &Path| fs::read_to_string(path).with_context(|| format!("reading {}", path.display()));
+   let text = read(new_check)?;
+   let batch = locator == "misses";
+   let mut rows = Vec::new();
+
+   for line in text.lines() {
+      let Some((passed, name, _)) = check_row(line) else {
+         if line.starts_with("MISS  ") {
+            return Err(Report::msg(format!("unrecognized failure {line}")));
+         }
+         continue;
+      };
+
+      let selected = if batch { !passed } else { name == locator };
+      if selected {
+         rows.push((name, line));
+      }
+   }
+
+   if rows.is_empty() {
+      if batch && text.lines().any(|line| check_row(line).is_some()) {
+         println!("no misses");
+         return Ok(());
+      }
+      return Err(Report::msg(format!(
+         "{} has no line for {locator}",
+         new_check.display()
+      )));
+   }
+
+   let Some((previous, old_check)) = old else {
+      if after.is_some() {
+         return Err(Report::msg("--after requires --old"));
+      }
+
+      for (_, line) in rows {
+         println!("{line}");
+      }
       return Ok(());
    };
-   let old_found = parse_check(
-      &fs::read_to_string(old_check).with_context(|| format!("reading {}", old_check.display()))?,
-   );
-   let (_, found) = old_found
-      .iter()
-      .find(|(name, _)| locator.starts_with(name.as_str()) || name.starts_with(locator))
-      .map(|(_, found)| found)
-      .filter(|(ok, _)| *ok)
-      .ok_or_else(|| {
-         misstep::Report::msg(format!("{locator} did not pass in {}", old_check.display()))
-      })?;
-   let (matches, candidates) = match_found(old, new, &old_found);
+
+   let source = parse_check(&read(old_check)?);
+   let checked = after
+      .map(read)
+      .transpose()?
+      .map(|output| parse_check(&output));
+   let (matches, candidates) = match_found(previous, new, &source);
+   let mut failed = 0;
+
+   for (name, line) in rows {
+      println!("{line}");
+      let Some((true, fields)) = source.get(name) else {
+         println!("  no passing baseline in {}", old_check.display());
+         failed += 1;
+         continue;
+      };
+
+      let verified = match &checked {
+         None => None,
+         Some(answers) => {
+            let Some(answer) = answers.get(name) else {
+               println!("  locator absent after edit");
+               failed += 1;
+               continue;
+            };
+            Some(answer)
+         },
+      };
+
+      let result = explain_fields(
+         previous,
+         new,
+         fields,
+         &matches,
+         &candidates,
+         verified,
+         brief,
+      );
+
+      if let Err(error) = result {
+         println!("  {error}");
+         failed += 1;
+      }
+   }
+
+   eprintln!("explain: {:.1} s", clock.elapsed().as_secs_f64());
+   if failed > 0 {
+      return Err(Report::msg(format!(
+         "{failed} locators could not be matched or confirmed"
+      )));
+   }
+
+   Ok(())
+}
+
+fn explain_fields(
+   old: &Index<'_>,
+   new: &Index<'_>,
+   found: &[(String, usize)],
+   matches: &Matches,
+   candidates: &Candidates,
+   after: Option<&Found>,
+   brief: bool,
+) -> misstep::Result<()> {
+   let verified = match after {
+      None => None,
+      Some((false, _)) => return Err(Report::msg("still missing after edit")),
+      Some((true, fields)) => {
+         if !fields
+            .iter()
+            .map(|pair| &pair.0)
+            .eq(found.iter().map(|pair| &pair.0))
+         {
+            return Err(Report::msg("locator fields changed, cannot score"));
+         }
+         Some(fields)
+      },
+   };
+
    let mut seen = HashSet::new();
-   for (field, addr) in found {
+   let mut first = 0;
+   let mut covered = 0;
+   let mut total = 0;
+
+   for (slot, (field, addr)) in found.iter().enumerate() {
       let Some(func) = start_of(old, *addr) else {
          continue;
       };
-      if !seen.insert(func) {
-         continue;
+      let ranked = shortlist(func, matches, candidates);
+      let show = seen.insert(func);
+
+      if show && brief {
+         let choices = ranked
+            .iter()
+            .map(|(hit, score)| format!("{hit:#x} ({score:.2})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+         let kind = if matches.contains_key(&func) {
+            "match"
+         } else {
+            "no match"
+         };
+         println!("  {field} {func:#x} {kind} [{choices}]");
+      } else if show {
+         println!(
+            "{field} old {func:#x} (+{:#x} into it)\n{}",
+            addr - func,
+            sketch(old, func)
+         );
+
+         if !matches.contains_key(&func) {
+            println!("  no match");
+         }
+
+         for (index, &(hit, score)) in ranked.iter().enumerate() {
+            let kind = if index == 0 && matches.contains_key(&func) {
+               "match"
+            } else {
+               "content"
+            };
+            println!("  {} {kind} ({score:.2})\n{}", index + 1, sketch(new, hit));
+         }
       }
-      let best = matches.get(&func).map_or_else(
-         || "no match".to_owned(),
-         |&(got, score)| format!("match {got:#x} ({score:.2})"),
-      );
-      println!(
-         "{field}: old {func:#x} (+{:#x} into it), {best}",
-         addr - func
-      );
-      for &(hit, score) in candidates.get(&func).into_iter().flatten().take(3) {
-         println!("  candidate ({score:.2})\n{}", sketch(new, hit));
+
+      if let Some(fields) = &verified {
+         let want = start_of(new, fields[slot].1).context("after field is not code")?;
+         total += 1;
+
+         if let Some(rank) = ranked.iter().position(|pair| pair.0 == want) {
+            first += usize::from(rank == 0);
+            covered += 1;
+            println!("  {field} confirmed {want:#x} at rank {}", rank + 1);
+         } else {
+            println!("  {field} rejected, check found {want:#x}");
+         }
       }
    }
-   eprintln!("explain: {:.1} s", clock.elapsed().as_secs_f64());
+   if verified.is_some() {
+      println!("{total} code fields, {first} first, {covered} top three");
+      if total == 0 || first != total {
+         return Err(Report::msg("not all first choices confirmed"));
+      }
+   }
+
    Ok(())
 }
 
@@ -662,4 +836,21 @@ pub fn run(
    }
    eprintln!("match: {:.1} s", clock.elapsed().as_secs_f64());
    Ok(())
+}
+
+fn shortlist(start: usize, matches: &Matches, candidates: &Candidates) -> Vec<(usize, f64)> {
+   let proposal = matches.get(&start).copied();
+   let mut ranked = proposal.into_iter().collect::<Vec<_>>();
+
+   ranked.extend(
+      candidates
+         .get(&start)
+         .into_iter()
+         .flatten()
+         .copied()
+         .filter(|pair| proposal.is_none_or(|best| best.0 != pair.0))
+         .take(3 - ranked.len()),
+   );
+
+   ranked
 }
