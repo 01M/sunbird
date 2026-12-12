@@ -112,8 +112,10 @@ if [ -z "$discord" ]; then
          for root in "${DISCORD_USER_DATA_DIR:-}" "${XDG_CONFIG_HOME:-}" "$HOME/.config"; do
             [ -n "$root" ] || continue
             for channel_dir in discord discordcanary discordptb discorddevelopment; do
+               # Patterns inside $( ) open with a paren: macOS's sh is bash 3.2,
+               # which ends the substitution at a bare one.
                for build in "$root/$channel_dir"/phoenix-[0-9]*.[0-9]*.[0-9]*; do
-                  case ${build##*/phoenix-} in *[!0-9.]* | *.*.*.*) continue ;; esac
+                  case ${build##*/phoenix-} in (*[!0-9.]* | *.*.*.*) continue ;; esac
                   for exe in bin/discord-phoenix bin/DiscordDevelopment \
                      Discord DiscordCanary DiscordPTB DiscordDevelopment; do
                      [ -f "$build/$exe" ] && [ -x "$build/$exe" ] || continue
@@ -331,7 +333,7 @@ case \$discord in
       builds=\${discord%/phoenix-[0-9]*/*}
       rest=\${discord#"\$builds"/phoenix-*/}
       newest=\$(for dir in "\$builds"/phoenix-[0-9]*.[0-9]*.[0-9]*; do
-         case \${dir##*/phoenix-} in *[!0-9.]* | *.*.*.*) continue ;; esac
+         case \${dir##*/phoenix-} in (*[!0-9.]* | *.*.*.*) continue ;; esac
          [ -e "\$dir/\$rest" ] && printf '%s\\n' "\${dir##*/phoenix-}"
       done | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
       [ -n "\$newest" ] && discord=\$builds/phoenix-\$newest/\$rest
