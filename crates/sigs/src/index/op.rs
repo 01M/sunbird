@@ -69,6 +69,10 @@ impl Isa {
    /// come before it: Win64 gives every argument the next place, System V and
    /// arm64 count each kind apart.
    #[must_use]
+   #[cfg_attr(
+      not(desktop_locators),
+      expect(unused_variables, reason = "only Win64, a desktop target, counts floats")
+   )]
    pub const fn int_arg(self, index: usize, floats: usize) -> usize {
       match self {
          #[cfg(desktop_locators)]
