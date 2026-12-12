@@ -20,6 +20,7 @@ use std::{
       Hash,
       Hasher,
    },
+   path::Path,
    time::Instant,
 };
 
@@ -533,28 +534,34 @@ fn sketch(ix: &Index<'_>, start: usize) -> String {
 /// When a `check` output can't be read or doesn't list `locator`.
 pub fn explain(
    new: &Index<'_>,
-   new_check: &str,
+   new_check: &Path,
    locator: &str,
-   old: Option<(&Index<'_>, &str)>,
+   old: Option<(&Index<'_>, &Path)>,
 ) -> misstep::Result<()> {
    let clock = Instant::now();
-   let text = fs::read_to_string(new_check).with_context(|| format!("reading {new_check}"))?;
+   let text =
+      fs::read_to_string(new_check).with_context(|| format!("reading {}", new_check.display()))?;
    let line = text
       .lines()
       .find(|line| line.get(6..).is_some_and(|rest| rest.starts_with(locator)))
-      .ok_or_else(|| misstep::Report::msg(format!("{new_check} has no line for {locator}")))?;
+      .ok_or_else(|| {
+         misstep::Report::msg(format!("{} has no line for {locator}", new_check.display()))
+      })?;
    println!("{line}");
    let Some((old, old_check)) = old else {
       return Ok(());
    };
-   let old_found =
-      parse_check(&fs::read_to_string(old_check).with_context(|| format!("reading {old_check}"))?);
+   let old_found = parse_check(
+      &fs::read_to_string(old_check).with_context(|| format!("reading {}", old_check.display()))?,
+   );
    let (_, found) = old_found
       .iter()
       .find(|(name, _)| locator.starts_with(name.as_str()) || name.starts_with(locator))
       .map(|(_, found)| found)
       .filter(|(ok, _)| *ok)
-      .ok_or_else(|| misstep::Report::msg(format!("{locator} did not pass in {old_check}")))?;
+      .ok_or_else(|| {
+         misstep::Report::msg(format!("{locator} did not pass in {}", old_check.display()))
+      })?;
    let (matches, candidates) = match_found(old, new, &old_found);
    let mut seen = HashSet::new();
    for (field, addr) in found {
@@ -589,16 +596,17 @@ pub fn explain(
 pub fn run(
    old: &Index<'_>,
    new: &Index<'_>,
-   old_check: &str,
-   new_check: Option<&str>,
+   old_check: &Path,
+   new_check: Option<&Path>,
 ) -> misstep::Result<()> {
    let clock = Instant::now();
-   let old_found =
-      parse_check(&fs::read_to_string(old_check).with_context(|| format!("reading {old_check}"))?);
+   let old_found = parse_check(
+      &fs::read_to_string(old_check).with_context(|| format!("reading {}", old_check.display()))?,
+   );
    let new_found = new_check
       .map(|path| {
          fs::read_to_string(path)
-            .with_context(|| format!("reading {path}"))
+            .with_context(|| format!("reading {}", path.display()))
             .map(|text| parse_check(&text))
       })
       .transpose()?;

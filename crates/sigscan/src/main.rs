@@ -13,8 +13,14 @@
 //! - `check [out]`: runs every locator the runtime uses on this file's platform
 //!   and exits 1 if any misses, so a new Discord build can be vetted before
 //!   shipping against it. With `out`, it also writes `events` to `out.events`.
+//! - `events`: the gateway registry's event names, one per line.
 //! - `dis <addr> [count]`: the bounds of the function holding `addr`, and
 //!   `count` instructions from `addr` to that function's end.
+//! - `ops <addr> [count]`: `count` decoded index ops from `addr`.
+//! - `flat <from> [to]`: an arm64 function with its outlined stubs inlined.
+//! - `source <suffix>`: the functions whose panic locations name a file ending
+//!   in `suffix`.
+//! - `explain <addr>`: what the function holding `addr` loads and calls.
 //! - `explain <locator> <check> [--old <binary> <check>]`: the locator's line
 //!   in this file's `check` output, and with a build it passed on, the three
 //!   functions here most like each one it found there.
@@ -31,12 +37,17 @@ mod matcher;
 
 use std::{
    collections::HashMap,
-   env,
+   convert::Infallible,
    fs,
    io::{
       self,
       Write,
    },
+   path::{
+      Path,
+      PathBuf,
+   },
+   str::FromStr,
    sync::LazyLock,
    thread::{
       Scope,
@@ -81,18 +92,117 @@ use phoenix_sigs::{
    registry::GatewayRegistry,
 };
 use phoenix_themes::mobile::SlotMap;
+use pound::Parse;
 
-const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
-                     main.jsbundle> [check [out] | events | strings <text> | refs <addr> [end] | \
-                     dis <addr> [count] | explain <addr> | explain <locator> <check> [--old <old \
-                     binary> <old check>] | ops <addr> [count] | source <path suffix> | colors | \
-                     match <new binary> <old check> [new check]]";
+/// Finds the code Sunbird hooks in a Discord binary.
+///
+/// With no command, dumps the gateway registry. Addresses are hex at the
+/// file's preferred base, and one below the base is an RVA.
+#[derive(Parse)]
+#[pound(name = "sigscan")]
+struct Cli {
+   /// a Discord library or executable, or an iOS Hermes bundle
+   binary:  PathBuf,
+   #[pound(subcommand)]
+   command: Option<Command>,
+}
+
+#[derive(Parse)]
+enum Command {
+   /// run every locator for this file's platform, exiting 1 on a miss
+   Check {
+      /// also write events to `<out>.events`
+      out: Option<PathBuf>,
+   },
+   /// print the gateway registry's event names, one per line
+   Events,
+   /// find where text sits, the code that loads it, and its functions
+   Strings { text: String },
+   /// find where a byte pattern like `48 8D ?? 05` matches in code
+   Scan {
+      #[pound(trailing)]
+      pattern: Vec<String>,
+   },
+   /// list the code and pointers that reference addr, or any of addr..end
+   Refs { addr: Addr, end: Option<Addr> },
+   /// disassemble count instructions from addr to its function's end
+   Dis {
+      addr:  Addr,
+      #[pound(default = "40")]
+      count: usize,
+   },
+   /// print count decoded index ops from addr
+   Ops {
+      addr:  Addr,
+      #[pound(default = "24")]
+      count: usize,
+   },
+   /// print an arm64 function with its outlined stubs inlined, from..to
+   Flat { from: Addr, to: Option<Addr> },
+   /// list the functions whose panic locations name a file ending in suffix
+   Source { suffix: String },
+   /// explain the function holding an address, or a locator's line in check
+   Explain {
+      /// a hex address or a locator name
+      target: Explained,
+      /// this file's `check` output, for a locator
+      check:  Option<PathBuf>,
+      /// a build the locator passed on, then that build's `check` output
+      #[pound(long, num_args = 2, max_values = 2, value_name = "PATH")]
+      old:    Vec<PathBuf>,
+   },
+   /// find each function a locator found here on another build
+   Match {
+      new:       PathBuf,
+      old_check: PathBuf,
+      new_check: Option<PathBuf>,
+   },
+   /// print a mobile library's color tables
+   Colors,
+}
+
+/// A hex address, either at the file's preferred base or an RVA below it.
+#[derive(Clone, Copy)]
+struct Addr(usize);
+
+impl Addr {
+   const fn resolve(self, base: usize) -> usize {
+      if self.0 < base { base + self.0 } else { self.0 }
+   }
+}
+
+impl FromStr for Addr {
+   type Err = String;
+
+   fn from_str(text: &str) -> Result<Self, Self::Err> {
+      usize::from_str_radix(text.trim_start_matches("0x"), 16)
+         .map(Self)
+         .map_err(|_| format!("{text} is not a hex address"))
+   }
+}
+
+/// What `explain` was given, an address when the text reads as hex.
+#[derive(Clone)]
+enum Explained {
+   Addr(Addr),
+   Locator(String),
+}
+
+impl FromStr for Explained {
+   type Err = Infallible;
+
+   fn from_str(text: &str) -> Result<Self, Self::Err> {
+      Ok(text
+         .parse()
+         .map_or_else(|_| Self::Locator(text.to_owned()), Self::Addr))
+   }
+}
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
-   let args = env::args().skip(1).collect::<Vec<String>>();
-   let path = args.first().context(USAGE)?;
-   let data = fs::read(path).with_context(|| format!("reading {path}"))?;
+   let cli = Cli::parse();
+   let path = cli.binary.display().to_string();
+   let data = fs::read(&cli.binary).with_context(|| format!("reading {path}"))?;
    if data.starts_with(&ios::HERMES_MAGIC) {
       let switch = ios::switch_entrypoint(&data).map_err(misstep::Report::msg)?;
       println!(
@@ -101,37 +211,27 @@ fn main() -> misstep::Result<()> {
       );
       return Ok(());
    }
-   let parsed = BinaryFile::parse(path, &data)?;
+   let parsed = BinaryFile::parse(&path, &data)?;
    let image = parsed.image();
    let base = image.pdata.map_or(0, |pdata| pdata.image_base);
-   let addr = |at: usize| -> misstep::Result<usize> {
-      let text = args.get(at).context(USAGE)?;
-      let value = usize::from_str_radix(text.trim_start_matches("0x"), 16)
-         .with_context(|| format!("{text} is not a hex address"))?;
-      Ok(if value < base { base + value } else { value })
-   };
+   let index = || Index::new(image, isa_of(image, parsed.machine()));
    let tools = Tools {
       image,
       base,
       arm64: parsed.machine() == Machine::Aarch64,
    };
-   match args.get(1).map(String::as_str) {
-      None => dump(image, isa_of(image, parsed.machine())),
-      Some("events") => events(image, &mut io::stdout().lock()),
-      Some("check") => check_build(&parsed, args.get(2).map(String::as_str)),
-      Some("ops") => {
-         let ix = Index::new(image, isa_of(image, parsed.machine()));
-         let at = addr(2)?;
-         let count = args
-            .get(3)
-            .map_or(Ok(24), |count| count.parse::<usize>())
-            .context(USAGE)?;
-         ops(image, &ix, at, count);
+   let Some(command) = cli.command else {
+      return dump(image, isa_of(image, parsed.machine()));
+   };
+   match command {
+      Command::Events => events(image, &mut io::stdout().lock()),
+      Command::Check { out } => check_build(&parsed, out.as_deref()),
+      Command::Ops { addr, count } => {
+         ops(image, &index(), addr.resolve(base), count);
          Ok(())
       },
-      Some("source") => {
-         let ix = Index::new(image, isa_of(image, parsed.machine()));
-         for func in ix.source(args.get(2).context(USAGE)?) {
+      Command::Source { suffix } => {
+         for func in index().source(&suffix) {
             let callees = func
                .calls()
                .iter()
@@ -146,41 +246,45 @@ fn main() -> misstep::Result<()> {
          }
          Ok(())
       },
-      Some("explain")
-         if args
-            .get(2)
-            .is_some_and(|arg| usize::from_str_radix(arg.trim_start_matches("0x"), 16).is_ok()) =>
-      {
-         let ix = Index::new(image, isa_of(image, parsed.machine()));
-         explain(&ix, addr(2)?, base);
+      Command::Explain {
+         target: Explained::Addr(addr),
+         ..
+      } => {
+         explain(&index(), addr.resolve(base), base);
          Ok(())
       },
-      Some("explain") => {
-         explain_locator(&Index::new(image, isa_of(image, parsed.machine())), &args)
+      Command::Explain {
+         target: Explained::Locator(locator),
+         check,
+         old,
+      } => {
+         let check = check.context("explain <locator> needs this file's check output")?;
+         explain_locator(&index(), &locator, &check, &old)
       },
-      Some("match") => match_builds(&Index::new(image, isa_of(image, parsed.machine())), &args),
-      Some("colors") => colors(&Index::new(image, isa_of(image, parsed.machine()))),
-      Some("strings") => tools.strings(args.get(2).context(USAGE)?),
-      Some("scan") => tools.scan(&args[2..].join(" ")),
-      Some("refs") => {
-         tools.refs(addr(2)?, args.get(3).map(|_| addr(3)).transpose()?);
+      Command::Match {
+         new,
+         old_check,
+         new_check,
+      } => match_builds(&index(), &new, &old_check, new_check.as_deref()),
+      Command::Colors => colors(&index()),
+      Command::Strings { text } => tools.strings(&text),
+      Command::Scan { pattern } => tools.scan(&pattern.join(" ")),
+      Command::Refs { addr, end } => {
+         tools.refs(addr.resolve(base), end.map(|end| end.resolve(base)));
          Ok(())
       },
-      Some("dis") => {
-         let count = args
-            .get(3)
-            .map_or(Ok(40), |count| count.parse::<usize>())
-            .context(USAGE)?;
-         tools.dis(addr(2)?, count);
+      Command::Dis { addr, count } => {
+         tools.dis(addr.resolve(base), count);
          Ok(())
       },
-      Some("flat") if tools.arm64 => {
-         let from = addr(2)?;
-         let to = args.get(3).map_or(Ok(from + 0x400), |_| addr(3))?;
-         tools.flat(from, to);
+      Command::Flat { from, to } => {
+         if !tools.arm64 {
+            return Err(misstep::Report::msg("flat reads only arm64 binaries"));
+         }
+         let from = from.resolve(base);
+         tools.flat(from, to.map_or(from + 0x400, |to| to.resolve(base)));
          Ok(())
       },
-      Some(_) => Err(misstep::Report::msg(USAGE)),
    }
 }
 
@@ -198,11 +302,19 @@ const fn isa_of(image: &Image<'_>, machine: Machine) -> Isa {
 
 /// `explain <locator> <check> [--old <binary> <check>]` on the build `ix`
 /// indexes.
-fn explain_locator(ix: &Index<'_>, args: &[String]) -> misstep::Result<()> {
-   let old_data = match args.get(4).map(String::as_str) {
-      Some("--old") => {
-         let path = args.get(5).context(USAGE)?;
-         Some((fs::read(path).with_context(|| format!("reading {path}"))?, path))
+fn explain_locator(
+   ix: &Index<'_>,
+   locator: &str,
+   check: &Path,
+   old: &[PathBuf],
+) -> misstep::Result<()> {
+   let old_data = match old {
+      [binary, _] => {
+         let path = binary.display().to_string();
+         Some((
+            fs::read(binary).with_context(|| format!("reading {path}"))?,
+            path,
+         ))
       },
       _ => None,
    };
@@ -215,23 +327,28 @@ fn explain_locator(ix: &Index<'_>, args: &[String]) -> misstep::Result<()> {
       .map(|parsed| Index::new(parsed.image(), isa_of(parsed.image(), parsed.machine())));
    matcher::explain(
       ix,
-      args.get(3).context(USAGE)?,
-      args.get(2).context(USAGE)?,
-      old_ix.as_ref().zip(args.get(6).map(String::as_str)),
+      check,
+      locator,
+      old_ix.as_ref().zip(old.get(1).map(PathBuf::as_path)),
    )
 }
 
 /// `match <new binary> <old check> [new check]` from the build `old` indexes.
-fn match_builds(old: &Index<'_>, args: &[String]) -> misstep::Result<()> {
-   let new_path = args.get(2).context(USAGE)?;
-   let new_data = fs::read(new_path).with_context(|| format!("reading {new_path}"))?;
-   let new_parsed = BinaryFile::parse(new_path, &new_data)?;
+fn match_builds(
+   old: &Index<'_>,
+   new: &Path,
+   old_check: &Path,
+   new_check: Option<&Path>,
+) -> misstep::Result<()> {
+   let new_path = new.display().to_string();
+   let new_data = fs::read(new).with_context(|| format!("reading {new_path}"))?;
+   let new_parsed = BinaryFile::parse(&new_path, &new_data)?;
    let new_image = new_parsed.image();
    matcher::run(
       old,
       &Index::new(new_image, isa_of(new_image, new_parsed.machine())),
-      args.get(3).context(USAGE)?,
-      args.get(4).map(String::as_str),
+      old_check,
+      new_check,
    )
 }
 
@@ -721,7 +838,7 @@ fn ops(image: &Image<'_>, ix: &Index<'_>, at: usize, count: usize) {
 }
 
 /// Runs [`check`], then with `out` writes `events` to `out.events`.
-fn check_build(parsed: &BinaryFile<'_>, out: Option<&str>) -> misstep::Result<()> {
+fn check_build(parsed: &BinaryFile<'_>, out: Option<&Path>) -> misstep::Result<()> {
    let image = parsed.image();
    let machine = parsed.machine();
    let family = if machine == Machine::X86_64
@@ -744,8 +861,14 @@ fn check_build(parsed: &BinaryFile<'_>, out: Option<&str>) -> misstep::Result<()
    };
    let mut buffer = Vec::new();
    events(image, &mut buffer)?;
-   fs::write(format!("{out}.events"), &buffer)?;
+   fs::write(beside(out, ".events"), &buffer)?;
    Ok(())
+}
+
+fn beside(out: &Path, suffix: &str) -> PathBuf {
+   let mut name = out.as_os_str().to_owned();
+   name.push(suffix);
+   PathBuf::from(name)
 }
 
 /// Prints the gateway registry's event names, one per line, for
@@ -948,7 +1071,8 @@ impl Tools<'_> {
    }
 
    fn scan(&self, pattern: &str) -> misstep::Result<()> {
-      let pattern = Pattern::leak(pattern.to_owned()).context(USAGE)?;
+      let pattern = Pattern::leak(pattern.to_owned())
+         .with_context(|| format!("{pattern} is not a byte pattern"))?;
       let found = self.image.scan(pattern);
       println!("{} matches", found.len());
       for at in found.into_iter().take(64) {
