@@ -28,6 +28,9 @@ mod discord_pins;
 #[cfg(any(windows, target_os = "linux"))] mod discord_prompt;
 #[cfg(any(windows, target_os = "linux"))] mod discord_update;
 mod discord_version;
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "../../inject/src/distro.rs"]
+mod distro;
 mod edge_scroll;
 mod elements;
 mod double_click;
