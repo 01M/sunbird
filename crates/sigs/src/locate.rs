@@ -34,6 +34,8 @@ pub mod favorite_media;
 #[cfg(desktop_locators)]
 pub mod serde_layout;
 #[cfg(desktop_locators)]
+pub mod debug_layout;
+#[cfg(desktop_locators)]
 pub mod folder_icon;
 #[cfg(desktop_locators)]
 pub mod elements;
@@ -1721,7 +1723,9 @@ pub const LOCATORS: &[Locator] = &[
          }
          let found = favorite_media::favorite_media(ix)?;
          hookable(ix, found.build)?;
-         hookable(ix, found.video.render)?;
+         if let Some(video) = &found.video {
+            hookable(ix, video.render)?;
+         }
          Ok(format!("{found:x?}"))
       },
    },
