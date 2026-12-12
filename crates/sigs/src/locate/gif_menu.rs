@@ -47,6 +47,8 @@ pub const ICON_CAP: usize = 0x20;
 
 /// The id of the menu's own "Copy Link" row.
 const COPY_LINK: &[u8] = b"gif-picker-copy-link";
+/// The id of the menu's "Favorite" row, which a second, copy-only menu lacks.
+const FAVORITE: &[u8] = b"gif-picker-favorite";
 /// The id of the element a picker GIF's menu hangs on.
 const RESULT_MENU: &[u8] = b"gif-result-menu";
 
@@ -124,6 +126,39 @@ fn loaded_once(ix: &Index<'_>, text: &[u8], what: &str) -> Found<(usize, usize)>
    )
 }
 
+/// The function loading Copy Link's id, and that id. Builds from 101557 also
+/// build a copy-only menu, so the picker's is the one loading Favorite's id
+/// too.
+fn builder(ix: &Index<'_>) -> Found<(usize, usize)> {
+   let loads = ix
+      .text(COPY_LINK)
+      .into_iter()
+      .flat_map(|hit| {
+         ix.loads_of(hit..hit + 1)
+            .into_iter()
+            .filter_map(move |(site, _)| Some((hit, ix.function(site)?.start)))
+      })
+      .collect::<Vec<_>>();
+   if loads.len() <= 1 {
+      return only(loads, "GIF picker menu builder");
+   }
+   // Windows pools the ids without a NUL, where `literal` finds no start.
+   let favorites = ix
+      .text(FAVORITE)
+      .into_iter()
+      .flat_map(|hit| ix.loaders(hit..hit + 1))
+      .chain(ix.literal(FAVORITE).iter().copied())
+      .map(|func| func.start)
+      .collect::<Vec<_>>();
+   only(
+      loads
+         .into_iter()
+         .filter(|(_, build)| favorites.contains(build))
+         .collect(),
+      "GIF picker menu builder",
+   )
+}
+
 /// Each call's step and target.
 fn calls(steps: &[Step]) -> Vec<(usize, usize)> {
    steps
@@ -189,7 +224,7 @@ fn stores_into(steps: &[Step], regs: &[Regs], range: Range<usize>, base: isize) 
 /// handler setter it ends in.
 pub fn gif_menu(ix: &Index<'_>) -> Found<GifMenu> {
    let [out, first, second, _] = args(ix)?;
-   let (id, build) = loaded_once(ix, COPY_LINK, "GIF picker menu builder")?;
+   let (id, build) = builder(ix)?;
    let steps = seeded_steps(ix, ix.func(build)?.flat_steps(), &[(out, 0)]);
    let regs = regs_of(ix, &steps);
    let calls = calls(&steps);
