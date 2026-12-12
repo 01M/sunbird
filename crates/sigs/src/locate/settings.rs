@@ -244,6 +244,17 @@ fn subtracts(ix: &Index<'_>, step: &Step) -> Option<(Reg, u64)> {
 pub struct Section {
    pub func:        usize,
    pub page_offset: usize,
+   pub args:        SectionArgs,
+}
+
+/// How `host::section`'s arguments arrive at [`Section::func`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SectionArgs {
+   /// `fn(sret, state, data, vtable, window, cx)`.
+   Direct,
+   /// `fn(sret, span: u16, &(state, data, vtable, window, cx))`, the render
+   /// inlined into the profiler span's closure.
+   Packed,
 }
 
 /// The one function that loads both the Privacy and Notifications pages'
@@ -262,32 +273,59 @@ pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
    // and x8 on arm64, so `self` arrives second or first.
    let this = ix.isa.slot_arg(0).ok_or("no self register")?;
    // 2.0.100825 Linux spills `self` and reloads it before the read.
-   let steps = func.flat_steps();
-   let mut page_offset = None;
-   flow::follow(ix.isa, &steps[..steps.len().min(HEAD)], this, |step, holds| {
-      match step.op {
-         // Build 2383 compares the byte in place.
-         Op::Load {
-            base,
-            offset,
-            size: 1,
-            ..
+   let steps = &func.flat_steps()[..];
+   let head = &steps[..steps.len().min(HEAD)];
+   let page_load = |entry: Reg, from: usize| {
+      let mut page_offset = None;
+      flow::follow(ix.isa, &head[from..], entry, |step, holds| {
+         match step.op {
+            // Build 2383 compares the byte in place.
+            Op::Load {
+               base,
+               offset,
+               size: 1,
+               ..
+            }
+            | Op::CmpMem {
+               base,
+               offset,
+               size: 1,
+               ..
+            } if page_offset.is_none() && holds(base) && (0x100..0x2000).contains(&offset) => {
+               page_offset = usize::try_from(offset).ok();
+            },
+            _ => {},
          }
-         | Op::CmpMem {
+      });
+      page_offset
+   };
+   let packed = || {
+      let args = ix.isa.slot_arg(1)?;
+      let mut loads = Vec::new();
+      flow::follow(ix.isa, head, args, |step, holds| {
+         if let Op::Load {
+            reg,
             base,
-            offset,
-            size: 1,
-            ..
-         } if page_offset.is_none() && holds(base) && (0x100..0x2000).contains(&offset) => {
-            page_offset = usize::try_from(offset).ok();
-         },
-         _ => {},
-      }
-   });
-   let page_offset = page_offset.ok_or("settings section active page load not found")?;
+            offset: 0,
+            size: 8,
+         } = step.op
+            && holds(base)
+         {
+            loads.push((reg, step.at));
+         }
+      });
+      loads
+         .into_iter()
+         .find_map(|(reg, at)| page_load(reg, head.partition_point(|step| step.at <= at)))
+   };
+   let (page_offset, args) = page_load(this, 0)
+      .map(|offset| (offset, SectionArgs::Direct))
+      .or_else(|| packed().map(|offset| (offset, SectionArgs::Packed)))
+      .ok_or("settings section active page load not found")?;
    Ok(Section {
       func: func.start,
       page_offset,
+      args,
    })
 }
 
