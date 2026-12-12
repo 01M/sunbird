@@ -143,7 +143,6 @@ let
       craneNightly
       harness
       plugins
-      hostDeps
       pins
       standIn
       desktopBuilds
@@ -151,6 +150,9 @@ let
       ;
     scenarioArgs =
       common
+      // {
+        inherit (harness) cargoArtifacts CARGO_PROFILE;
+      }
       // members.scope {
         roots = [ "plugin-harness" ];
         tests = true;

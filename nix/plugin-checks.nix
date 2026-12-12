@@ -3,7 +3,6 @@
   craneNightly,
   harness,
   plugins,
-  hostDeps,
   scenarioArgs,
   pins,
   standIn,
@@ -40,44 +39,39 @@ let
     )
   ) desktopBuilds;
 
-  # One Discord build's events per client, as the plugins' tests take them. `pick` takes each
-  # platform's pin or the build before it.
-  eventsOf =
-    name: pick:
-    pkgs.runCommand "sunbird-events-${name}" { } ''
-      mkdir "$out"
-      ${lib.concatStrings (
-        lib.mapAttrsToList
-          (
-            host: platform:
-            let
-              pin = pick pins.distros.${platform};
-            in
-            lib.optionalString (pin != null) ''
-              cp ${desktopBuilds.${platform}.${pin.version}}/${pin.version}.events "$out/${host}.events"
-            ''
-          )
-          {
-            linux = "linux-x86_64";
-            macos = "macos-aarch64";
-            windows = "windows-x86_64";
-          }
-      )}
-    '';
-  pinned = pkgs.runCommand "sunbird-events-pinned" { } ''
-    cp -r ${eventsOf "desktop" (pin: pin)} "$out"
-    chmod +w "$out"
-    cp ${android}/*.events "$out/android.events"
-  '';
-  previous = eventsOf "previous" (pin: pin.previous or null);
+  # The harness runs each scenario in a separate process per client, so a pin change only
+  # needs the results for that client and Discord build.
+  runScenarios =
+    host: version: build:
+    pkgs.runCommand "sunbird-plugin-tests-${host}-${version}"
+      {
+        SUNBIRD_STAND_IN = "${standIn}/lib/libstand_in.so";
+        SUNBIRD_PLUGINS = "${plugins}/plugins";
+      }
+      ''
+        mkdir events
+        ln -s ${build}/${version}.events events/${host}.events
+        SUNBIRD_EVENTS="$PWD/events" ${lib.getExe' scenarios "plugins"}
+        touch "$out"
+      '';
+
+  scenarioChecks = [
+    (runScenarios "android" (toString pins.android.versionCode) android)
+  ]
+  ++ lib.mapAttrsToList (runScenarios "linux") desktopBuilds.linux-x86_64
+  ++ lib.mapAttrsToList (runScenarios "macos") desktopBuilds.macos-aarch64
+  ++ lib.mapAttrsToList (runScenarios "windows") desktopBuilds.windows-x86_64;
 
   scenarios = craneNightly.mkCargoDerivation (
     scenarioArgs
     // {
       pnameSuffix = "-plugin-scenarios";
-      cargoArtifacts = hostDeps;
       buildPhaseCargoCommand = ''
         cargoWithProfile test --locked -p plugin-harness --test plugins --no-run \
+          --config 'profile.dev-fast.debug-assertions=true' \
+          --config 'profile.dev-fast.overflow-checks=true' \
+          --config 'profile.dev-fast.package."*".debug-assertions=false' \
+          --config 'profile.dev-fast.package."*".overflow-checks=false' \
           --message-format=json-render-diagnostics > artifacts.jsonl
       '';
       doInstallCargoArtifacts = false;
@@ -98,18 +92,9 @@ pluginChecks
 
   # Each plugin's own tests, crates/plugin-harness/tests/plugins/<name>.rs, as every client on
   # its pinned build and on the build before it.
-  plugin-tests =
-    pkgs.runCommand "sunbird-plugin-tests"
-      {
-        SUNBIRD_STAND_IN = "${standIn}/lib/libstand_in.so";
-        SUNBIRD_PLUGINS = "${plugins}/plugins";
-      }
-      ''
-        for events in ${pinned} ${previous}; do
-          SUNBIRD_EVENTS=$events ${lib.getExe' scenarios "plugins"}
-        done
-        touch "$out"
-      '';
+  plugin-tests = pkgs.runCommand "sunbird-plugin-tests" { checks = scenarioChecks; } ''
+    touch "$out"
+  '';
 
   plugins-tsc =
     pkgs.runCommand "sunbird-plugins-tsc"
