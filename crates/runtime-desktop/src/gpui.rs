@@ -576,6 +576,8 @@ enum Action {
    ImportThemeFile,
    ImportThemeUrl,
    DeleteTheme(String),
+   /// Opens a theme's file in the system's text editor.
+   EditTheme(String),
    /// Opens a theme's `@param` settings.
    ThemeSettings(String),
    OpenThemesFolder,
@@ -831,7 +833,8 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
          },
          Action::ImportThemeFile => themes::import_file(),
          Action::ImportThemeUrl => themes::import_url(),
-         Action::DeleteTheme(file) => themes::delete(file),
+         Action::DeleteTheme(file) => themes::confirm_delete(file),
+         Action::EditTheme(file) => themes::edit(file),
          Action::ThemeSettings(file) => themes::open_settings(file),
          Action::OpenThemesFolder => themes::open_folder(),
          Action::OpenPluginsFolder => plugins::open_folder(),
@@ -1488,7 +1491,18 @@ impl Builder {
    /// An 18px icon drawn from `svg`, or `fallback` as text when icons cannot
    /// be drawn, running `action` when pressed.
    fn icon_button(&self, svg: &str, fallback: &str, action: Action) -> Option<RawDiv> {
-      let color = self.theme.muted;
+      self.tinted_icon_button(svg, fallback, self.theme.muted, action)
+   }
+
+   /// [`Self::icon_button`] in `color`, like the theme's danger red for a
+   /// destructive action.
+   fn tinted_icon_button(
+      &self,
+      svg: &str,
+      fallback: &str,
+      color: [f32; 4],
+      action: Action,
+   ) -> Option<RawDiv> {
       let mut button = chain(self.sym.div_flex, self.raw_div());
       self.style_div(&mut button, |s| {
          s.lengths(&s.at.padding, gpui_px(4.0));
