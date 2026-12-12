@@ -5,11 +5,12 @@
 }:
 
 let
-  inherit (import ./apple.nix { inherit pkgs fenix crane; }) check macosCrates;
+  inherit (import ./apple.nix { inherit pkgs fenix crane; }) check macosCrates members;
 in
 {
   ios-loader = check {
     name = "ios-loader";
+    crates = members.mobile;
     profile = "release";
     cargoExtraArgs = "--locked --target aarch64-apple-ios -p phoenix-loader";
     env.IPHONEOS_DEPLOYMENT_TARGET = "16.0";
@@ -22,6 +23,7 @@ in
 
   ios-sim-loader = check {
     name = "ios-sim-loader";
+    crates = members.mobile;
     profile = "dev-fast";
     cargoExtraArgs = "--locked --target aarch64-apple-ios-sim -p phoenix-loader";
     env.IPHONEOS_DEPLOYMENT_TARGET = "18.0";
@@ -31,6 +33,7 @@ in
 
   macos = check {
     name = "macos";
+    crates = members.desktop ++ [ "sigscan" ];
     profile = "dev-fast";
     tests = true;
     cargoExtraArgs = "--locked ${macosCrates}";
@@ -44,6 +47,7 @@ in
 
   macos-x86_64-loader = check {
     name = "macos-x86_64-loader";
+    crates = members.desktop;
     profile = "release";
     cargoExtraArgs = "--locked --target x86_64-apple-darwin -p phoenix-loader";
     env.MACOSX_DEPLOYMENT_TARGET = "13.0";

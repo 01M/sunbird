@@ -34,6 +34,26 @@ let
     )
   ) cargo.androidTargets;
 
+  members = import ./members.nix { inherit lib; };
+  scoped = extra: crates: {
+    src = members.source (
+      [
+        ../.cargo
+        ../crates/platform.rs
+        ../wit
+      ]
+      ++ extra
+    ) crates;
+    postPatch = members.stub;
+  };
+
+  windowsSource = scoped [ ../docs/element-rules.md ] (
+    members.desktop
+    ++ [
+      "ui-mobile"
+      "wire"
+    ]
+  );
   windowsTest =
     common
     // windows crtStatic
@@ -44,7 +64,6 @@ let
   windowsTestDeps = craneStable.buildDepsOnly (windowsTest // { doCheck = false; });
   windowsClippy = common // windows [ ];
 
-  members = import ./members.nix { inherit lib; };
   sigscanArgs = common // {
     src = members.source [ ../.cargo ../crates/platform.rs ] [
       "sigscan"
@@ -60,6 +79,13 @@ let
   sigscan = craneNightly.buildPackage (
     sigscanArgs // { cargoArtifacts = craneNightly.buildDepsOnly sigscanArgs; }
   );
+
+  harnessFiles = [
+    ../crates/plugin-harness/src
+    ../crates/runtime-mobile/src/lib.rs
+    ../crates/runtime-desktop/src/lib.rs
+  ];
+
   # The stand-in is built optimized because the runtime reads its handlers' success word out of
   # their code, which unoptimized code computes instead of storing.
   harnessArgs = common // {
@@ -68,7 +94,11 @@ let
     doCheck = false;
   };
   harness = craneNightly.buildPackage (
-    harnessArgs // { cargoArtifacts = craneNightly.buildDepsOnly harnessArgs; }
+    harnessArgs
+    // scoped harnessFiles (members.runtime ++ [ "stand-in" ])
+    // {
+      cargoArtifacts = craneNightly.buildDepsOnly harnessArgs;
+    }
   );
   inherit (import ./packages.nix { inherit pkgs fenix; }) plugins;
   # Starts every in-tree plugin as `host` on each Discord build a locators check left the events of.
@@ -195,10 +225,15 @@ let
     doCheck = false;
   };
   loader = craneNightly.buildPackage (
-    loaderArgs // { cargoArtifacts = craneNightly.buildDepsOnly loaderArgs; }
+    loaderArgs
+    // scoped [ ] members.desktop
+    // {
+      cargoArtifacts = craneNightly.buildDepsOnly loaderArgs;
+    }
   );
   windowsHarness = craneStable.buildPackage (
     windowsTest
+    // scoped harnessFiles members.runtime
     // {
       cargoArtifacts = windowsTestDeps;
       cargoExtraArgs = "--locked -p plugin-harness";
@@ -207,6 +242,7 @@ let
   );
   windowsLoader = craneStable.buildPackage (
     windowsTest
+    // scoped [ ] members.desktop
     // {
       cargoArtifacts = windowsTestDeps;
       cargoExtraArgs = "--locked -p phoenix-loader -p phoenix-inject";
@@ -248,6 +284,7 @@ androidChecks
   # its pinned build and on the build before it.
   plugin-tests = craneNightly.mkCargoDerivation (
     common
+    // scoped (harnessFiles ++ [ ../crates/plugin-harness/tests ]) members.runtime
     // {
       pnameSuffix = "-plugin-tests";
       cargoArtifacts = hostDeps;
@@ -299,6 +336,7 @@ androidChecks
 
   windows-clippy = craneStable.cargoClippy (
     windowsClippy
+    // windowsSource
     // {
       cargoArtifacts = craneStable.buildDepsOnly (windowsClippy // { doCheck = false; });
       cargoClippyExtraArgs = "--all-targets -- -D warnings";
@@ -307,6 +345,7 @@ androidChecks
 
   windows-test = craneStable.cargoTest (
     windowsTest
+    // windowsSource
     // {
       cargoArtifacts = windowsTestDeps;
       nativeBuildInputs = windowsTest.nativeBuildInputs ++ [ pkgs.wineWow64Packages.stable ];

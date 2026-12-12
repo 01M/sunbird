@@ -86,9 +86,11 @@ let
     '';
   };
 
+  members = import ./members.nix { inherit lib; };
   check =
     {
       name,
+      crates ? null,
       profile,
       cargoExtraArgs,
       buildPhaseCargoCommand,
@@ -115,6 +117,10 @@ let
     in
     craneLib.mkCargoDerivation (
       args
+      // lib.optionalAttrs (crates != null) {
+        src = members.source [ ../crates/platform.rs ../wit ] crates;
+        postPatch = members.stub;
+      }
       // {
         pname = "phoenix-${name}";
         # Clippy's dependency builds don't match `cargo check`'s, so the cached deps come from it.
@@ -138,6 +144,6 @@ let
     );
 in
 {
-  inherit check;
+  inherit check members;
   macosCrates = "-p phoenix-hook -p phoenix-sigs -p phoenix-runtime -p phoenix-runtime-desktop -p phoenix-ui-desktop -p phoenix-loader";
 }

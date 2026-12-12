@@ -3,7 +3,30 @@
 # gives the bare ones an empty library before the build.
 { lib }:
 
-{
+rec {
+  runtime = [
+    "hook"
+    "runtime"
+    "sigs"
+  ];
+
+  desktop = runtime ++ [
+    "inject"
+    "loader"
+    "runtime-desktop"
+    "themes"
+    "ui-desktop"
+  ];
+
+  mobile = runtime ++ [
+    "loader"
+    "patcher"
+    "runtime-mobile"
+    "themes"
+    "ui-mobile"
+    "wire"
+  ];
+
   source =
     extra: crates:
     lib.fileset.toSource {
