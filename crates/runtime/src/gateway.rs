@@ -547,6 +547,23 @@ pub fn intercept(event: EventId, data: &str) -> Option<String> {
    replaced
 }
 
+/// Runs plugin `after` hooks on `data` for an event Phoenix's session applies
+/// without the registry where no rewrite reaches it, like `READY_SUPPLEMENTAL`.
+pub fn observe(event: EventId, data: &str) {
+   let Some(gateway) = GATEWAY.get() else {
+      return;
+   };
+   let owners = gateway.owners(event);
+   if owners == 0 || IN_JS.get() {
+      return;
+   }
+   let Some(state) = STATE.get() else {
+      return;
+   };
+   let name = &gateway.registry.entry(event).name;
+   after_all(state, owners, event, name, data, true, None);
+}
+
 /// Whether a plugin hooks `event`.
 pub fn listened(event: EventId) -> bool {
    GATEWAY

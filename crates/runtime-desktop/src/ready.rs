@@ -10,7 +10,7 @@
 //! gateway into a reconnect loop.
 //!
 //! `READY_SUPPLEMENTAL` passes the registry by too, so its parse is hooked to
-//! read the friend presences in it.
+//! read the friend presences in it and run plugin `after` hooks on it.
 
 use std::{
    cell::Cell,
@@ -168,11 +168,13 @@ fn rewrite(ptr: *const u8, len: usize) -> Option<(*const u8, usize)> {
       }
       *seen = Some(Text::of(bytes));
    }
+   let original = std::str::from_utf8(bytes).ok()?;
    if len > TEXT_MAX {
-      log::warn!("ready: READY of {} KB passes unhooked", len / 1024);
+      log::warn!("ready: READY of {} KB passes unrewritten", len / 1024);
+      gateway::observe(event, original);
       return None;
    }
-   let json = gateway::intercept(event, std::str::from_utf8(bytes).ok()?)?;
+   let json = gateway::intercept(event, original)?;
    log::info!("ready: READY rewritten ({} KB)", len / 1024);
    let at = (json.as_ptr(), json.len());
    let mut kept = REWRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
@@ -245,6 +247,9 @@ extern "C" fn supplemental_parse(out: *mut u8, ptr: *const u8, len: usize) -> *m
       let text = unsafe { std::slice::from_raw_parts(ptr, len) };
       if let Ok(json) = std::str::from_utf8(text) {
          phoenix_runtime::presence::ready_supplemental(json);
+         if let Some(event) = gateway::event("READY_SUPPLEMENTAL") {
+            gateway::observe(event, json);
+         }
       }
    }
    // SAFETY: the trampoline runs the original parse with Phoenix's arguments.
