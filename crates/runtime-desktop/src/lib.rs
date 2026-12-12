@@ -1075,6 +1075,8 @@ impl Platform for Desktop {
    }
 
    fn take(&self, plugin: &str, tweak: Tweak) -> Result<Holding, UiRefusal> {
+      tweak.check_desktop(self.host())?;
+
       let hold = match tweak {
          Tweak::HideFriendRequestCount => Hold::HiddenCount(Count::FriendRequests),
          Tweak::HideMessageRequestCount => Hold::HiddenCount(Count::MessageRequests),
@@ -1090,26 +1092,15 @@ impl Platform for Desktop {
          Tweak::SpotifyKeepPlayingInVoice => Hold::Spotify(spotify::Tweak::NoAutoPause),
          Tweak::SpotifyKeepActivityWhenIdle => Hold::Spotify(spotify::Tweak::IdleActivity),
          Tweak::UnlockStreamQuality => Hold::StreamQuality,
-         Tweak::WheelLineHeight if cfg!(all(target_os = "linux", x86_desktop)) => {
-            Hold::WheelLineHeight
-         },
-         Tweak::NativeTitlebar if cfg!(target_os = "linux") => Hold::NativeTitlebar,
-         Tweak::NoAnimationMessageFade if cfg!(x86_desktop) => Hold::NoMessageFade,
-         Tweak::CtrlEnterSend if cfg!(any(x86_desktop, target_os = "macos")) => Hold::CtrlEnterSend,
+         Tweak::WheelLineHeight => Hold::WheelLineHeight,
+         Tweak::NativeTitlebar => Hold::NativeTitlebar,
+         Tweak::NoAnimationMessageFade => Hold::NoMessageFade,
+         Tweak::CtrlEnterSend => Hold::CtrlEnterSend,
          Tweak::GifPaste => Hold::GifPaste,
-         Tweak::QuickReactions(count) if (1..=reactions::MOST).contains(&count) => {
-            Hold::QuickReactions(count)
-         },
+         Tweak::QuickReactions(count) => Hold::QuickReactions(count),
          Tweak::StreamCodecs(options) => return phoenix_runtime::codecs::take(options),
-         Tweak::SoundVolume(percent) if percent <= 100 => Hold::SoundVolume(percent),
-         Tweak::QuickReactions(_) | Tweak::SoundVolume(_) => return Err(UiRefusal::Failed),
-         Tweak::NoHaptics
-         | Tweak::WheelLineHeight
-         | Tweak::NativeTitlebar
-         | Tweak::NoAnimationMessageFade
-         | Tweak::CtrlEnterSend => {
-            return Err(UiRefusal::NotOnThisPlatform);
-         },
+         Tweak::SoundVolume(percent) => Hold::SoundVolume(percent),
+         Tweak::NoHaptics => return Err(UiRefusal::NotOnThisPlatform),
          Tweak::NoF1 => Hold::NoF1,
       };
       holds::take(plugin, hold)

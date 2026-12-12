@@ -1355,7 +1355,6 @@ dependencies = [
  "serde_ignored",
  "serde_json",
  "sha1_smol",
- "syn 3.0.10",
 ]
 
 [[package]]

@@ -43,6 +43,7 @@ use crate::permissions::Permissions;
 pub mod account;
 pub mod arguments;
 mod atomic_file;
+pub mod capabilities;
 pub mod codecs;
 pub mod console;
 pub mod debug;

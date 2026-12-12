@@ -79,6 +79,7 @@ use crate::{
       url_host,
       web_url,
    },
+   plugin_platform::host as plugin_host,
    wasm::{
       Guest,
       OWNED,
@@ -171,16 +172,12 @@ impl types::Host for Guest {}
 
 impl host::Host for Guest {
    fn running_on(&mut self) -> types::Platform {
-      if cfg!(target_os = "android") {
-         types::Platform::Android
-      } else if cfg!(target_os = "ios") {
-         types::Platform::Ios
-      } else if cfg!(windows) {
-         types::Platform::Windows
-      } else if cfg!(target_os = "macos") {
-         types::Platform::Macos
-      } else {
-         types::Platform::Linux
+      match plugin_host().0 {
+         "android" => types::Platform::Android,
+         "ios" => types::Platform::Ios,
+         "windows" => types::Platform::Windows,
+         "macos" => types::Platform::Macos,
+         _ => types::Platform::Linux,
       }
    }
 

@@ -51,6 +51,10 @@ use phoenix_runtime::{
    WasmGifAction,
    WasmTab,
    account::FrontAccount,
+   capabilities::{
+      MobileSlot,
+      MobileTweak,
+   },
    discord::{
       Authorization,
       DiscordError,
@@ -73,7 +77,6 @@ use rquickjs::{
 
 use crate::{
    app::Api,
-   calls,
    discord::Discord,
 };
 
@@ -87,8 +90,6 @@ struct State {
    /// What the plugins registered and have not taken back.
    kept:     BTreeSet<String>,
    host:     Host,
-   /// The optional calls `host`'s client has.
-   calls:    BTreeSet<String>,
    /// Menu rows by the menu they sit in, with their labels.
    actions:  Vec<(MenuTarget, String, u64)>,
    /// The status each scripted Discord request gets.
@@ -145,6 +146,33 @@ impl Host {
       Self::Windows,
    ];
 
+   const fn desktop(self) -> bool {
+      match self {
+         Self::Linux | Self::Macos | Self::Windows => true,
+         Self::Android | Self::Ios => false,
+      }
+   }
+
+   fn desktop_ui(self) -> Result<(), UiRefusal> {
+      self
+         .desktop()
+         .then_some(())
+         .ok_or(UiRefusal::NotOnThisPlatform)
+   }
+
+   fn desktop_look(self) -> Result<(), LookError> {
+      self
+         .desktop()
+         .then_some(())
+         .ok_or(LookError::NotOnThisPlatform)
+   }
+
+   fn android_fonts(self) -> Result<(), LookError> {
+      matches!(self, Self::Android)
+         .then_some(())
+         .ok_or(LookError::NotOnThisPlatform)
+   }
+
    /// The OS and CPU as `std::env::consts` names them.
    #[must_use]
    pub const fn names(self) -> (&'static str, &'static str) {
@@ -196,7 +224,6 @@ impl Recorder {
             holds:    0,
             kept:     BTreeSet::new(),
             host:     Host::Linux,
-            calls:    BTreeSet::new(),
             actions:  Vec::new(),
             replies:  Vec::new(),
             requests: Vec::new(),
@@ -218,13 +245,8 @@ impl Recorder {
    }
 
    /// Answers as `host`'s client from here on, refusing the calls it lacks.
-   pub fn run_as(&self, host: Host) -> Result<(), String> {
-      let calls = calls::of(host)?;
-      self.with(|state| {
-         state.host = host;
-         state.calls = calls;
-      });
-      Ok(())
+   pub fn run_as(&self, host: Host) {
+      self.with(|state| state.host = host);
    }
 
    pub fn reply(&self, request: Api, status: u16) {
@@ -345,15 +367,20 @@ impl Recorder {
       self.with(|state| state.kept.clone())
    }
 
-   /// Records `line` for the optional call `call` and returns whether the
-   /// client has it.
-   fn asked(&self, call: &str, line: String) -> bool {
+   /// Records `line` for an optional call, including refusals in the trace.
+   fn asked<Error>(
+      &self,
+      line: String,
+      check: impl FnOnce(Host) -> Result<(), Error>,
+   ) -> Result<(), Error> {
       self.with(|state| {
-         let has = state.calls.contains(call);
-         state
-            .trace
-            .push(if has { line } else { format!("{line} refused") });
-         has
+         let result = check(state.host);
+         state.trace.push(if result.is_ok() {
+            line
+         } else {
+            format!("{line} refused")
+         });
+         result
       })
    }
 
@@ -442,20 +469,19 @@ impl Platform for Recorder {
    }
 
    fn mark_read(&self, guilds: &[u64]) -> Result<(), DiscordError> {
-      if !self.asked("mark_read", format!("mark_read {guilds:?}")) {
-         return Err(DiscordError::NotOnThisPlatform);
-      }
+      self.asked(format!("mark_read {guilds:?}"), |host| {
+         host.desktop().then_some(()).ok_or(DiscordError::NotOnThisPlatform)
+      })?;
+
       self.with(|state| state.discord.ack(guilds));
       Ok(())
    }
 
    fn set_game_activity(&self, shown: bool) -> Result<(), DiscordError> {
-      if !self.asked(
-         "set_game_activity",
-         format!("set_game_activity {shown}"),
-      ) {
-         return Err(DiscordError::NotOnThisPlatform);
-      }
+      self.asked(format!("set_game_activity {shown}"), |host| {
+         host.desktop().then_some(()).ok_or(DiscordError::NotOnThisPlatform)
+      })?;
+
       self.with(|state| state.discord.set_shows_game(shown));
       Ok(())
    }
@@ -523,9 +549,15 @@ impl Platform for Recorder {
          "action_added {} {:?} {:?} conditional={}",
          action.plugin, action.target, action.row.label, action.conditional
       );
-      if !self.asked("action_added", line) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+
+      self.asked(line, |host| {
+         if host.desktop() {
+            Ok(())
+         } else {
+            action.target.on_mobile()
+         }
+      })?;
+
       self.keep(format!("action {}", action.id));
       self.with(|state| {
          state
@@ -657,147 +689,123 @@ impl Platform for Recorder {
       id: u64,
       button: &ButtonSpec,
    ) -> Result<(), UiRefusal> {
-      if !self.asked(
-         "mount_button",
+      self.asked(
          format!("mount_button {plugin:?} {slot:?} {id:?} {button:?}"),
-      ) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+         |host| {
+            if !host.desktop() {
+               MobileSlot::try_from(slot)?;
+            }
+
+            Ok(())
+         },
+      )?;
+
       self.keep(format!("button {id}"));
       self.with(|state| state.buttons.push((slot, button.label.clone(), id)));
       Ok(())
    }
 
    fn set_folder_icon(&self, id: u64, folder: u64, url: &str) -> Result<(), UiRefusal> {
-      if !self.asked(
-         "set_folder_icon",
+      self.asked(
          format!("set_folder_icon {id:?} {folder:?} {url:?}"),
-      ) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
-      Ok(())
+         Host::desktop_ui,
+      )
    }
 
    fn add_shortcut(&self, id: u64, shortcut: ShortcutSpec) -> Result<(), UiRefusal> {
-      if !self.asked("add_shortcut", format!("add_shortcut {id:?} {shortcut:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      self.asked(
+         format!("add_shortcut {id:?} {shortcut:?}"),
+         Host::desktop_ui,
+      )?;
+
       self.keep(format!("shortcut {id}"));
       Ok(())
    }
 
    fn user_panels(&self) -> Result<(), UiRefusal> {
-      if !self.asked("user_panels", "user_panels".to_owned()) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
-      Ok(())
+      self.asked("user_panels".to_owned(), Host::desktop_ui)
    }
 
    fn open_page(&self, id: u64, page: &PageSpec) -> Result<(), UiRefusal> {
-      if !self.asked("open_page", format!("open_page {id:?} {page:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      record(format!("open_page {id:?} {page:?}"));
       self.keep(format!("page {id}"));
       self.with(|state| state.page = Some((id, page.clone())));
       Ok(())
    }
 
    fn insert_composer(&self, text: &str) -> Result<(), UiRefusal> {
-      if !self.asked("insert_composer", format!("insert_composer {text:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      record(format!("insert_composer {text:?}"));
       Ok(())
    }
 
    fn command_added(&self, command: &WasmCommand) -> Result<(), CommandRefusal> {
-      if !self.asked("command_added", format!("command_added {command:?}")) {
-         return Err(CommandRefusal::NotOnThisPlatform);
-      }
+      record(format!("command_added {command:?}"));
       self.keep(format!("command {}", command.id));
       Ok(())
    }
 
    fn copy(&self, text: &str) -> Result<(), UiRefusal> {
-      if !self.asked("copy", format!("copy {text:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      record(format!("copy {text:?}"));
       self.with(|state| state.copied.push(text.to_owned()));
       Ok(())
    }
 
    fn open_url(&self, url: &str) -> Result<(), UiRefusal> {
-      if !self.asked("open_url", format!("open_url {url:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      record(format!("open_url {url:?}"));
       self.with(|state| state.opened.push(url.to_owned()));
       Ok(())
    }
 
    fn double_taps(&self, on: bool) -> Result<(), UiRefusal> {
-      if !self.asked("double_taps", format!("double_taps {on:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      record(format!("double_taps {on:?}"));
       self.set("double taps".to_owned(), on);
       Ok(())
    }
 
    fn voice_joins(&self, on: bool) -> Result<(), UiRefusal> {
-      if !self.asked("voice_joins", format!("voice_joins {on:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      self.asked(format!("voice_joins {on:?}"), Host::desktop_ui)?;
       self.set("voice joins".to_owned(), on);
       Ok(())
    }
 
    fn themes(&self) -> Result<Vec<ThemeInfo>, LookError> {
-      if !self.asked("themes", "themes".to_owned()) {
-         return Err(LookError::NotOnThisPlatform);
-      }
+      self.asked("themes".to_owned(), Host::desktop_look)?;
       Ok(Vec::new())
    }
 
    fn set_look(&self, id: u64, look: &Look) -> Result<(), LookError> {
-      if !self.asked("set_look", format!("set_look {id:?} {look:?}")) {
-         return Err(LookError::NotOnThisPlatform);
-      }
+      self.asked(format!("set_look {id:?} {look:?}"), Host::desktop_look)?;
       self.keep(format!("look {id}"));
       self.with(|state| state.looks.push((id, look.clone())));
       Ok(())
    }
 
    fn open_themes_folder(&self) -> Result<(), LookError> {
-      if !self.asked("open_themes_folder", "open_themes_folder".to_owned()) {
-         return Err(LookError::NotOnThisPlatform);
-      }
-      Ok(())
+      self.asked("open_themes_folder".to_owned(), Host::desktop_look)
    }
 
    fn font_families(&self) -> Result<Vec<String>, LookError> {
-      if !self.asked("font_families", "font_families".to_owned()) {
-         return Err(LookError::NotOnThisPlatform);
-      }
+      self.asked("font_families".to_owned(), Host::desktop_look)?;
       Ok(FONTS.map(str::to_owned).into())
    }
 
    fn import_font(&self, plugin: &str) -> Result<bool, LookError> {
-      if !self.asked("import_font", format!("import_font {plugin:?}")) {
-         return Err(LookError::NotOnThisPlatform);
-      }
+      self.asked(format!("import_font {plugin:?}"), Host::android_fonts)?;
       Ok(false)
    }
 
    fn set_face(&self, plugin: &str, face: Face) -> Result<(), LookError> {
-      if !self.asked("set_face", format!("set_face {plugin:?} {face:?}")) {
-         return Err(LookError::NotOnThisPlatform);
-      }
-      Ok(())
+      self.asked(format!("set_face {plugin:?} {face:?}"), Host::android_fonts)
    }
 
    fn restart(&self) -> Result<(), LookError> {
-      if !self.asked("restart", "restart".to_owned()) {
-         return Err(LookError::NotOnThisPlatform);
-      }
-      Ok(())
+      self.asked("restart".to_owned(), |host| {
+         if matches!(host, Host::Ios) {
+            Err(LookError::NotOnThisPlatform)
+         } else {
+            Ok(())
+         }
+      })
    }
 
    fn choose(
@@ -806,69 +814,63 @@ impl Platform for Recorder {
       message: Option<&str>,
       options: &[ChoiceSpec],
    ) -> Result<Option<u32>, UiRefusal> {
-      if !self.asked(
-         "choose",
-         format!("choose {title:?} {message:?} {options:?}"),
-      ) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      record(format!("choose {title:?} {message:?} {options:?}"));
       Ok(self.with(|state| state.picks.pop_front()))
    }
 
    fn page_control(&self, control: PageControl) -> Result<(), UiRefusal> {
-      if !self.asked("page_control", format!("page_control {control:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
-      Ok(())
+      self.asked(format!("page_control {control:?}"), |host| {
+         if host.desktop() {
+            Ok(())
+         } else {
+            control.on_mobile()
+         }
+      })
    }
 
    fn gif_action_added(&self, action: &WasmGifAction) -> Result<(), UiRefusal> {
-      if !self.asked("gif_action_added", format!("gif_action_added {action:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      self.asked(format!("gif_action_added {action:?}"), Host::desktop_ui)?;
       self.keep(format!("gif action {}", action.id));
       Ok(())
    }
 
    fn completions_added(&self, completions: WasmCompletions) -> Result<(), UiRefusal> {
-      if !self.asked(
-         "completions_added",
+      self.asked(
          format!("completions_added {completions:?}"),
-      ) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+         Host::desktop_ui,
+      )?;
+
       self.keep(format!("completions {}", completions.id));
       Ok(())
    }
 
    fn tab_added(&self, tab: &WasmTab) -> Result<(), UiRefusal> {
-      if !self.asked("tab_added", format!("tab_added {tab:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      record(format!("tab_added {tab:?}"));
       self.keep(format!("tab {}", tab.id));
       Ok(())
    }
 
    fn show_tab(&self, tab: &WasmTab, user: u64, id: u64, page: &PageSpec) -> Result<(), UiRefusal> {
-      if !self.asked(
-         "show_tab",
-         format!("show_tab {tab:?} {user:?} {id:?} {page:?}"),
-      ) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      record(format!("show_tab {tab:?} {user:?} {id:?} {page:?}"));
       Ok(())
    }
 
    fn take(&self, plugin: &str, tweak: Tweak) -> Result<Holding, UiRefusal> {
-      if !self.asked("take", format!("take {plugin:?} {tweak:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      self.asked(format!("take {plugin:?} {tweak:?}"), |host| {
+         if host.desktop() {
+            return tweak.check_desktop(host.names());
+         }
+
+         MobileTweak::try_from(tweak).map(drop)
+      })?;
+
       if let Tweak::StreamCodecs(options) = tweak {
          phoenix_runtime::codecs::ready();
          let holding = phoenix_runtime::codecs::take(options)?;
          self.keep(format!("{holding:?}"));
          return Ok(holding);
       }
+
       let held = self.with(|state| {
          let held = state.next();
          state.tweaks.push((held, tweak));
@@ -880,9 +882,7 @@ impl Platform for Recorder {
    }
 
    fn hide(&self, plugin: &str, id: &str) -> Result<Holding, UiRefusal> {
-      if !self.asked("hide", format!("hide {plugin:?} {id:?}")) {
-         return Err(UiRefusal::NotOnThisPlatform);
-      }
+      record(format!("hide {plugin:?} {id:?}"));
       let held = self.with(|state| {
          let held = state.next();
          state.hidden.push((held, id.to_owned()));
