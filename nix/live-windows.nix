@@ -20,12 +20,13 @@ let
   # licence, no installer) as GenImage.cmd builds it on Windows from the 26100.10068 ISO, with every
   # common package plus BenchMarkingToolsSupport, DeveloperTools and WPF-Support, and a startup
   # command that runs run.cmd from whichever disk has one. Only DISM on desktop Windows adds those
-  # packages, so the image is kept on the mirror.
+  # packages, so builders get the image added to their store by hand.
   image = pkgs.runCommand "validation-os-26100.10068-sunbird.qcow2" {
     nativeBuildInputs = [ pkgs.zstd ];
-    src = pkgs.fetchurl {
-      url = "https://dl.redeem.saarland/ci/validation-os-26100.10068-sunbird.qcow2.zst";
+    src = pkgs.requireFile {
+      name = "validation-os-26100.10068-sunbird.qcow2.zst";
       sha256 = "52acd19def760e66b2dfe1e3c0d02bd0bc6a9aa6b2fa77d926ced3e6ee6244bc";
+      message = "Add the Validation OS image with nix-store --add-fixed sha256 validation-os-26100.10068-sunbird.qcow2.zst";
     };
   } "zstd -d --long=27 $src -o $out";
 
