@@ -145,6 +145,13 @@
         };
         fenix = fenix.packages.aarch64-darwin;
         inherit crane;
+        inherit
+          (import ./nix/packages.nix {
+            pkgs = nixpkgs.legacyPackages.x86_64-linux;
+            fenix = fenix.packages.x86_64-linux;
+          })
+          plugins
+          ;
       };
 
       # Circus's jobsets on GitHub: main tags each new workspace version, the tag's push releases

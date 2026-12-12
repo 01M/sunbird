@@ -2,11 +2,13 @@
   pkgs,
   fenix,
   crane,
+  plugins,
 }:
 
 let
+  inherit (pkgs) lib;
   apple = import ./apple.nix { inherit pkgs fenix crane; };
-  members = import ./members.nix { inherit (pkgs) lib; };
+  members = import ./members.nix { inherit lib; };
   macos = [
     "phoenix-hook"
     "phoenix-sigs"
@@ -15,8 +17,29 @@ let
     "phoenix-ui-desktop"
     "phoenix-loader"
   ];
+  pin = (lib.importJSON ../web/discord.json).distros.macos-aarch64;
+  harness = apple.check {
+    name = "macos-harness";
+    os = "macos";
+    roots = [ "plugin-harness" ];
+    profile = "release";
+    cargoExtraArgs = "--locked -p plugin-harness";
+    bin = "release/plugin-harness";
+    buildPhaseCargoCommand = "cargoWithProfile build $cargoExtraArgs";
+  };
 in
-{
+lib.fix (self: {
+  live-macos-aarch64 = import ./live-macos.nix {
+    inherit pkgs harness plugins;
+    inherit (pin) version;
+    loader = self.macos;
+    tls = import ./live-tls.nix { inherit pkgs; };
+    distro = pkgs.fetchurl {
+      name = "discord-macos-aarch64-${pin.version}.distro";
+      inherit (pin) url sha256;
+    };
+  };
+
   ios-loader = apple.loader "ios" {
     name = "ios-loader";
     clippy = true;
@@ -43,4 +66,4 @@ in
   };
 
   macos-x86_64-loader = apple.loader "macos-x86_64" { name = "macos-x86_64-loader"; };
-}
+})

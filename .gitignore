@@ -79,6 +79,8 @@
 !nix/*.nu
 !nix/live-windows/
 !nix/live-windows/*
+!nix/live-macos/
+!nix/live-macos/*
 
 !plugins/
 !plugins/*/
