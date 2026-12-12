@@ -128,7 +128,7 @@ fn loaded_once(ix: &Index<'_>, text: &[u8], what: &str) -> Found<(usize, usize)>
 
 /// The function loading Copy Link's id, and that id. Builds from 101557 also
 /// build a copy-only menu, so the picker's is the one loading Favorite's id
-/// too.
+/// too, or called by the one that does.
 fn builder(ix: &Index<'_>) -> Found<(usize, usize)> {
    let loads = ix
       .text(COPY_LINK)
@@ -150,10 +150,21 @@ fn builder(ix: &Index<'_>) -> Found<(usize, usize)> {
       .chain(ix.literal(FAVORITE).iter().copied())
       .map(|func| func.start)
       .collect::<Vec<_>>();
+   // Windows x64 builds the Copy Link menu in a helper the picker's builder
+   // calls before adding Favorite.
+   let picks = |build: usize| {
+      favorites.contains(&build)
+         || ix.func(build).is_ok_and(|func| {
+            func
+               .callers()
+               .iter()
+               .any(|caller| favorites.contains(&caller.start))
+         })
+   };
    only(
       loads
          .into_iter()
-         .filter(|(_, build)| favorites.contains(build))
+         .filter(|&(_, build)| picks(build))
          .collect(),
       "GIF picker menu builder",
    )

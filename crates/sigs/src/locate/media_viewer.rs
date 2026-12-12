@@ -186,22 +186,36 @@ fn build<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
    Ok(build)
 }
 
-/// Whether `steps` write `avatar` as `avat` and then `ar` right after it, or
-/// load the literal to copy it.
+/// Whether `steps` write `avatar` as `avat` and `ar` side by side, from
+/// immediates or, on arm64, registers holding them, or load the literal to
+/// copy it.
 fn names_avatar(ix: &Index<'_>, steps: &[Step]) -> bool {
    let copied = steps.iter().any(|step| {
       matches!(step.op, Op::Addr { target, .. }
          if ix.image.read(target, AVATAR.len()) == Some(AVATAR))
    });
+   let mut stored = Vec::new();
+   flow::walk(ix.isa, steps, |_, step, regs| {
+      if let Op::Store {
+         value,
+         base,
+         offset,
+         size: size @ (2 | 4),
+      } = step.op
+         && let Some(imm) = flow::imm_of(value, regs)
+      {
+         stored.push((base, offset, size, imm));
+      }
+   });
+   // From 101557 the tail is stored first.
    copied
-      || steps.windows(2).any(|pair| {
-         matches!(
-            (pair[0].op, pair[1].op),
-            (
-               Op::Store { value: Value::Imm(AVAT), base, offset, size: 4 },
-               Op::Store { value: Value::Imm(AR), base: next, offset: after, size: 2 },
-            ) if next == base && after == offset + 4
-         )
+      || stored.windows(2).any(|pair| {
+         let ([head @ (.., 4, AVAT), tail @ (.., 2, AR)]
+         | [tail @ (.., 2, AR), head @ (.., 4, AVAT)]) = pair
+         else {
+            return false;
+         };
+         head.0 == tail.0 && tail.1 == head.1 + 4
       })
 }
 
