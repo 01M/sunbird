@@ -1741,6 +1741,18 @@ fn drops_response(ix: &Index<'_>, glue: &Func<'_>, arg: Reg) -> Option<Vec<(usiz
    (offsets.len() >= 3 && has(STREAMED_HEADERS) && has(STREAMED_BODY)).then_some(offsets)
 }
 
+/// `Client::new`'s future poll, the one function naming the tokio runtime
+/// `Client::new` insists on.
+///
+/// It is `poll(self, cx) -> Poll<Result<Client, E>>` with Rust's ABI: the
+/// variant (0 `Ok`, 1 `Err`, 2 pending) and the client's `Arc` or the
+/// error in two registers.
+pub fn client_new(ix: &Index<'_>) -> Found<usize> {
+   ix.literal(b"Client::new must run on a tokio runtime")
+      .one("Client::new")
+      .map(|func| func.start)
+}
+
 #[cfg(test)]
 mod tests {
    use super::*;

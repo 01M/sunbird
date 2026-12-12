@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "game-activity-toggle"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "sunbird-sdk",
 ]
@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "member-count"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "sunbird-sdk",
 ]
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "read-all"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "sunbird-sdk",
 ]
@@ -550,7 +550,7 @@ dependencies = [
 
 [[package]]
 name = "server-list-indicators"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "sunbird-sdk",
 ]

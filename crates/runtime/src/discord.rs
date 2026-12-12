@@ -12,6 +12,7 @@ use std::{
       HashMap,
       VecDeque,
    },
+   mem,
    sync::{
       Arc,
       Condvar,
@@ -70,40 +71,14 @@ pub enum DiscordError {
    Declined,
    #[error("phoenix has not started")]
    NotStarted,
-   #[error("this client has no command layer, or no account has signed in yet")]
-   NoCommands,
-   #[error("{name} waits on Discord's async runtime, which plugins cannot run yet")]
-   CommandPending { name: String },
-   #[error("{name}: {message}")]
-   Command { name: String, message: String },
-}
-
-/// libdiscord's named command `name` with `args` (a JSON object), through
-/// the client's own command runner. Returns the command's `ok` value as JSON.
-pub fn command(name: &str, args: &str) -> Result<String, DiscordError> {
-   #[derive(serde::Deserialize)]
-   #[serde(untagged)]
-   enum Reply {
-      Ok { ok: serde_json::Value },
-      Err { error: String },
-   }
-   let failed = |message: String| {
-      DiscordError::Command {
-         name: name.to_owned(),
-         message,
-      }
-   };
-   let mut request = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(args)
-      .map_err(|err| failed(format!("arguments are not a JSON object: {err}")))?;
-   request.insert("type".to_owned(), name.into());
-   let reply = crate::platform()
-      .ok_or(DiscordError::NotStarted)?
-      .command(name, &serde_json::Value::Object(request).to_string())?;
-   match serde_json::from_str::<Reply>(&reply) {
-      Ok(Reply::Ok { ok }) => Ok(ok.to_string()),
-      Ok(Reply::Err { error }) => Err(failed(error)),
-      Err(_) => Err(failed("the reply has neither ok nor error".to_owned())),
-   }
+   #[error("not on this platform")]
+   NotOnThisPlatform,
+   #[error("{what} is not found in this Discord build")]
+   NotInBuild { what: &'static str },
+   #[error("Discord's window has not drawn yet")]
+   NoWindow,
+   #[error("{path}: Discord did not send it")]
+   NotSent { path: &'static str },
 }
 
 /// Rust-side filter for `phoenix.discord.onRequest` and `onResponse` so
@@ -471,12 +446,36 @@ static SESSIONS: LazyLock<Mutex<Sessions>> = LazyLock::new(Mutex::default);
 
 /// A request whose response `onResponse` hooks wait for.
 pub struct InFlight {
-   method: String,
-   path:   String,
-   hooks:  Vec<u64>,
-   at:     Instant,
+   method:  String,
+   path:    String,
+   hooks:   Vec<u64>,
+   at:      Instant,
    /// Its id in the debug shell's network log.
-   logged: Option<u64>,
+   logged:  Option<u64>,
+   /// Callers of [`await_response`] it answers.
+   awaited: Vec<mpsc::Sender<i32>>,
+}
+
+/// Callers of [`await_response`] whose request has not gone out yet.
+static AWAITED: Mutex<Vec<Awaited>> = Mutex::new(Vec::new());
+
+struct Awaited {
+   method: &'static str,
+   path:   &'static str,
+   status: mpsc::Sender<i32>,
+}
+
+/// The status of the next of Discord's own `method path` requests, which
+/// tells a caller that Discord's code it ran did send it.
+pub fn await_response(method: &'static str, path: &'static str) -> mpsc::Receiver<i32> {
+   let (status, receiver) = mpsc::channel();
+   let mut awaited = AWAITED.lock().unwrap_or_else(PoisonError::into_inner);
+   awaited.push(Awaited {
+      method,
+      path,
+      status,
+   });
+   receiver
 }
 
 /// By the platform's id for the request.
@@ -566,13 +565,25 @@ pub fn observe_request(
 pub fn watch_response(method: &str, url: &str) -> Option<InFlight> {
    let path = api_path(url)?;
    let hooks = matching_response_hooks(method, path);
-   (!hooks.is_empty()).then(|| {
+   let bare = path.split('?').next().unwrap_or(path);
+   let mut waiting = AWAITED.lock().unwrap_or_else(PoisonError::into_inner);
+   let (answered, left) = mem::take(&mut *waiting)
+      .into_iter()
+      .partition::<Vec<_>, _>(|awaited| awaited.method == method && awaited.path == bare);
+   *waiting = left;
+   drop(waiting);
+   let awaited = answered
+      .into_iter()
+      .map(|awaited| awaited.status)
+      .collect::<Vec<_>>();
+   (!hooks.is_empty() || !awaited.is_empty()).then(|| {
       InFlight {
          method: method.to_owned(),
          path: path.to_owned(),
          hooks,
          at: Instant::now(),
          logged: None,
+         awaited,
       }
    })
 }
@@ -598,11 +609,12 @@ pub fn watch_logged(
    };
    let mut in_flight = watched.unwrap_or_else(|| {
       InFlight {
-         method: method.to_owned(),
-         path:   path.to_owned(),
-         hooks:  Vec::new(),
-         at:     Instant::now(),
-         logged: None,
+         method:  method.to_owned(),
+         path:    path.to_owned(),
+         hooks:   Vec::new(),
+         at:      Instant::now(),
+         logged:  None,
+         awaited: Vec::new(),
       }
    });
    in_flight.logged = Some(id);
@@ -648,6 +660,9 @@ pub fn take_response(id: u64) -> Option<InFlight> {
 pub fn run_response_hooks(in_flight: InFlight, status: i32, body: Vec<u8>) -> (i32, Vec<u8>) {
    if let Some(id) = in_flight.logged {
       crate::traffic::finish(id, status, &body, in_flight.at.elapsed());
+   }
+   for awaited in &in_flight.awaited {
+      let _ = awaited.send(status);
    }
    if in_flight.hooks.is_empty() {
       return (status, body);

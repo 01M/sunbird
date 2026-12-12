@@ -61,6 +61,7 @@ pub mod permissions;
 mod platform;
 mod plugin_platform;
 mod plugin_registry;
+pub mod presence;
 pub mod remote;
 pub mod repos;
 pub mod store;

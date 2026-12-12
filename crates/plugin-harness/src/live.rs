@@ -26,7 +26,6 @@ use phoenix_runtime::{
 use serde::Deserialize;
 
 use crate::{
-   discord,
    probe::{
       self,
       Error,
@@ -350,15 +349,9 @@ impl Live<'_> {
       })?;
       let token = token.trim();
       wait("the account signing in", START, || {
-         let guilds = ask(
-            shell,
-            token,
-            "POST",
-            "/commands",
-            br#"{"type":"list_guilds"}"#,
-         )
-         .ok()?;
-         discord::first_guild(&guilds)
+         probe::count(shell, token, "SELECT k FROM guilds")
+            .ok()
+            .filter(|&servers| servers > 0)
       })?;
       // Plugins start once the account is in.
       thread::sleep(probe::SETTLE);

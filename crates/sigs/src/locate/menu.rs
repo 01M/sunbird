@@ -1433,6 +1433,124 @@ fn item_select(ix: &Index<'_>, build: &Func<'_>) -> Found<(usize, u64)> {
    only(found, "the server menu's click handler")
 }
 
+/// The server list menu's Mark As Read, run on `Context<Workspace>` with
+/// neither an event nor a window.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub enum MarkRead {
+   /// `(action, _, _, cx)`, which runs the menu's actions by name, so
+   /// `mark-guild-read` among them, on the server id at `action + 24`.
+   Action(usize),
+   /// `call(&guild_id, _, _, cx)`, the row's own boxed handler.
+   Row(usize),
+}
+
+impl std::fmt::Display for MarkRead {
+   fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      match self {
+         Self::Action(func) => write!(out, "action {func:#x}"),
+         Self::Row(func) => write!(out, "row {func:#x}"),
+      }
+   }
+}
+
+/// Where builds name the menu's actions, the one caller of the function
+/// matching an action against both `mark-guild-read` and `mute-guild-for-`.
+///
+/// Before that, the server list menu builder (one of those loading "Hide
+/// Muted Channels") boxes the server id beside the handler's `Fn` vtable in
+/// one of the calls after the row's constructor: drop, size 8, align 8, then
+/// `call_once`, `call_mut` and `call`, the last two one function.
+#[cfg(desktop_locators)]
+pub fn mark_read(ix: &Index<'_>) -> Found<MarkRead> {
+   const ID: &[u8] = b"MARK_AS_READ";
+   /// Calls past the row's constructor the boxing may sit behind.
+   const AFTER: usize = 4;
+   let actions = ix
+      .literal(b"mark-guild-read")
+      .and(&ix.literal(b"mute-guild-for-"));
+   if actions.iter().next().is_some() {
+      let dispatch = actions.one("the server menu's action dispatcher")?;
+      let handler = dispatch.callers().one("the server menu's action handler")?;
+      return Ok(MarkRead::Action(handler.start));
+   }
+   let (Some(ptr), Some(len)) = (ix.isa.slot_arg(0), ix.isa.slot_arg(1)) else {
+      return Err("ISA has no argument registers".to_owned());
+   };
+   let mut found = Vec::new();
+   for builder in ix.literal(b"Hide Muted Channels").iter() {
+      let calls = builder
+         .flat_steps()
+         .into_iter()
+         .scan((None, None), |(addr, size), step| {
+            let call = match step.op {
+               Op::Addr { reg, target } if reg == ptr => {
+                  *addr = Some(target);
+                  None
+               },
+               Op::Imm { reg, value } if reg == len => {
+                  *size = Some(value);
+                  None
+               },
+               Op::Call(target) => {
+                  let named = addr.and_then(|at| ix.image.read(at, ID.len())) == Some(ID)
+                     && *size == u64::try_from(ID.len()).ok();
+                  *addr = None;
+                  *size = None;
+                  Some((target, named))
+               },
+               _ => None,
+            };
+            Some(call)
+         })
+         .flatten()
+         .collect::<Vec<_>>();
+      let Some(row) = calls.iter().position(|&(_, named)| named) else {
+         continue;
+      };
+      found.extend(
+         calls[row + 1..]
+            .iter()
+            .take(AFTER)
+            .find_map(|&(boxing, _)| row_handler(ix, boxing)),
+      );
+   }
+   found.sort_unstable();
+   found.dedup();
+   only(found, "the server list menu's Mark As Read handler").map(MarkRead::Row)
+}
+
+/// The `call` of the first boxed `Fn` over a `u64` that `boxing` or a
+/// function it calls, two calls deep, loads the vtable of.
+#[cfg(desktop_locators)]
+fn row_handler(ix: &Index<'_>, boxing: usize) -> Option<usize> {
+   let mut level = vec![boxing];
+   for _ in 0..3 {
+      let mut next = Vec::new();
+      for start in level {
+         let Ok(func) = ix.func(start) else {
+            continue;
+         };
+         for step in func.flat_steps() {
+            let Op::Addr { target, .. } = step.op else {
+               continue;
+            };
+            let words = (0..6)
+               .map(|slot| ix.image.read_usize(target + slot * 8))
+               .collect::<Option<Vec<usize>>>();
+            let Some([_, 8, 8, once, call_mut, call]) = words.as_deref() else {
+               continue;
+            };
+            if call_mut == call && ix.func(*call).is_ok() && ix.func(*once).is_ok() {
+               return Some(*call);
+            }
+         }
+         next.extend(func.calls());
+      }
+      level = next;
+   }
+   None
+}
+
 /// Mana's icon names in id order: a `MenuItem`'s icon is the index of its
 /// name in this list.
 ///

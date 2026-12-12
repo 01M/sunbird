@@ -12,8 +12,7 @@
 //!   of `addr..end`.
 //! - `check [out]`: runs every locator the runtime uses on this file's platform
 //!   and exits 1 if any misses, so a new Discord build can be vetted before
-//!   shipping against it. With `out`, it also writes `events` to `out.events`
-//!   and, on desktop builds, `commands` to `out.commands`.
+//!   shipping against it. With `out`, it also writes `events` to `out.events`.
 //! - `dis <addr> [count]`: the bounds of the function holding `addr`, and
 //!   `count` instructions from `addr` to that function's end.
 //! - `colors`: a mobile library's color tables for `scripts/mobile-colors.py`.
@@ -76,9 +75,9 @@ use phoenix_sigs::{
 use phoenix_themes::mobile::SlotMap;
 
 const USAGE: &str = "usage: sigscan <library.so | Discord.exe | Discord | PhoenixFatClient | \
-                     main.jsbundle> [check [out] | events | commands | strings <text> | refs \
-                     <addr> [end] | dis <addr> [count] | explain <addr> | ops <addr> [count] | \
-                     source <path suffix> | colors]";
+                     main.jsbundle> [check [out] | events | strings <text> | refs <addr> [end] | \
+                     dis <addr> [count] | explain <addr> | ops <addr> [count] | source <path \
+                     suffix> | colors]";
 
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
@@ -110,12 +109,6 @@ fn main() -> misstep::Result<()> {
    match args.get(1).map(String::as_str) {
       None => dump(image, isa_of(image, parsed.machine())),
       Some("events") => events(image, &mut io::stdout().lock()),
-      Some("commands") => {
-         commands(
-            &Index::new(image, isa_of(image, parsed.machine())),
-            &mut io::stdout().lock(),
-         )
-      },
       Some("check") => check_build(&parsed, args.get(2).map(String::as_str)),
       Some("ops") => {
          let ix = Index::new(image, isa_of(image, parsed.machine()));
@@ -647,8 +640,7 @@ fn ops(image: &Image<'_>, ix: &Index<'_>, at: usize, count: usize) {
    }
 }
 
-/// Runs [`check`], then with `out` writes `events` to `out.events` and, on
-/// desktop builds, `commands` to `out.commands` from the same index.
+/// Runs [`check`], then with `out` writes `events` to `out.events`.
 fn check_build(parsed: &BinaryFile<'_>, out: Option<&str>) -> misstep::Result<()> {
    let image = parsed.image();
    let machine = parsed.machine();
@@ -673,11 +665,6 @@ fn check_build(parsed: &BinaryFile<'_>, out: Option<&str>) -> misstep::Result<()
    let mut buffer = Vec::new();
    events(image, &mut buffer)?;
    fs::write(format!("{out}.events"), &buffer)?;
-   if family == Family::Desktop {
-      buffer.clear();
-      commands(&ix, &mut buffer)?;
-      fs::write(format!("{out}.commands"), &buffer)?;
-   }
    Ok(())
 }
 
@@ -686,13 +673,6 @@ fn check_build(parsed: &BinaryFile<'_>, out: Option<&str>) -> misstep::Result<()
 fn events(image: &Image<'_>, out: &mut impl Write) -> misstep::Result<()> {
    for (_, entry) in GatewayRegistry::locate(image)?.iter() {
       writeln!(out, "{}", entry.name)?;
-   }
-   Ok(())
-}
-
-fn commands(ix: &Index<'_>, out: &mut impl Write) -> misstep::Result<()> {
-   for name in locate::commands::names(ix).map_err(misstep::Report::msg)? {
-      writeln!(out, "{name}")?;
    }
    Ok(())
 }

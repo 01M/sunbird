@@ -165,7 +165,6 @@ let
             in
             lib.optionalString (pin != null) ''
               cp ${desktopLocators."locators-${platform}"}/${pin.version}.events "$out/${host}.events"
-              cp ${desktopLocators."locators-${platform}"}/${pin.version}.commands "$out/${host}.commands"
             ''
           )
           {

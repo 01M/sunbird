@@ -573,6 +573,10 @@ impl gateway::Host for Guest {
    ) -> Result<Resource<Subscription>, gateway::GatewayError> {
       self.hook(tag, &event, filter, false)
    }
+
+   fn online_friends(&mut self) -> Option<u32> {
+      crate::presence::online_friends()
+   }
 }
 
 impl gateway::HostSubscription for Guest {
@@ -1373,13 +1377,12 @@ impl<T: Send> discord_write::HostWithStore<T> for HasSelf<Guest> {
       api(&owner(accessor), method, request.path, request.body).await
    }
 
-   async fn command(
-      accessor: &Accessor<T, Self>,
-      name: String,
-      args: String,
-   ) -> Result<String, String> {
+   async fn mark_read(accessor: &Accessor<T, Self>, guilds: Vec<u64>) -> Result<(), String> {
       off_thread(&owner(accessor), move || {
-         crate::discord::command(&name, &args).map_err(|err| err.to_string())
+         crate::platform()
+            .ok_or(crate::discord::DiscordError::NotStarted)
+            .and_then(|platform| platform.mark_read(&guilds))
+            .map_err(|err| err.to_string())
       })
       .await
       .ok_or("no thread")?

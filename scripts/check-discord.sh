@@ -13,8 +13,7 @@
 # crates/runtime-desktop/src/discord_update.rs unpacks it. Needs jq, curl,
 # brotli, tar and python3. Exits 1 when a locator misses on either build.
 # With <events>, each build that passes leaves its gateway event names in
-# <events>/<version>.events and its libdiscord command names in
-# <events>/<version>.commands, which plugin-harness starts the plugins with.
+# <events>/<version>.events, which plugin-harness starts the plugins with.
 set -eu
 
 platform=${1:?usage: $0 <platform> <sigscan> [<cache> [<events>]]}

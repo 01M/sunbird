@@ -739,10 +739,10 @@ pub trait Platform: Sync {
    /// Opens Phoenix's `OAuth2` authorize flow and returns the redirect URL.
    fn authorize(&self, request: &Authorization) -> Result<String, DiscordError>;
 
-   /// Runs libdiscord's command `request` (`{"type": name, ...args}`) and
-   /// returns its JSON reply, on clients that have the command layer.
-   fn command(&self, _name: &str, _request: &str) -> Result<String, DiscordError> {
-      Err(DiscordError::NoCommands)
+   /// Marks each server in `guilds` read the way the client's own Mark As
+   /// Read does.
+   fn mark_read(&self, _guilds: &[u64]) -> Result<(), DiscordError> {
+      Err(DiscordError::NotOnThisPlatform)
    }
 
    /// The account in front, on a platform that keeps several signed in at

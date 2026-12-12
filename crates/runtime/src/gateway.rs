@@ -751,6 +751,11 @@ unsafe fn run_detour(
          bytes: data().map_or(0, str::len),
       });
    }
+   match (name, data()) {
+      ("READY_SUPPLEMENTAL", Some(json)) => crate::presence::ready_supplemental(json),
+      ("PRESENCE_UPDATE", Some(json)) => crate::presence::presence_update(json),
+      _ => {},
+   }
    let original = fallback.unwrap_or_else(|| gateway.original(id));
    // SAFETY: forwarded to the hooked handler unchanged or with replaced data.
    let call = |event: &GatewayEvent| unsafe { original(store, event, ctx) };

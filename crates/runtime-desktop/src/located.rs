@@ -70,7 +70,6 @@ use phoenix_sigs::{
          BuiltinSections,
          BuiltinTable,
          Callee,
-         Commands,
          OptionLayout,
       },
       counts::{
@@ -113,6 +112,7 @@ use phoenix_sigs::{
       },
       menu::{
          self,
+         MarkRead,
          MessageMenu,
          SubmenuLayout,
          TargetMenus,
@@ -336,8 +336,7 @@ pub static WINDOW_FRAMES: Locator<phoenix_sigs::locate::frames::WindowFrames> =
    Locator::new("frames::window_frames", |ix| {
       phoenix_sigs::locate::frames::window_frames(ix)
    });
-pub static COMMANDS: Locator<Commands> =
-   Locator::new("commands::commands", |ix| commands::commands(ix));
+pub static MARK_READ: Locator<MarkRead> = Locator::new("menu::mark_read", |ix| menu::mark_read(ix));
 pub static BUILTIN_TABLE: Locator<BuiltinTable> =
    Locator::new("commands::builtin_table", |ix| commands::builtin_table(ix));
 pub static BUILTIN_CODE: Locator<BuiltinCode> = Locator::new("commands::builtin_code", |ix| {
@@ -471,7 +470,7 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &SUBMENU,
       &BUILD_EXPIRY,
       &MANA_THEME,
-      &COMMANDS,
+      &MARK_READ,
       &BUILTIN_TABLE,
       &BUILTIN_CODE,
       &SUBMIT,

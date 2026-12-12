@@ -888,6 +888,18 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "mark read",
+      families: DESKTOP,
+      run:      |ix| {
+         if redraw_desktop(ix) {
+            menu::mark_read(ix).map(|found| found.to_string())
+         } else {
+            Ok("unsupported desktop target".to_owned())
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "target context menus",
       families: DESKTOP,
       run:      |ix| {
@@ -925,12 +937,6 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
-      name:     "commands",
-      families: DESKTOP,
-      run:      |ix| commands::commands(ix).map(|found| format!("{found:x?}")),
-   },
-   #[cfg(desktop_locators)]
-   Locator {
       name:     "built-in commands",
       families: DESKTOP,
       run:      |ix| {
@@ -963,7 +969,7 @@ pub const LOCATORS: &[Locator] = &[
    Locator {
       name:     "client new",
       families: DESKTOP,
-      run:      |ix| commands::client_new(ix).map(|func| format!("{func:#x}")),
+      run:      |ix| http::client_new(ix).map(|func| format!("{func:#x}")),
    },
    Locator {
       name:     "staff flag",
@@ -1930,6 +1936,18 @@ pub const LOCATORS: &[Locator] = &[
       run:      |ix| {
          let parse = ready_parse(ix)?;
          hookable(ix, ready::ready_text(ix, &parse)?)
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "ready supplemental text",
+      families: DESKTOP,
+      run:      |ix| {
+         let registry = ix.registry()?;
+         let id = registry
+            .id("READY_SUPPLEMENTAL")
+            .ok_or("the registry has no READY_SUPPLEMENTAL")?;
+         hookable(ix, ready::supplemental_text(ix, registry.entry(id).handler)?)
       },
    },
    #[cfg(desktop_locators)]
