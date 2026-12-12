@@ -58,6 +58,11 @@ rec {
   };
   plugins = pkgs.callPackage ./plugins.nix {
     inherit fenix version;
-    pluginPack = buildCli "plugin-pack" (members.source [ ] [ "plugin-pack" ]);
+    pluginPack = buildCli "plugin-pack" (
+      members.source {
+        roots = [ "plugin-pack" ];
+        config = false;
+      }
+    );
   };
 }
