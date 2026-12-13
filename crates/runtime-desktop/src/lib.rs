@@ -855,7 +855,7 @@ impl Platform for Desktop {
       let Some(state) = phoenix_runtime::state() else {
          return FrontAccount::NotReady;
       };
-      phoenix_runtime::store::main_account(&state.files_dir())
+      phoenix_runtime::store::front_account(&state.files_dir())
          .and_then(|id| id.parse().ok())
          .map_or(FrontAccount::Untracked, FrontAccount::User)
    }
