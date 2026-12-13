@@ -77,10 +77,12 @@ use phoenix_sigs::{
       },
       modal::{
          Dismiss,
+         ListenerPush,
          ModalLayout,
       },
       scale_fade::ScaleFadeLayout,
       settings,
+      vec_push::VecPush,
    },
 };
 
@@ -484,8 +486,6 @@ static OVERLAY_ARGS: AtomicUsize = AtomicUsize::new(5);
 /// The main window's scope when the hooked render serves other windows too.
 static OVERLAY_SCOPE: OnceLock<phoenix_sigs::locate::modal::Scope> = OnceLock::new();
 
-type VecPushAnyFn = unsafe extern "C" fn(*mut RawVecAny, *mut RawAnyElement);
-
 type ModalNewFn = unsafe extern "C" fn(*mut RawModal, *const SharedString) -> *mut RawModal;
 type ModalIntoAnyFn = unsafe extern "C" fn(*mut RawAnyElement, *mut RawModal) -> *mut RawAnyElement;
 type ModalChildDivFn =
@@ -573,7 +573,7 @@ struct ScaleFadeSymbols {
 }
 
 struct ModalSymbols {
-   vec_push_any:        VecPushAnyFn,
+   vec_push_any:        gpui::VecPusher,
    modal_new:           ModalNewFn,
    modal_into_any:      ModalIntoAnyFn,
    modal_child_div:     ModalChildDivFn,
@@ -582,9 +582,15 @@ struct ModalSymbols {
    layout:              ModalLayout,
 }
 
+#[derive(Clone, Copy)]
+enum ListenerPusher {
+   Call(ListenerPushFn),
+   Inline(gpui::VecPusher),
+}
+
 /// Click-outside-to-close, wired the way Discord's own overlay `backdrop` is.
 struct DismissSymbols {
-   push:                 ListenerPushFn,
+   push:                 ListenerPusher,
    is_hovered:           IsHoveredFn,
    /// `Div` offset of its `Box<Interactivity>`.
    interactivity:        usize,
@@ -1536,14 +1542,18 @@ pub fn listen_mouse_down(div: &mut RawDiv, data: *mut u8, vtbl: &'static RcFnVtb
    let (Some(sym), Some(interactivity)) = (DISMISS_SYM.get(), interactivity(div)) else {
       return false;
    };
-   // SAFETY: `interactivity` is the div's live `Interactivity`, and `push` is
-   // Discord's own `Vec<Box<dyn ..>>::push` for its mouse-down listeners.
+   // SAFETY: `interactivity` is the div's live `Interactivity`, and `push`
+   // appends to its mouse-down listeners' `Vec<Box<dyn ..>>` the way Discord
+   // does.
    unsafe {
-      (sym.push)(
-         interactivity.add(sym.mouse_down_listeners).cast::<c_void>(),
-         data,
-         vtbl,
-      );
+      let listeners = interactivity.add(sym.mouse_down_listeners).cast::<c_void>();
+      match sym.push {
+         ListenerPusher::Call(push) => push(listeners, data, vtbl),
+         ListenerPusher::Inline(pusher) => {
+            let mut boxed = [data as usize, ptr::from_ref(vtbl) as usize];
+            pusher.push(listeners, boxed.as_mut_ptr().cast());
+         },
+      }
    }
    true
 }
@@ -2178,7 +2188,17 @@ fn set_dismiss(found: &Dismiss, interactivity: usize) {
    // SAFETY: resolved and shape-checked against Discord by `sigs`.
    let _ = DISMISS_SYM.set(unsafe {
       DismissSymbols {
-         push: std::mem::transmute::<usize, ListenerPushFn>(found.listener_push),
+         push: match found.listener_push {
+            ListenerPush::Call(push) => {
+               ListenerPusher::Call(std::mem::transmute::<usize, ListenerPushFn>(push))
+            },
+            ListenerPush::Grow(grow) => {
+               ListenerPusher::Inline(gpui::VecPusher::new(VecPush::Inline {
+                  grow,
+                  size: size_of::<[usize; 2]>(),
+               }))
+            },
+         },
          is_hovered: std::mem::transmute::<usize, IsHoveredFn>(found.hitbox_is_hovered),
          interactivity,
          mouse_down_listeners: found.mouse_down_listeners,
@@ -2234,7 +2254,7 @@ pub fn install(image: &Image<'static>, ix: &LazyIndex<'_>) {
       // SAFETY: resolved and layout-verified against Discord.
       Ok(unsafe {
          ModalSymbols {
-            vec_push_any:        std::mem::transmute::<usize, VecPushAnyFn>(found.vec_push_any),
+            vec_push_any:        gpui::VecPusher::new(found.vec_push_any),
             modal_new:           std::mem::transmute::<usize, ModalNewFn>(modal_new),
             modal_into_any:      std::mem::transmute::<usize, ModalIntoAnyFn>(modal_into_any),
             modal_child_div:     std::mem::transmute::<usize, ModalChildDivFn>(modal_child_div),
@@ -2361,7 +2381,7 @@ pub fn install(image: &Image<'static>, ix: &LazyIndex<'_>) {
    install_transitions(ix);
    crate::notices::enable(ANIMATION_FRAME.get().is_some());
    log::info!(
-      "desktop modal: hooked Workspace::render_overlays @ {:#x} (push={:#x}) {:x?}",
+      "desktop modal: hooked Workspace::render_overlays @ {:#x} (push={:x?}) {:x?}",
       found.overlay_render,
       found.vec_push_any,
       found.layout,
@@ -2845,11 +2865,13 @@ fn push_overlay(sret: *mut RawVecAny, div: RawDiv) {
    };
    let mut any = MaybeUninit::<RawAnyElement>::uninit();
    gpui::write_any(div, any.as_mut_ptr());
-   // SAFETY: `any` was initialized by `div_into_any` and `vec_push_any` is
-   // Discord's own `Vec::<AnyElement>::push`.
+   // SAFETY: `any` was initialized by `div_into_any` and `vec_push_any`
+   // appends to Discord's `Vec<AnyElement>` the way its own builders do.
    unsafe {
       let mut any = any.assume_init();
-      (msym.vec_push_any)(sret, &raw mut any);
+      msym
+         .vec_push_any
+         .push(sret.cast(), (&raw mut any).cast());
    }
 }
 

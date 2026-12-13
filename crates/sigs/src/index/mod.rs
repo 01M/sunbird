@@ -145,6 +145,14 @@ impl<'img> Index<'img> {
          return None;
       }
       steps.truncate(end + 1);
+      // The outliner never moves the frame pointer, so a leaf setting `x29` is
+      // a function of its own.
+      if steps
+         .iter()
+         .any(|step| step.op == Op::Move { dst: 29, src: 31 })
+      {
+         return None;
+      }
       if callee.size() > most * 4 && !borrows_frame(&steps) {
          return None;
       }

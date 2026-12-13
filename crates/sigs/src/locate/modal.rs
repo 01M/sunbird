@@ -44,6 +44,7 @@ use crate::{
       entry_hookable,
       gpui_layout::DivLayout,
       stack_arity,
+      vec_push::VecPush,
    },
    one,
 };
@@ -60,7 +61,7 @@ pub struct Modal {
    /// Set when the hooked render is the overlay list itself, which other
    /// windows call too, and only calls with this scope are the main window's.
    pub overlay_scope:       Option<Scope>,
-   pub vec_push_any:        usize,
+   pub vec_push_any:        VecPush,
    pub modal_new:           usize,
    pub modal_into_any:      usize,
    pub modal_child_div:     usize,
@@ -98,13 +99,25 @@ pub struct Scope {
 pub struct Dismiss {
    /// `Interactivity` offset of the mouse-down listener `Vec`.
    pub mouse_down_listeners: usize,
-   /// `Vec<Box<dyn ..>>::push(vec, data, vtable)`.
-   pub listener_push:        usize,
+   pub listener_push:        ListenerPush,
    /// `Hitbox::is_hovered(&Hitbox, &Window) -> bool`.
    pub hitbox_is_hovered:    usize,
    /// `App` offset of `propagate_event`.
    pub propagate_event:      usize,
 }
+
+/// How `on_mouse_down` appends its boxed listener to the `Vec<Box<dyn ..>>`.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub enum ListenerPush {
+   /// `push(vec, data, vtable)`.
+   Call(usize),
+   /// `RawVec::grow_one(vec)` when the `Vec` is full, after which the builder
+   /// writes the data and vtable words itself, as 2.0.101557 does.
+   Grow(usize),
+}
+
+/// The bytes of one `Box<dyn ..>`.
+const BOXED: usize = 0x10;
 
 /// Locates [`Modal`].
 pub fn modal(ix: &Index<'_>, div_into_any: usize, div: &DivLayout) -> Found<Modal> {
@@ -121,14 +134,21 @@ pub fn modal(ix: &Index<'_>, div_into_any: usize, div: &DivLayout) -> Found<Moda
       clear_winner(what, counts, 4).map(|at| found[at])
    };
    let footers = pushers(ix, button_into_any, size);
-   let (modal_footer_button, vec_push_any, footer) = most_called("Modal::footer_button", &footers)?;
+   let (modal_footer_button, push, footer) = most_called("Modal::footer_button", &footers)?;
    let children = pushers(ix, div_into_any, size)
       .into_iter()
-      .filter(|&(func, push, vec)| {
-         func != modal_footer_button && push == vec_push_any && vec != footer
+      .filter(|(func, child_push, vec)| {
+         *func != modal_footer_button && *child_push == push && *vec != footer
       })
       .collect::<Vec<_>>();
    let (modal_child_div, _, children) = most_called("Modal::child<Div>", &children)?;
+   let vec_push_any = VecPush::decode(ix, push)?;
+   if vec_push_any.size() != layout::ANY_ELEMENT {
+      return Err(format!(
+         "Modal pushes {:#x}-byte elements, not AnyElements",
+         vec_push_any.size()
+      ));
+   }
    let setters = ix
       .func(modal_new)?
       .callers()
@@ -442,7 +462,8 @@ fn into_any(ix: &Index<'_>, names: Vec<usize>, label: &str) -> Found<(usize, usi
 }
 
 /// `(func, push, vec)` for each small `Modal` builder that calls
-/// `push(&mut modal.vec, &element)` on an element `element_into_any` erases.
+/// `push(&mut modal.vec, &element)` on an element `element_into_any` erases,
+/// or from 2.0.101557 inlines that push around `grow_one(&mut modal.vec)`.
 fn pushers(ix: &Index<'_>, element_into_any: usize, size: usize) -> Vec<(usize, usize, usize)> {
    let (Some(vec_arg), Some(element_arg)) = (ix.isa.arg(0), ix.isa.arg(1)) else {
       return Vec::new();
@@ -470,7 +491,10 @@ fn pushers(ix: &Index<'_>, element_into_any: usize, size: usize) -> Vec<(usize, 
             let (Op::Call(target) | Op::Jump(target)) = step.op else {
                return;
             };
-            if push.is_some() || !matches!(regs[usize::from(element_arg)], Val::Stack(_)) {
+            if push.is_some()
+               || !matches!(regs[usize::from(element_arg)], Val::Stack(_))
+                  && !matches!(VecPush::decode(ix, target), Ok(VecPush::Inline { .. }))
+            {
                return;
             }
             let vec = steps[..index]
@@ -751,12 +775,7 @@ fn on_mouse_down(
    let [first, event, phase, hitbox] = [0, 1, 2, 3].map(|index| isa.arg(index));
    let (first, event, phase, hitbox) = (first?, event?, phase?, hitbox?);
    let steps = func.flat_steps();
-   let lea = steps
-      .iter()
-      .rposition(|step| matches!(step.op, Op::Addr { reg, .. } if reg == phase))?;
-   let Op::Addr { target: vtable, .. } = steps[lea].op else {
-      return None;
-   };
+   let (vtable, listener_push) = boxed_listener(ix, func, &steps, phase)?;
    let mut listeners = None;
    flow::follow(isa, &steps, first, |step, holds| {
       if let Op::Offset { base, offset, .. } = step.op
@@ -768,16 +787,6 @@ fn on_mouse_down(
             .filter(|&vec| vec > 0 && vec + 0x18 <= interactivity_size);
       }
    });
-   let listener_push = steps[lea + 1..].iter().find_map(|step| {
-      match step.op {
-         Op::Call(target) => Some(target),
-         Op::Jump(target) if !(func.start..func.end).contains(&target) => Some(target),
-         _ => None,
-      }
-   })?;
-   if !ix.image.is_code(listener_push) {
-      return None;
-   }
 
    let wrapper = ix.func(ix.image.read_usize(vtable + 0x28)?).ok()?;
    let wrapper = if outlined { wrapper.flat_steps() } else { wrapper.steps() };
@@ -798,7 +807,8 @@ fn on_mouse_down(
          _ => false,
       }
    };
-   if !wrapper.iter().take(6).any(tests_phase) {
+   // Windows 2.0.101557 tests the phase after its six-register prologue.
+   if !wrapper.iter().take(10).any(tests_phase) {
       return None;
    }
    let hovered = wrapper
@@ -822,18 +832,24 @@ fn on_mouse_down(
    if !reads_button || !ix.image.is_code(hitbox_is_hovered) {
       return None;
    }
-   let after = &wrapper[at + 1..wrapper.len().min(at + 5)];
+   let after = &wrapper[at + 1..wrapper.len().min(at + 6)];
    let branch = after
       .iter()
       .position(|step| matches!(step.op, Op::Branch(_)))?;
+   // 2.0.101557 zeroes a register for the store.
+   let mut zeroed = isa.zero().map(Value::Reg);
    let propagate_event = after[branch + 1..].iter().find_map(|step| {
       match step.op {
+         Op::Imm { reg, value: 0 } => {
+            zeroed = Some(Value::Reg(reg));
+            None
+         },
          Op::Store {
             value,
             offset,
             size: 1,
             ..
-         } if value == Value::Imm(0) || Some(value) == isa.zero().map(Value::Reg) => {
+         } if value == Value::Imm(0) || Some(value) == zeroed => {
             usize::try_from(offset)
                .ok()
                .filter(|&offset| offset < 0x10000)
@@ -847,6 +863,53 @@ fn on_mouse_down(
       hitbox_is_hovered,
       propagate_event,
    })
+}
+
+/// The vtable `on_mouse_down` boxes its listener with and how it appends the
+/// box: loaded into the push's `phase` register before `push(vec, data,
+/// vtable)`, or from 2.0.101557 the last address loaded before an inlined
+/// push's `grow_one`.
+fn boxed_listener(
+   ix: &Index<'_>,
+   func: &Func<'_>,
+   steps: &[Step],
+   phase: Reg,
+) -> Option<(usize, ListenerPush)> {
+   let grow = steps.iter().enumerate().find_map(|(at, step)| {
+      match step.op {
+         Op::Call(target)
+            if VecPush::decode(ix, target) == Ok(VecPush::Inline { grow: target, size: BOXED }) =>
+         {
+            Some((at, target))
+         },
+         _ => None,
+      }
+   });
+   if let Some((at, grow)) = grow {
+      let vtable = steps[..at].iter().rev().find_map(|step| {
+         match step.op {
+            Op::Addr { target, .. } => Some(target),
+            _ => None,
+         }
+      })?;
+      return Some((vtable, ListenerPush::Grow(grow)));
+   }
+   let lea = steps
+      .iter()
+      .rposition(|step| matches!(step.op, Op::Addr { reg, .. } if reg == phase))?;
+   let Op::Addr { target: vtable, .. } = steps[lea].op else {
+      return None;
+   };
+   let push = steps[lea + 1..].iter().find_map(|step| {
+      match step.op {
+         Op::Call(target) => Some(target),
+         Op::Jump(target) if !(func.start..func.end).contains(&target) => Some(target),
+         _ => None,
+      }
+   })?;
+   ix.image
+      .is_code(push)
+      .then_some((vtable, ListenerPush::Call(push)))
 }
 
 /// GPUI's next-frame scheduler, `fn(window, app)`: the short caller of
