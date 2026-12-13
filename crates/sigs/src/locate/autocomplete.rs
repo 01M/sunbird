@@ -21,6 +21,7 @@ use crate::{
       Native,
       Op,
       Reg,
+      Step,
       Value,
       flow::{
          self,
@@ -69,6 +70,34 @@ fn ranges(size: usize, fields: &mut [(usize, usize)]) -> Found<()> {
    Ok(())
 }
 
+/// Whether the copy at `at` fills the slot the builder returns: from 2.0.101557
+/// on Linux the slot stays in a callee-saved register across paths, so only the
+/// `mov rdi, reg; memcpy; mov rax, reg; ret` around the copy names it.
+fn copies_returned(ix: &Index<'_>, steps: &[Step], at: usize) -> bool {
+   let Some(dest) = ix.isa.arg(0) else {
+      return false;
+   };
+   let ret = ix.isa.ret();
+   let Some(slot) = steps[..at].iter().rev().take(4).find_map(|step| {
+      match step.op {
+         Op::Move { dst, src } if dst == dest => Some(src),
+         _ => None,
+      }
+   }) else {
+      return false;
+   };
+   let tail = &steps[at + 1..];
+   let Some(end) = tail.iter().position(|step| step.op == Op::Ret) else {
+      return false;
+   };
+   tail[..end]
+      .iter()
+      .all(|step| !matches!(step.op, Op::Call(_) | Op::Jump(_) | Op::Branch(_)))
+      && tail[..end]
+         .iter()
+         .any(|step| step.op == Op::Move { dst: ret, src: slot })
+}
+
 /// Both x64 builders take twelve integer-class words, including the return
 /// slot. The original slot is saved in the prologue and receives the final
 /// state copy.
@@ -104,15 +133,14 @@ pub fn autocomplete(ix: &Index<'_>) -> Found<Autocomplete> {
       copies(ix, &steps, &regs)
          .into_iter()
          .filter_map(|copy| {
-            let Val::Spilled { slot, bias: 0 } = copy.dest else {
+            let into_out = match copy.dest {
+               Val::Spilled { slot, bias: 0 } => saved_out.contains(&slot),
+               _ => copies_returned(ix, &steps, copy.step),
+            };
+            let Val::Stack(src) = copy.src else {
                return None;
             };
-            let Val::Stack(src) = regs[copy.step][6] else {
-               return None;
-            };
-            (saved_out.contains(&slot)
-               && matches!(steps[copy.step].native, Native::X86(Mnemonic::Movsb)))
-            .then_some((copy.len, src))
+            into_out.then_some((copy.len, src))
          })
          .collect(),
       "autocomplete return copy",
@@ -231,6 +259,22 @@ fn selection(ix: &Index<'_>, func: &Func<'_>) -> Option<(usize, usize, usize, us
                Reg::try_from(ins.memory_base().number()).ok()?,
                isize::try_from(ins.memory_displacement64().cast_signed()).ok()?,
             );
+         } else if ins.mnemonic() == Mnemonic::Cmp
+            && trigger_field.is_some()
+            && query.is_none()
+            && ins.op0_kind() == OpKind::Memory
+            && ins.memory_index() == Register::None
+            && ins.op1_kind() == OpKind::Register
+            && ins.op1_register().is_gpr64()
+         {
+            // From 2.0.101557 the query's equality is inlined, comparing its
+            // length first.
+            let len = field(
+               i,
+               Reg::try_from(ins.memory_base().number()).ok()?,
+               isize::try_from(ins.memory_displacement64().cast_signed()).ok()?,
+            )?;
+            query = Some(len.checked_sub(16)?);
          } else if ins.mnemonic() == Mnemonic::Imul
             && query.is_some()
             && ins.op_count() == 3

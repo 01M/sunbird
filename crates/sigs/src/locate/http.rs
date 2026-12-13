@@ -1748,9 +1748,16 @@ fn drops_response(ix: &Index<'_>, glue: &Func<'_>, arg: Reg) -> Option<Vec<(usiz
 /// variant (0 `Ok`, 1 `Err`, 2 pending) and the client's `Arc` or the
 /// error in two registers.
 pub fn client_new(ix: &Index<'_>) -> Found<usize> {
-   ix.literal(b"Client::new must run on a tokio runtime")
-      .one("Client::new")
-      .map(|func| func.start)
+   let named = ix.literal(b"Client::new must run on a tokio runtime");
+   // macOS x86-64 2.0.101557 drops the message. The poll still reads the
+   // status page variable and panics in `construct.rs`.
+   let found = if named.is_empty() {
+      ix.literal(b"DISCORD_DESKTOP_STATUS_PAGE_URL")
+         .and(&ix.source("client/src/client/construct.rs"))
+   } else {
+      named
+   };
+   found.one("Client::new").map(|func| func.start)
 }
 
 #[cfg(test)]

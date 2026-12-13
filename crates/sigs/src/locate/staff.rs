@@ -429,15 +429,30 @@ fn by_check(ix: &Index<'_>) -> Found<(usize, isize)> {
 /// reader.
 pub fn staff(ix: &Index<'_>) -> Found<Staff> {
    let mut headers = HashMap::new();
-   let mut votes = BTreeMap::<isize, Vec<Func<'_>>>::new();
-   for func in ix.source("ops/experiments.rs") {
-      let steps = func.steps();
-      for tag in pairs(ix, &steps, &reads(ix, &steps), &mut headers) {
-         votes.entry(tag).or_default().push(func);
+   let mut tally = |suffix: &str| {
+      let mut votes = BTreeMap::<isize, Vec<Func<'_>>>::new();
+      for func in ix.source(suffix) {
+         let steps = func.steps();
+         for tag in pairs(ix, &steps, &reads(ix, &steps), &mut headers) {
+            votes.entry(tag).or_default().push(func);
+         }
+      }
+      let mut ranked = votes.into_iter().collect::<Vec<(isize, Vec<Func<'_>>)>>();
+      ranked.sort_by_key(|(_, readers)| std::cmp::Reverse(readers.len()));
+      ranked
+   };
+   let mut ranked = tally("ops/experiments.rs");
+   // 2.0.101557 moved the readers to `ops/experiments/staff_gates.rs`. Alpha
+   // 359211 has that file too, but its readers tie there and only the override
+   // votes below find its pair.
+   if ranked.is_empty() {
+      ranked = tally("ops/experiments/staff_gates.rs");
+      if let [(_, first), (_, second), ..] = &ranked[..]
+         && first.len() == second.len()
+      {
+         ranked.clear();
       }
    }
-   let mut ranked = votes.into_iter().collect::<Vec<(isize, Vec<Func<'_>>)>>();
-   ranked.sort_by_key(|(_, readers)| std::cmp::Reverse(readers.len()));
    let [(tag, readers), rest @ ..] = &ranked[..] else {
       let (offset, check) = match ix.isa {
          Isa::Aarch64 => (by_votes(ix)?, None),
