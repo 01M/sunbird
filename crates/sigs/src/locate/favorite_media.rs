@@ -1116,6 +1116,14 @@ pub enum PosterComponent {
       key:       usize,
       component: usize,
    },
+   /// `(out, key, len, rc, vtable, &fallback) -> out`, the fallback an enum
+   /// of up to `size` bytes whose variant `tag` holds the node boxed at +8
+   /// (101557 on macOS).
+   Fallback {
+      component: usize,
+      tag:       u64,
+      size:      usize,
+   },
 }
 
 /// How a poster's star keeps the accessory context the renderer was given.
@@ -1605,7 +1613,94 @@ fn node_component(ix: &Index<'_>, abi: Abi, keyed: usize) -> Found<PosterCompone
    if let Some(start) = found.into_iter().min_by_key(|&start| start.abs_diff(keyed)) {
       return Ok(PosterComponent::Str(start));
    }
-   id_component(ix, abi, keyed, element).map(|component| PosterComponent::Id { key, component })
+   id_component(ix, abi, keyed, element)
+      .map(|component| PosterComponent::Id { key, component })
+      .or_else(|err| fallback_component(ix, abi, (keyed, key, element)).map_err(|_| err))
+}
+
+/// The keyed constructor's sibling that makes the key from its second and
+/// third arguments like it, copies its sixth, the fallback, whole, and calls
+/// the same element helper.
+fn fallback_component(
+   ix: &Index<'_>,
+   abi: Abi,
+   (keyed, key, element): (usize, usize, usize),
+) -> Found<PosterComponent> {
+   const FALLBACK: usize = 5;
+   let mut found = ix
+      .call_sites(key)
+      .into_iter()
+      .filter_map(|site| ix.function(site))
+      .map(|f| f.start)
+      .filter(|&start| start != keyed)
+      .collect::<Vec<_>>();
+   found.sort_unstable();
+   found.dedup();
+   let sized = found
+      .into_iter()
+      .filter_map(|start| {
+         let flow = Body::at(ix, abi, start)?.flow(ix);
+         let makes_key = flow.calls.first().is_some_and(|c| {
+            c.target == Some(key)
+               && c.int(1) == Some(Val::Arg(1))
+               && c.int(2) == Some(Val::Arg(2))
+         });
+         let size = flow.calls.iter().find_map(|c| {
+            match (c.int(1), c.int(2)) {
+               (Some(Val::Arg(FALLBACK)), Some(Val::Imm(size))) => usize::try_from(size).ok(),
+               _ => None,
+            }
+         })?;
+         let builds = flow.calls.iter().any(|c| c.target == Some(element));
+         (makes_key && builds && size <= POSTER_ELEMENT_CAP).then_some((start, size))
+      })
+      .collect();
+   let (component, size) = only(sized, "fallback component constructors")?;
+   Ok(PosterComponent::Fallback {
+      component,
+      tag: fallback_tag(ix, abi, component)?,
+      size,
+   })
+}
+
+/// The variant that boxes a node, as callers of `component`'s wrappers fill
+/// it: the tag they write at the start of the fallback they pass.
+fn fallback_tag(ix: &Index<'_>, abi: Abi, component: usize) -> Found<u64> {
+   const FALLBACK: usize = 5;
+   let starts = |callee: usize| {
+      let mut starts = ix
+         .call_sites(callee)
+         .into_iter()
+         .filter_map(|site| ix.function(site))
+         .map(|f| f.start)
+         .collect::<Vec<_>>();
+      starts.sort_unstable();
+      starts.dedup();
+      starts
+   };
+   let mut tags = Vec::new();
+   for wrapper in starts(component) {
+      for caller in starts(wrapper) {
+         let Some(body) = Body::at(ix, abi, caller) else {
+            continue;
+         };
+         let flow = body.flow(ix);
+         for call in flow.calls.iter().filter(|c| c.target == Some(wrapper)) {
+            let Some(Val::Frame(slot)) = call.int(FALLBACK) else {
+               continue;
+            };
+            tags.extend(flow.fills.iter().filter_map(|fill| {
+               match fill.value {
+                  Val::Imm(tag) if fill.slot == slot && fill.size == 8 => Some(tag),
+                  _ => None,
+               }
+            }));
+         }
+      }
+   }
+   tags.sort_unstable();
+   tags.dedup();
+   only(tags, "boxed node fallback tags")
 }
 
 /// The sibling taking the key already made, `(out, &id, rc, vtable, node)`:

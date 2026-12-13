@@ -1030,8 +1030,9 @@ unsafe fn add_poster_star(node: usize, media: Media, found: &FavoriteMedia) -> O
    let rc = gpui::alloc_rc_u64(Box::into_raw(star) as u64)?;
    let mut element = Scratch::<POSTER_ELEMENT_CAP>::zeroed();
    // SAFETY: the locator checked these; the component takes the Rc and node
-   // (and moves the id the key helper made), and the push moves the
-   // `element_size`-byte component into the cover.
+   // (and moves the id the key helper made, or the fallback holding the boxed
+   // node), and the push moves the `element_size`-byte component into the
+   // cover.
    unsafe {
       let fallback =
          std::mem::transmute::<usize, unsafe extern "C" fn() -> usize>(poster.node_new)();
@@ -1044,6 +1045,22 @@ unsafe fn add_poster_star(node: usize, media: Media, found: &FavoriteMedia) -> O
                rc,
                &raw const STAR_VTABLE,
                fallback,
+            );
+         },
+         PosterComponent::Fallback { component, tag, .. } => {
+            let mut boxed = Scratch::<POSTER_ELEMENT_CAP>::zeroed();
+            let fallback = gpui::alloc_box_usize(fallback)?;
+            boxed
+               .as_mut_ptr()
+               .cast::<[u64; 2]>()
+               .write_unaligned([tag, fallback as u64]);
+            std::mem::transmute::<usize, ComponentFn>(component)(
+               element.as_mut_ptr(),
+               key.as_ptr(),
+               key.len(),
+               rc,
+               &raw const STAR_VTABLE,
+               boxed.as_mut_ptr() as usize,
             );
          },
          PosterComponent::Id { key: make_id, component } => {

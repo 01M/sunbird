@@ -2026,6 +2026,20 @@ pub fn alloc_rc_u64(value: u64) -> Option<*mut RcInner> {
    SYMBOLS.get().map(|sym| rc_u64(sym, value))
 }
 
+/// Boxes `value` on Discord's own heap, for a `Box<usize>` Discord frees.
+#[cfg(x86_desktop)]
+#[expect(clippy::cast_ptr_alignment, reason = "allocated with usize's alignment")]
+pub fn alloc_box_usize(value: usize) -> Option<*mut usize> {
+   let sym = SYMBOLS.get()?;
+   // SAFETY: Discord's `alloc_or_oom(align, size)`, which aborts rather than
+   // return null.
+   unsafe {
+      let ptr = (sym.alloc_or_oom)(align_of::<usize>(), size_of::<usize>()).cast::<usize>();
+      ptr.write(value);
+      Some(ptr)
+   }
+}
+
 #[expect(
    clippy::cast_ptr_alignment,
    reason = "allocated with `RcInner`'s alignment"
