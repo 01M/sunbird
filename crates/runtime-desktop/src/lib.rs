@@ -701,17 +701,31 @@ fn open_gate_extras(image: &Image<'static>, ix: &located::LazyIndex<'_>) {
 
 /// Makes `client_access::enforced` answer false, so no check drops message
 /// alerts for a gated account, notifications and their sounds included.
+/// Builds that inline it get each inlined test's branch rewritten instead.
 fn close_enforced(image: &Image<'static>, ix: &located::LazyIndex<'_>) {
-   use phoenix_sigs::locate::{RETURN_FALSE, X86_RETURN_FALSE};
+   use phoenix_sigs::locate::{RETURN_FALSE, X86_RETURN_FALSE, apply_all};
    let answer: &[u8] = if X86_CODE { &X86_RETURN_FALSE } else { &RETURN_FALSE };
    let enforced = located::get("locate::access_enforced", || {
       phoenix_sigs::locate::access_enforced(ix).map(|func| func.start)
    });
-   // SAFETY: as for the access function in `open_access_gate`.
-   match enforced.map(|at| unsafe { image.write_code(at, answer) }) {
-      Ok(Ok(())) => log::info!("access gate: not enforced, message alerts are on"),
-      Ok(Err(err)) => log::error!("access gate: {err}"),
-      Err(err) => log::warn!("access gate: {err}, message alerts stay off"),
+   let written = enforced.map_or_else(
+      |_| {
+         located::get("locate::access_enforced_inline", || {
+            phoenix_sigs::locate::access_enforced_inline(ix)
+         })
+         .map_err(|err| format!("{err}, message alerts stay off"))
+         // SAFETY: each patch rewrites one branch, and a thread at it takes
+         // either path, both of which Discord runs.
+         .and_then(|patches| {
+            unsafe { apply_all(image, &patches, true) }.map_err(|err| err.to_string())
+         })
+      },
+      // SAFETY: as for the access function in `open_access_gate`.
+      |at| unsafe { image.write_code(at, answer) }.map_err(|err| err.to_string()),
+   );
+   match written {
+      Ok(()) => log::info!("access gate: not enforced, message alerts are on"),
+      Err(err) => log::warn!("access gate: {err}"),
    }
 }
 

@@ -2304,6 +2304,139 @@ fn enforced_shape(ix: &Index<'_>, steps: &[Step], this: Reg) -> bool {
    })
 }
 
+/// The branches on `client_access::enforced`'s flag where 2.0.101557 inlines
+/// it, each patched to take its not-enforced path.
+///
+/// Every inlined copy sets the read's argument (`add x0, state, #k`, or on
+/// macOS x86-64 a move of an outlined stub's answer), calls the read, then
+/// tests the flag byte of the read's answer and branches. The
+/// copies sit in `client_access.rs` and its callers, which also read the same
+/// flag elsewhere for other gates, so all must share the read and the flag.
+#[cfg(desktop_locators)]
+pub fn access_enforced_inline(ix: &Index<'_>) -> Found<Vec<CodePatch>> {
+   let this = ix.isa.arg(0).ok_or("no first argument register")?;
+   let module = ix.source("ops-surfaces/src/client_access.rs");
+   let mut funcs = module
+      .callers()
+      .iter()
+      .chain(module.iter())
+      .copied()
+      .collect::<Vec<_>>();
+   funcs.sort_unstable_by_key(|func| func.start);
+   funcs.dedup_by_key(|func| func.start);
+   let mut sites = Vec::new();
+   for func in &funcs {
+      let steps = func.steps();
+      for (at, call) in steps.iter().enumerate().skip(1) {
+         let Op::Call(read) = call.op else { continue };
+         if steps[at - 1].writes & (1 << this) == 0 {
+            continue;
+         }
+         if let Some((flag, branch, taken)) = flag_branch(ix, &steps[at + 1..]) {
+            sites.push((read, flag, branch, taken));
+         }
+      }
+   }
+   let Some(&(read, flag, ..)) = sites.first() else {
+      return Err("no inlined client_access::enforced".to_owned());
+   };
+   if sites.iter().any(|site| (site.0, site.1) != (read, flag)) {
+      return Err(format!(
+         "inlined client_access::enforced reads differ: {sites:x?}"
+      ));
+   }
+   sites
+      .iter()
+      .map(|&(_, _, branch, taken)| enforced_branch_patch(ix, branch, taken))
+      .collect()
+}
+
+/// The flag offset, the branch and whether its target is the not-enforced
+/// path, when `steps` open with a test of the flag byte the read returned.
+/// x86 Linux may set a result register between the read and the test.
+#[cfg(desktop_locators)]
+fn flag_branch(ix: &Index<'_>, steps: &[Step]) -> Option<(isize, Step, bool)> {
+   let ret = ix.isa.ret();
+   let test = |steps: &[Step]| {
+      let [test, branch, ..] = steps else {
+         return None;
+      };
+      let Op::Branch(target) = branch.op else {
+         return None;
+      };
+      match (test.op, branch.native) {
+         (
+            Op::CmpMem {
+               base,
+               offset,
+               size: 1,
+               value: 0,
+            },
+            Native::X86(mnemonic),
+         ) if base == ret => {
+            match mnemonic {
+               iced_x86::Mnemonic::Jne => Some((offset, *branch, true)),
+               iced_x86::Mnemonic::Je => Some((offset, *branch, false)),
+               _ => None,
+            }
+         },
+         (
+            Op::Load {
+               reg,
+               base,
+               offset,
+               size: 1,
+            },
+            Native::Arm64(
+               Insn::Tbz {
+                  rt,
+                  bit: 0,
+                  nonzero,
+                  target: to,
+               }
+               | Insn::Cbz {
+                  rt,
+                  nonzero,
+                  target: to,
+               },
+            ),
+         ) if base == ret && rt == reg && to == target => Some((offset, *branch, nonzero)),
+         _ => None,
+      }
+   };
+   test(steps).or_else(|| {
+      match steps {
+         [first, later @ ..] if first.writes & (1 << ret) == 0 => test(later),
+         _ => None,
+      }
+   })
+}
+
+/// Rewrites `branch` so it always takes the not-enforced path. A `cmp` with 0
+/// never overflows, so x86's `jo` there is never taken.
+#[cfg(desktop_locators)]
+fn enforced_branch_patch(ix: &Index<'_>, branch: Step, taken: bool) -> Found<CodePatch> {
+   let Op::Branch(target) = branch.op else {
+      return Err(format!("{:#x} is not a branch", branch.at));
+   };
+   let site = branch.at;
+   if matches!(branch.native, Native::Arm64(_)) {
+      let word = if taken {
+         arm64_b(site, target)?
+      } else {
+         0xD503_201F
+      };
+      return CodePatch::at(ix, site, &word.to_le_bytes());
+   }
+   let near = ix.image.read(site, 1) == Some(&[0x0F][..]);
+   match (near, taken) {
+      (false, true) => CodePatch::at(ix, site, &[0xEB]),
+      (false, false) => CodePatch::at(ix, site, &[0x70]),
+      (true, true) => CodePatch::at(ix, site, &[0x90, 0xE9]),
+      (true, false) => CodePatch::at(ix, site, &[0x0F, 0x80]),
+   }
+}
+
 /// `client_access::enforced` on x86-64, found by shape.
 #[cfg(desktop_locators)]
 fn x86_access_enforced<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {

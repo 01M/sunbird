@@ -596,7 +596,12 @@ fn check(
                }
             });
             checks.report("access enforced", || {
-               locate::access_enforced(ix).map(|func| at(func.start))
+               locate::access_enforced(ix)
+                  .map(|func| at(func.start))
+                  .or_else(|_| {
+                     locate::access_enforced_inline(ix)
+                        .map(|patches| format!("inline {patches:x?}"))
+                  })
             });
             if abi == x86::Abi::SysV && !macho {
                checks.report("va scaler lookup", || {
@@ -791,7 +796,12 @@ fn check(
                   .map(|dismiss| format!("{dismiss:x?}"))
             });
             checks.report("access enforced", || {
-               phoenix_sigs::locate::access_enforced(ix).map(|func| at(func.start))
+               phoenix_sigs::locate::access_enforced(ix)
+                  .map(|func| at(func.start))
+                  .or_else(|_| {
+                     phoenix_sigs::locate::access_enforced_inline(ix)
+                        .map(|patches| format!("inline {patches:x?}"))
+                  })
             });
             if macho {
                checks.report("pages under frame", || {
