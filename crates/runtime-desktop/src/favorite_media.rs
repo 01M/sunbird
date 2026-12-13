@@ -39,6 +39,7 @@ use phoenix_sigs::locate::favorite_media::{
    GifLayout,
    POSTER_CONTEXT_CAP,
    POSTER_ELEMENT_CAP,
+   PosterContext,
    PosterStar,
    VIDEO_DIV_CAP,
    VideoContext,
@@ -93,6 +94,8 @@ type ComponentFn = unsafe extern "C" fn(
 ) -> *mut u8;
 type PushFn = unsafe extern "C" fn(usize, *mut u8) -> usize;
 type CloneFn = unsafe extern "C" fn(*mut u8, *const u8) -> *mut u8;
+type ContextDropFn = unsafe extern "C" fn(*mut u8);
+type ProviderFn = unsafe extern "Rust" fn(usize) -> (*const u8, *const usize);
 
 static ORIGINAL: OnceLock<BuildFn> = OnceLock::new();
 static ACCESSORY: OnceLock<AccessoryFn> = OnceLock::new();
@@ -256,15 +259,7 @@ fn install_video(image: &Image<'static>, found: &FavoriteMedia) {
 
 fn install_poster(image: &Image<'static>, found: &FavoriteMedia) {
    let Some(poster) = &found.poster else {
-      let shared = found
-         .video
-         .as_ref()
-         .is_some_and(|video| matches!(video.context, VideoContext::Shared(_)));
-      if shared {
-         log::info!("favorite poster: the video context is shared, posters get no star");
-      } else {
-         log::warn!("favorite poster: not located on this build, posters get no star");
-      }
+      log::warn!("favorite poster: not located on this build, posters get no star");
       return;
    };
    // SAFETY: the locator checked this call returns the cover it takes first,
@@ -780,12 +775,10 @@ unsafe fn add_video_star(root: *mut u8, component: *const u8, app: usize, found:
    let (context, favorite, id) = unsafe {
       let context = match video.context {
          VideoContext::Field(at) => component.add(at),
-         VideoContext::Shared(at) => {
-            let value = component.add(at).cast::<*const u8>().read_unaligned();
-            let vtable = component.add(at + 8).cast::<*const usize>().read_unaligned();
-            // An `Rc` value follows its two counts, padded to its alignment.
-            value.add(((vtable.add(2).read_unaligned() - 1) & !15) + 16)
-         },
+         VideoContext::Shared(at) => rc_value(
+            component.add(at).cast::<*const u8>().read_unaligned(),
+            component.add(at + 8).cast::<*const usize>().read_unaligned(),
+         ),
       };
       if context.cast::<u32>().read_unaligned() == video.no_accessory {
          return;
@@ -835,6 +828,17 @@ unsafe fn add_video_star(root: *mut u8, component: *const u8, app: usize, found:
    }
 }
 
+/// The value of the `Rc<dyn _>` at `rc` with `vtable`.
+///
+/// # Safety
+///
+/// `rc` and `vtable` are a live `Rc<dyn _>`.
+const unsafe fn rc_value(rc: *const u8, vtable: *const usize) -> *const u8 {
+   // SAFETY: a `dyn` vtable holds drop, size, then align. An `Rc` value
+   // follows its two counts, padded to its alignment.
+   unsafe { rc.add(((vtable.add(2).read_unaligned() - 1) & !15) + 16) }
+}
+
 struct Star {
    context:  Scratch<POSTER_CONTEXT_CAP>,
    favorite: Favorite<'static>,
@@ -844,17 +848,29 @@ struct Star {
 impl Drop for Star {
    fn drop(&mut self) {
       if let Some(poster) = FOUND.get().and_then(|found| found.poster.as_ref()) {
-         // SAFETY: Discord's clone filled the context in `new`.
-         unsafe {
-            std::mem::transmute::<usize, unsafe extern "C" fn(*mut u8)>(poster.context_drop)(
-               self.context.as_mut_ptr(),
-            );
-         }
+         let (PosterContext::Copied { drop, .. } | PosterContext::Shared { drop, .. }) =
+            poster.context;
+         // SAFETY: Discord's clone or provider filled the context in `new`.
+         unsafe { std::mem::transmute::<usize, ContextDropFn>(drop)(self.context.as_mut_ptr()) };
       }
    }
 }
 
 impl Star {
+   /// The accessory context, which starts with its tag.
+   const fn accessory(&self, context: PosterContext) -> *const u8 {
+      match context {
+         PosterContext::Copied { .. } => self.context.as_ptr(),
+         PosterContext::Shared { .. } => {
+            // SAFETY: `new` wrote the `Rc<dyn _>` the Star owns.
+            unsafe {
+               let [rc, vtable] = self.context.as_ptr().cast::<[usize; 2]>().read_unaligned();
+               rc_value(rc as *const u8, vtable as *const usize)
+            }
+         },
+      }
+   }
+
    /// # Safety
    ///
    /// `media` holds the running renderer's live item and accessory context.
@@ -864,10 +880,6 @@ impl Star {
          return None;
       }
       let video = found.video.as_ref()?;
-      // SAFETY: the context starts with the tag the locator read.
-      if unsafe { media.context.cast::<u32>().read_unaligned() } == video.no_accessory {
-         return None;
-      }
       // SAFETY: a live MediaItem with the fields the locator validated.
       let favorite = unsafe {
          let favorite = item.add(found.favorite);
@@ -893,12 +905,30 @@ impl Star {
          favorite: favorite.into_owned(),
          id:       media.id,
       });
-      // SAFETY: the clone writes `context_size` bytes, within the buffer.
-      unsafe {
-         std::mem::transmute::<usize, CloneFn>(poster.context_clone)(
-            star.context.as_mut_ptr(),
-            media.context,
-         );
+      match poster.context {
+         // SAFETY: the clone writes `size` bytes, within the buffer.
+         PosterContext::Copied { clone, .. } => unsafe {
+            std::mem::transmute::<usize, CloneFn>(clone)(star.context.as_mut_ptr(), media.context);
+         },
+         // SAFETY: the locator read the provider's `&dyn _` and method from the
+         // builder's own call on this context. The new `Rc` fits the buffer.
+         PosterContext::Shared { data, method, .. } => unsafe {
+            let provider = media.context.add(data).cast::<usize>().read_unaligned();
+            let vtable = media.context.add(data + 8).cast::<*const u8>().read_unaligned();
+            let method = vtable.add(method).cast::<usize>().read_unaligned();
+            let (rc, rc_vtable) = std::mem::transmute::<usize, ProviderFn>(method)(provider);
+            star.context.as_mut_ptr().cast::<[usize; 2]>().write_unaligned([
+               rc as usize,
+               rc_vtable as usize,
+            ]);
+         },
+      }
+      // SAFETY: the context starts with the tag the locator read. Dropping the
+      // Star releases it.
+      if unsafe { star.accessory(poster.context).cast::<u32>().read_unaligned() }
+         == video.no_accessory
+      {
+         return None;
       }
       Some(star)
    }
@@ -961,12 +991,13 @@ unsafe extern "C" fn call_star(
    let star = unsafe { &*data.read() };
    let element = if ENABLED.load(Ordering::Acquire)
       && let Some(found) = FOUND.get()
+      && let Some(poster) = &found.poster
    {
       let metadata = star.favorite.borrowed(&found.gif);
       // SAFETY: the Star's own context and Strings, and the rendering App.
       unsafe {
          star_layer(
-            star.context.as_ptr(),
+            star.accessory(poster.context),
             metadata.as_ptr(),
             star.id,
             app,

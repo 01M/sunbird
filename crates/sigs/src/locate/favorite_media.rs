@@ -980,28 +980,41 @@ pub struct PosterStar {
    /// `child(cover, node)` where the renderer adds the poster image and play
    /// overlay to the cover after naming it (a star added before them paints
    /// under the image), else the naming call `(node, id, len)` itself.
-   pub cover:         usize,
+   pub cover:        usize,
    /// `() -> node`, a fresh node.
-   pub node_new:      usize,
+   pub node_new:     usize,
    /// `(out, key, len, rc, vtable, node) -> out`: a keyed component around
    /// the closure in `rc`, holding `node` as its fallback.
-   pub component:     usize,
+   pub component:    usize,
    /// `(node, &component) -> node`, moving the component into `node`.
-   pub push:          usize,
-   pub element_size:  usize,
-   /// The accessory context's `clone(out, &context)` and `drop(&mut
-   /// context)`.
-   pub context_clone: usize,
-   pub context_drop:  usize,
-   pub context_size:  usize,
+   pub push:         usize,
+   pub element_size: usize,
+   pub context:      PosterContext,
+}
+
+/// How a poster's star keeps the accessory context the renderer was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PosterContext {
+   /// The context itself, `size` bytes copied with `clone(out, &context)`
+   /// and released with `drop(&mut context)`.
+   Copied {
+      clone: usize,
+      drop:  usize,
+      size:  usize,
+   },
+   /// A `&dyn _` at `data`, its vtable in the next word, whose method at
+   /// `method` returns the accessory context as a new `Rc<dyn _>` that
+   /// `drop(&mut rc)` releases (101321).
+   Shared {
+      data:   usize,
+      method: usize,
+      drop:   usize,
+   },
 }
 
 /// [`FavoriteMedia::poster`] with why it is `None`, for `sigscan check`.
 pub fn poster(ix: &Index<'_>, found: &FavoriteMedia) -> Found<PosterStar> {
    let video = video(ix, found)?;
-   if let VideoContext::Shared(_) = video.context {
-      return Err("poster context is shared".to_owned());
-   }
    poster_star(ix, Abi::of(ix.isa)?, found.render, &video)
 }
 
@@ -1029,11 +1042,6 @@ fn poster_star(ix: &Index<'_>, abi: Abi, render: usize, video: &VideoStar) -> Fo
    let builder_at = flow.calls[at].target.ok_or("video builder is unreadable")?;
    let builder = Body::at(ix, abi, builder_at).ok_or("video builder is unreadable")?;
    let builder_flow = builder.flow(ix);
-   let (context_clone, context_size) =
-      context_clone(&builder_flow).map_err(|err| format!("{err} ({builder_at:#x})"))?;
-   if context_size > POSTER_CONTEXT_CAP {
-      return Err(format!("accessory context is {context_size:#x} bytes"));
-   }
    // Its last call before returning wraps the closure in a component; the
    // calls after the return unwind.
    let ret = builder
@@ -1049,6 +1057,28 @@ fn poster_star(ix: &Index<'_>, abi: Abi, render: usize, video: &VideoStar) -> Fo
       .and_then(|c| c.target)
       .ok_or("video builder makes no component")?;
    let (keyed, vtable) = keyed_component(ix, abi, wrapper)?;
+   let context = match video.context {
+      VideoContext::Field(context) => {
+         let (clone, size) =
+            context_clone(&builder_flow).map_err(|err| format!("{err} ({builder_at:#x})"))?;
+         if size > POSTER_CONTEXT_CAP {
+            return Err(format!("accessory context is {size:#x} bytes"));
+         }
+         PosterContext::Copied {
+            clone,
+            drop: context_drop(ix, vtable, context)?,
+            size,
+         }
+      },
+      VideoContext::Shared(context) => {
+         let (data, method) = context_method(&builder_flow)?;
+         PosterContext::Shared {
+            data,
+            method,
+            drop: context_drop(ix, vtable, context)?,
+         }
+      },
+   };
    let shared = ix
       .function(keyed)
       .and_then(|f| f.calls().first().copied())
@@ -1059,13 +1089,30 @@ fn poster_star(ix: &Index<'_>, abi: Abi, render: usize, video: &VideoStar) -> Fo
       component: node_component(ix, abi, keyed)?,
       push,
       element_size: element_size(ix, push)?,
-      context_clone,
-      context_drop: match video.context {
-         VideoContext::Field(context) => context_drop(ix, vtable, context)?,
-         VideoContext::Shared(_) => return Err("poster context is shared".to_owned()),
-      },
-      context_size,
+      context,
    })
+}
+
+/// The builder's one call through a vtable read from an argument, passing
+/// the data pointer before that vtable: `context.provider.method(data)`,
+/// which returns the accessory context as an `Rc<dyn _>`. Returns `(data,
+/// method)` offsets.
+fn context_method(flow: &Flow) -> Found<(usize, usize)> {
+   let found = flow
+      .calls
+      .iter()
+      .filter_map(|call| {
+         let Some(Val::Inner(arg, vtable, method)) = call.via else {
+            return None;
+         };
+         let data = vtable.checked_sub(8)?;
+         if call.int(0) != Some(Val::Field(arg, data)) {
+            return None;
+         }
+         Some((usize::try_from(data).ok()?, usize::try_from(method).ok()?))
+      })
+      .collect();
+   only(found, "accessory context provider calls")
 }
 
 /// `cmp kind, 4; sete al; or al, playing; je cover`: the renderer builds the
@@ -1087,7 +1134,7 @@ fn video_builder_call(ix: &Index<'_>, body: &Body, flow: &Flow) -> Found<usize> 
          let ors_al = (w[2].op0_register() == Register::AL && w[2].op1_kind() == OpKind::Register)
             || (w[2].op1_kind() == OpKind::Register
                && w[2].op1_register() == Register::AL
-               && w[2].op0_kind() == OpKind::Register);
+               && matches!(w[2].op0_kind(), OpKind::Register | OpKind::Memory));
          w[0].mnemonic() == Mnemonic::Cmp
             && w[0].op1_kind() == OpKind::Immediate8
             && w[0].immediate8() == 4

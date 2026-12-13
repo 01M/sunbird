@@ -1744,13 +1744,6 @@ pub const LOCATORS: &[Locator] = &[
             return Ok("x86-64 only".to_owned());
          }
          let found = favorite_media::favorite_media(ix)?;
-         // The runtime clones a poster's context, which builds from 101321
-         // share through an `Rc<dyn _>` it cannot clone.
-         if found.video.is_some_and(|video| {
-            matches!(video.context, favorite_media::VideoContext::Shared(_))
-         }) {
-            return Ok("video context is shared, posters get no star".to_owned());
-         }
          Ok(format!("{:x?}", favorite_media::poster(ix, &found)?))
       },
    },
