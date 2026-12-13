@@ -661,15 +661,29 @@ pub struct BuiltinRun {
    /// `runner(ui, client, text, len, draft, cx)`, which resolves the draft
    /// through `execute` and acts on the result.
    pub runner:      Callee,
-   /// `clear(ui, draft, cx)`, called by `runner` for any result but the
-   /// pickers' and an error.
-   pub clear:       usize,
+   /// How `runner` clears the draft for any result but the pickers' and an
+   /// error.
+   pub clear:       Clear,
    /// `execute`'s result: tag 0 sends the `String` after it, `u64::MAX` is an
    /// error `String`.
    pub result_size: usize,
    /// From 2.0.101209 the action is wrapped in a `Result`: this first word
    /// for `Ok`, the action a word later.
    pub ok_tag:      Option<u64>,
+}
+
+/// How the runner clears the draft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Clear {
+   /// `clear(ui, draft, cx)`.
+   Call(usize),
+   /// The same clear inlined from 2.0.101557: `lookup(out, *cx)` writes the
+   /// composer's handlers to `out`, and when its first word isn't 0 the
+   /// handler at `handler_at` is called as `handler(ui, draft, cx)`.
+   Lookup {
+      lookup:     Callee,
+      handler_at: usize,
+   },
 }
 
 /// An `Ok` result's first word, a value no error's takes.
@@ -766,10 +780,20 @@ pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
    let resolver = execute.callers().one("built-in command resolver")?;
    let execute = Callee::of(ix, &execute);
    let (result_size, wrapped) = result_layout(ix, execute)?;
+   // macOS arm64 on 2.0.101557 calls the resolver through a lone `b`, which
+   // flat steps inline as a call of the resolver.
+   let thunks = ix
+      .funcs(ix.call_sites(resolver.start))
+      .iter()
+      .filter(|func| matches!(func.steps()[..], [Step { op: Op::Jump(to), .. }] if to == resolver.start))
+      .map(|func| func.start)
+      .collect::<Vec<_>>();
    let mut runners = Vec::new();
-   for caller in ix.funcs(ix.call_sites(resolver.start)).iter() {
-      if let Some(clear) = clears(&caller.flat_steps(), resolver.start) {
-         runners.push((Callee::of(ix, caller), clear));
+   for called in std::iter::once(resolver.start).chain(thunks) {
+      for caller in ix.funcs(ix.call_sites(called)).iter() {
+         if let Some(clear) = clears(ix, &caller.flat_steps(), [called, resolver.start]) {
+            runners.push((Callee::of(ix, caller), clear));
+         }
       }
    }
    let [(runner, clear)] = runners.as_slice() else {
@@ -784,7 +808,9 @@ pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
       ));
    }
    at_most(ix, runner.func, 6, "runner")?;
-   at_most(ix, *clear, 3, "draft clear")?;
+   if let Clear::Call(clear) = *clear {
+      at_most(ix, clear, 3, "draft clear")?;
+   }
    Ok(BuiltinRun {
       execute,
       runner: *runner,
@@ -796,11 +822,11 @@ pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
 
 /// The call after `resolver` and a [`PICKERS`] compare that [`LEAVE`] and
 /// [`SCHEDULE`] compares follow.
-fn clears(steps: &[Step], resolver: usize) -> Option<usize> {
+fn clears(ix: &Index<'_>, steps: &[Step], resolver: [usize; 2]) -> Option<Clear> {
    const NEAR: usize = 6;
    let after = steps
       .iter()
-      .position(|step| step.op == Op::Call(resolver))?;
+      .position(|step| matches!(step.op, Op::Call(at) if resolver.contains(&at)))?;
    let steps = &steps[after..];
    let compares = |at: usize, value: u64| {
       steps[at..]
@@ -808,16 +834,23 @@ fn clears(steps: &[Step], resolver: usize) -> Option<usize> {
          .take(NEAR)
          .position(|step| matches!(step.op, Op::Cmp { value: seen, .. } if seen == value))
    };
-   let pickers = steps
-      .iter()
-      .position(|step| matches!(step.op, Op::Cmp { value: PICKERS, .. }))?;
+   // macOS x64 on 2.0.101557 tests the pickers in a call of its own.
+   let tests_pickers = |step: &Op| matches!(step, Op::Cmp { value: PICKERS, .. });
+   let pickers = steps.iter().position(|step| {
+      tests_pickers(&step.op)
+         || matches!(step.op, Op::Call(test) if ix.func(test).is_ok_and(|test| {
+            test.size() < 0x40 && test.steps().iter().any(|step| tests_pickers(&step.op))
+         }))
+   })?;
    let found = steps
       .iter()
       .enumerate()
       .skip(pickers)
       .filter_map(|(at, step)| {
-         let Op::Call(clear) = step.op else {
-            return None;
+         let clear = match step.op {
+            Op::Call(clear) => Clear::Call(clear),
+            _ if crate::index::flow::calls(step) => inline_clear(ix, &steps[..=at])?,
+            _ => return None,
          };
          let leave = at + 1 + compares(at + 1, LEAVE)?;
          compares(leave + 1, SCHEDULE)?;
@@ -826,6 +859,119 @@ fn clears(steps: &[Step], resolver: usize) -> Option<usize> {
       .collect::<Vec<_>>();
    match found.as_slice() {
       [clear] => Some(*clear),
+      _ => None,
+   }
+}
+
+/// [`Clear::Lookup`] when `steps` ends in its handler's indirect call:
+///
+/// ```text
+/// out = frame + slot; lookup(out, [cx]); cmp [frame + slot], 0; je ..;
+/// handler(ui, draft, cx) through [frame + slot + handler_at]
+/// ```
+fn inline_clear(ix: &Index<'_>, steps: &[Step]) -> Option<Clear> {
+   const NEAR: usize = 16;
+   const MAX_OUT: usize = 0x80;
+   let (call, before) = steps.split_last()?;
+   let window = &before[before.len().saturating_sub(NEAR)..];
+   // x86 tests the slot with `cmp [slot], 0`, arm64 loads it for a `cbz`.
+   let tests = |at: usize| match window[at].op {
+      Op::CmpMem {
+         base,
+         offset,
+         size: 8,
+         value: 0,
+      } => Some((base, offset)),
+      Op::Load {
+         base,
+         offset,
+         size: 8,
+         ..
+      } if matches!(window.get(at + 1).map(|step| step.op), Some(Op::Branch(_))) => {
+         Some((base, offset))
+      },
+      _ => None,
+   };
+   let tested = (0..window.len()).rev().find(|&at| tests(at).is_some())?;
+   let (frame, slot) = tests(tested)?;
+   let lookup_at = window[..tested]
+      .iter()
+      .rposition(|step| matches!(step.op, Op::Call(_)))?;
+   let Op::Call(lookup) = window[lookup_at].op else {
+      return None;
+   };
+   let lookup = Callee::of(ix, &ix.func(lookup).ok()?);
+   let out = lookup.slot(ix).ok()?;
+   let entity = ix.isa.arg(usize::from(!lookup.slot_x8))?;
+   let cx = ix.isa.arg(2)?;
+   let args = &window[..lookup_at];
+   let points_out = args.iter().any(
+      |step| matches!(step.op, Op::Offset { reg, base, offset } if reg == out && base == frame && offset == slot),
+   );
+   let cx_base = args.iter().rev().find_map(|step| {
+      match step.op {
+         Op::Load {
+            reg,
+            base,
+            offset: 0,
+            size: 8,
+         } if reg == entity => Some(base),
+         _ => None,
+      }
+   })?;
+   let passes_cx = window[tested..]
+      .iter()
+      .any(|step| matches!(step.op, Op::Move { dst, src } if dst == cx && src == cx_base));
+   let handler_at =
+      usize::try_from(handler_from(ix, call, before, &window[tested], (frame, slot))?).ok()?;
+   (points_out && passes_cx && handler_at < MAX_OUT && handler_at % 8 == 0)
+      .then_some(Clear::Lookup { lookup, handler_at })
+}
+
+/// How far past the tested slot of `tested` an indirect `call` loads its
+/// target: `call [base + at]` on x86, `ldr reg, [base, at]; blr reg` on arm64,
+/// where Windows checks the target through its control flow guard between.
+/// x86 compares the two as encoded, since framed steps rebase `rbp` slots onto
+/// `rsp`.
+fn handler_from(
+   ix: &Index<'_>,
+   call: &Step,
+   before: &[Step],
+   tested: &Step,
+   (frame, slot): (Reg, isize),
+) -> Option<isize> {
+   match call.native {
+      #[cfg(desktop_locators)]
+      Native::X86(_) => {
+         let memory = |step: &Step| {
+            let code = ix.image.read(step.at, usize::from(step.len))?;
+            let ins = iced_x86::Decoder::new(64, code, iced_x86::DecoderOptions::NONE).decode();
+            (ins.op0_kind() == iced_x86::OpKind::Memory
+               && ins.memory_index() == iced_x86::Register::None)
+               .then(|| {
+                  let at = isize::try_from(ins.memory_displacement64().cast_signed()).ok()?;
+                  Some((ins.memory_base(), at))
+               })?
+         };
+         let (base, handler) = memory(call)?;
+         let (tested_base, slot) = memory(tested)?;
+         (base == tested_base).then(|| handler.checked_sub(slot))?
+      },
+      Native::Arm64(Insn::Blr { rn }) => {
+         before.iter().rev().take(10).find_map(|step| {
+            match step.op {
+               Op::Load {
+                  reg,
+                  base,
+                  offset,
+                  size: 8,
+               } if usize::from(reg) == usize::from(rn) && base == frame => {
+                  offset.checked_sub(slot)
+               },
+               _ => None,
+            }
+         })
+      },
       _ => None,
    }
 }

@@ -51,6 +51,7 @@ use phoenix_sigs::locate::commands::{
    BuiltinTable,
    CHOICE_INTEGER,
    Callee,
+   Clear,
    OptionLayout,
    entry,
    option,
@@ -82,6 +83,7 @@ type ExecuteFn =
    unsafe extern "C" fn(*mut u8, Word, Word, *const u8, usize, Word, *mut u8) -> *mut u8;
 type RunnerFn = unsafe extern "C" fn(Word, Word, *const u8, usize, Word, Word) -> Word;
 type ClearFn = unsafe extern "C" fn(Word, Word, Word) -> Word;
+type HandlersFn = unsafe extern "C" fn(*mut usize, usize) -> *mut usize;
 /// Rust's ABI, a `&str` or `Rc<[T]>` back in two registers.
 type NameFn = unsafe fn(*const u8) -> Pair;
 type TypedFn = unsafe fn(*mut u8) -> Pair;
@@ -188,10 +190,72 @@ struct State {
    layout:   Option<OptionLayout>,
    sections: Option<BuiltinSections>,
    convert:  ConvertFn,
-   clear:    ClearFn,
+   clear:    DraftClear,
    ok_tag:   Option<usize>,
    /// `/shrug`'s id, which every plugin command's entry starts out with.
    shrug:    String,
+}
+
+/// Discord's draft clear, called directly or, where the runner inlines it,
+/// through the composer's handler that [`Clear::Lookup`] reads.
+#[derive(Clone, Copy)]
+enum DraftClear {
+   Call(ClearFn),
+   Lookup {
+      handlers:   HandlersFn,
+      handler_at: usize,
+   },
+}
+
+impl DraftClear {
+   fn new(clear: Clear) -> Result<Self, &'static str> {
+      Ok(match clear {
+         // SAFETY: the located clear, called as the runner calls it.
+         Clear::Call(clear) => Self::Call(unsafe { std::mem::transmute::<usize, ClearFn>(clear) }),
+         Clear::Lookup { lookup, handler_at } => {
+            let lookup = if lookup.slot_x8 {
+               crate::sret_wrap(lookup.func)?
+            } else {
+               lookup.func
+            };
+            Self::Lookup {
+               // SAFETY: the located lookup, spelled with its slot first.
+               handlers: unsafe { std::mem::transmute::<usize, HandlersFn>(lookup) },
+               handler_at,
+            }
+         },
+      })
+   }
+
+   /// # Safety
+   ///
+   /// The message box, draft and context the runner was handed.
+   unsafe fn call(self, ui: Word, draft: Word, cx: Word) {
+      match self {
+         // SAFETY: as the runner calls it, per the caller.
+         Self::Call(clear) => {
+            unsafe { clear(ui, draft, cx) };
+         },
+         Self::Lookup {
+            handlers,
+            handler_at,
+         } => {
+            // Discord's inlined clear gives the lookup a 0x68-byte slot.
+            let mut out = [0_usize; 32];
+            // SAFETY: `cx` points at the composer's handle, read and passed
+            // to the lookup as the inlined clear does.
+            unsafe { handlers(out.as_mut_ptr(), *(cx.assume_init() as *const usize)) };
+            if out[0] == 0 {
+               return;
+            }
+            // SAFETY: the handler the composer keeps, called as the runner
+            // calls it.
+            let handler = unsafe { std::mem::transmute::<usize, ClearFn>(out[handler_at / WORD]) };
+            // SAFETY: as above.
+            unsafe { handler(ui, draft, cx) };
+         },
+      }
+   }
 }
 
 /// The table copy the listing collects from. Copies are leaked and never
@@ -260,6 +324,10 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
       Ok(convert) => convert,
       Err(err) => return off(&err),
    };
+   let clear = match DraftClear::new(run.clear) {
+      Ok(clear) => clear,
+      Err(err) => return off(&err),
+   };
    if let Err(why) = fits(&table, &code, &run, layout.as_ref(), choices.as_ref()) {
       return off(&why);
    }
@@ -286,8 +354,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    let _ = STATE.set(State {
       table,
       code,
-      // SAFETY: the located clear, called as the runner calls it.
-      clear: unsafe { std::mem::transmute::<usize, ClearFn>(run.clear) },
+      clear,
       choices,
       layout,
       sections,
@@ -1879,7 +1946,7 @@ unsafe extern "C" fn runner(
    {
       // SAFETY: Discord's draft clear, with the message box, draft and context
       // the runner was handed, which outlive it.
-      unsafe { (state.clear)(ui, draft, cx) };
+      unsafe { state.clear.call(ui, draft, cx) };
    }
    ran
 }
@@ -2387,7 +2454,7 @@ mod tests {
       let run = BuiltinRun {
          execute:     callee,
          runner:      callee,
-         clear:       0,
+         clear:       Clear::Call(0),
          result_size: 0x38,
          ok_tag:      None,
       };
