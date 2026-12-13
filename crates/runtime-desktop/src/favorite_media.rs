@@ -41,6 +41,7 @@ use phoenix_sigs::locate::favorite_media::{
    GifLayout,
    POSTER_CONTEXT_CAP,
    POSTER_ELEMENT_CAP,
+   PosterComponent,
    PosterContext,
    PosterStar,
    VIDEO_DIV_CAP,
@@ -96,6 +97,9 @@ type ComponentFn = unsafe extern "C" fn(
    *const RcFnVtbl,
    usize,
 ) -> *mut u8;
+/// `(out, &id, rc, vtable, node) -> out`, moving the id.
+type IdComponentFn =
+   unsafe extern "C" fn(*mut u8, *const u8, *mut gpui::RcInner, *const RcFnVtbl, usize) -> *mut u8;
 type PushFn = unsafe extern "C" fn(usize, *mut u8) -> usize;
 type CloneFn = unsafe extern "C" fn(*mut u8, *const u8) -> *mut u8;
 type ContextDropFn = unsafe extern "C" fn(*mut u8);
@@ -1025,19 +1029,39 @@ unsafe fn add_poster_star(node: usize, media: Media, found: &FavoriteMedia) -> O
    // Discord frees the `Rc`, and drops the Star through `STAR_VTABLE`.
    let rc = gpui::alloc_rc_u64(Box::into_raw(star) as u64)?;
    let mut element = Scratch::<POSTER_ELEMENT_CAP>::zeroed();
-   // SAFETY: the locator checked these; the component takes the Rc and node,
-   // and the push moves the `element_size`-byte component into the cover.
+   // SAFETY: the locator checked these; the component takes the Rc and node
+   // (and moves the id the key helper made), and the push moves the
+   // `element_size`-byte component into the cover.
    unsafe {
       let fallback =
          std::mem::transmute::<usize, unsafe extern "C" fn() -> usize>(poster.node_new)();
-      std::mem::transmute::<usize, ComponentFn>(poster.component)(
-         element.as_mut_ptr(),
-         key.as_ptr(),
-         key.len(),
-         rc,
-         &raw const STAR_VTABLE,
-         fallback,
-      );
+      match poster.component {
+         PosterComponent::Str(component) => {
+            std::mem::transmute::<usize, ComponentFn>(component)(
+               element.as_mut_ptr(),
+               key.as_ptr(),
+               key.len(),
+               rc,
+               &raw const STAR_VTABLE,
+               fallback,
+            );
+         },
+         PosterComponent::Id { key: make_id, component } => {
+            let mut id = Scratch::<64>::zeroed();
+            std::mem::transmute::<usize, StringFn>(make_id)(
+               id.as_mut_ptr(),
+               key.as_ptr(),
+               key.len(),
+            );
+            std::mem::transmute::<usize, IdComponentFn>(component)(
+               element.as_mut_ptr(),
+               id.as_ptr(),
+               rc,
+               &raw const STAR_VTABLE,
+               fallback,
+            );
+         },
+      }
       Some(std::mem::transmute::<usize, PushFn>(poster.push)(
          node,
          element.as_mut_ptr(),

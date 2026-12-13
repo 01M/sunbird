@@ -1096,13 +1096,26 @@ pub struct PosterStar {
    pub cover:        usize,
    /// `() -> node`, a fresh node.
    pub node_new:     usize,
-   /// `(out, key, len, rc, vtable, node) -> out`: a keyed component around
-   /// the closure in `rc`, holding `node` as its fallback.
-   pub component:    usize,
+   pub component:    PosterComponent,
    /// `(node, &component) -> node`, moving the component into `node`.
    pub push:         usize,
    pub element_size: usize,
    pub context:      PosterContext,
+}
+
+/// How the runtime makes a keyed component around the closure in `rc`,
+/// holding `node` as its fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PosterComponent {
+   /// `(out, key, len, rc, vtable, node) -> out`.
+   Str(usize),
+   /// `key(&mut id, key, len)`, then `component(out, &id, rc, vtable, node)
+   /// -> out`, which moves the id. 101557 inlines the `&str` constructor on
+   /// Windows and macOS.
+   Id {
+      key:       usize,
+      component: usize,
+   },
 }
 
 /// How a poster's star keeps the accessory context the renderer was given.
@@ -1201,7 +1214,7 @@ fn poster_star(ix: &Index<'_>, abi: Abi, render: usize, video: &VideoStar) -> Fo
       node_new: node_new(ix, render)?,
       component: node_component(ix, abi, keyed)?,
       push,
-      element_size: element_size(ix, push)?,
+      element_size: element_size(ix, abi, push)?,
       context,
    })
 }
@@ -1551,7 +1564,7 @@ fn returning_calls(func: Func<'_>) -> Vec<usize> {
 /// several byte-for-byte equivalent copies of it where Windows folds them,
 /// so the copy nearest the keyed constructor, from the same codegen unit,
 /// stands for them all.
-fn node_component(ix: &Index<'_>, abi: Abi, keyed: usize) -> Found<usize> {
+fn node_component(ix: &Index<'_>, abi: Abi, keyed: usize) -> Found<PosterComponent> {
    let calls = returning_calls(
       ix.function(keyed)
          .ok_or("keyed component constructor is not a function")?,
@@ -1589,10 +1602,35 @@ fn node_component(ix: &Index<'_>, abi: Abi, keyed: usize) -> Found<usize> {
       .collect::<Vec<_>>();
    found.sort_unstable();
    found.dedup();
-   found
+   if let Some(start) = found.into_iter().min_by_key(|&start| start.abs_diff(keyed)) {
+      return Ok(PosterComponent::Str(start));
+   }
+   id_component(ix, abi, keyed, element).map(|component| PosterComponent::Id { key, component })
+}
+
+/// The sibling taking the key already made, `(out, &id, rc, vtable, node)`:
+/// it hands its fifth argument, the node, straight to the element helper.
+fn id_component(ix: &Index<'_>, abi: Abi, keyed: usize, element: usize) -> Found<usize> {
+   const NODE: usize = 4;
+   let mut found = ix
+      .call_sites(element)
       .into_iter()
-      .min_by_key(|&start| start.abs_diff(keyed))
-      .ok_or_else(|| "node component constructors matched 0 times".to_owned())
+      .filter_map(|site| ix.function(site))
+      .filter(|f| f.start != keyed)
+      .map(|f| f.start)
+      .collect::<Vec<_>>();
+   found.sort_unstable();
+   found.dedup();
+   found.retain(|&start| {
+      Body::at(ix, abi, start).is_some_and(|body| {
+         body
+            .flow(ix)
+            .calls
+            .iter()
+            .any(|c| c.target == Some(element) && c.int(1) == Some(Val::Arg(NODE)))
+      })
+   });
+   only(found, "node component constructors")
 }
 
 /// The closure's drop releases the component's accessory context with
@@ -1626,17 +1664,31 @@ fn context_drop(ix: &Index<'_>, vtable: usize, context: usize) -> Found<usize> {
 }
 
 /// The push boxes the component by copying it whole with `rep movsb` in its
-/// first callee.
-fn element_size(ix: &Index<'_>, push: usize) -> Found<usize> {
+/// first callee. 101557 on Windows copies it in the push itself with
+/// `memcpy(slot, component, size)`.
+fn element_size(ix: &Index<'_>, abi: Abi, push: usize) -> Found<usize> {
+   let fits = |size: usize| (0x20..=POSTER_ELEMENT_CAP).contains(&size);
    let steps = ix
       .function(push)
       .and_then(|f| ix.function(*f.calls().first()?))
       .ok_or("component push makes no calls")?
       .steps();
-   locate::copies(ix, &steps, &locate::regs_of(ix, &steps))
+   if let Some(size) = locate::copies(ix, &steps, &locate::regs_of(ix, &steps))
       .first()
       .map(|copy| copy.len)
-      .filter(|&size| (0x20..=POSTER_ELEMENT_CAP).contains(&size))
+      .filter(|&size| fits(size))
+   {
+      return Ok(size);
+   }
+   Body::at(ix, abi, push)
+      .and_then(|body| {
+         let call = body.flow(ix).calls.into_iter().next()?;
+         let Some(Val::Imm(size)) = call.int(2) else {
+            return None;
+         };
+         (call.int(1) == Some(Val::Arg(1))).then(|| usize::try_from(size).ok())?
+      })
+      .filter(|&size| fits(size))
       .ok_or_else(|| "component element size is unknown".to_owned())
 }
 
