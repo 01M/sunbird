@@ -32,6 +32,7 @@ use sunbird::plugin::{
       Value,
    },
    log,
+   settings,
    storage,
    types::Place,
    ui::{
@@ -40,12 +41,10 @@ use sunbird::plugin::{
       Component,
       Mounted,
       Node,
-      Shortcut,
       Space,
       Stack,
       Text,
       TextStyle,
-      add_shortcut,
       choose,
       insert_composer,
       open_page,
@@ -64,8 +63,6 @@ const SENDS: &str = "Sends your saved text";
 #[derive(Clone, Copy, PartialEq, Eq, sunbird_sdk::Tag)]
 enum Hook {
    Manage,
-   /// Ctrl+Shift+T, which picks a tag to type.
-   Pick,
 }
 
 /// Saved commands and pages take tags from here up, one each and never reused
@@ -156,7 +153,6 @@ struct State {
    snippets:   Snippets,
    registered: HashMap<Name, Registered>,
    _manage:    Option<Command>,
-   _shortcut:  Option<Mounted>,
    /// The open page and its root's tag.
    page:       Option<(u32, Mounted)>,
 }
@@ -403,26 +399,31 @@ async fn pick() {
    }
 }
 
-/// Ctrl+Shift+T lists the tags and types the one picked. Desktop only.
-fn add_pick_shortcut() -> Option<Mounted> {
-   let shortcut = Shortcut {
-      key:   "T".to_owned(),
-      ctrl:  true,
-      shift: true,
-      alt:   false,
-   };
-   add_shortcut(Hook::Pick.into(), &shortcut)
-      .inspect_err(|err| {
-         log::write(log::Level::Info, &format!("no shortcut: {}", err.name()));
-      })
-      .ok()
+/// The shortcut that lists the tags and types the one picked, which the user
+/// can change on the plugin's page. Desktop only.
+const PICK: &str = "pick";
+
+fn define_pick_shortcut() {
+   settings::define_shortcuts(&[settings::Shortcut {
+      key:         PICK.to_owned(),
+      title:       "Type a tag".to_owned(),
+      description: Some(
+         "Lists your tags and types the one you pick into the message box".to_owned(),
+      ),
+      default:     settings::Keys {
+         key:   "t".to_owned(),
+         ctrl:  true,
+         shift: true,
+         alt:   false,
+      },
+   }]);
 }
 
 struct MessageTags;
 
 #[sunbird_sdk::plugin(
    grants: [],
-   description: "Saves text as tags that /name sends or Ctrl+Shift+T types, managed with /tags",
+   description: "Saves text as tags that /name sends or a shortcut types, managed with /tags",
    version: "0.1.0",
    author: "Bilgi, based on Vencord's MessageTags by V and Luny",
 )]
@@ -454,11 +455,10 @@ impl Plugin for MessageTags {
          );
       })
       .ok();
-      let shortcut = add_pick_shortcut();
+      define_pick_shortcut();
       STATE.with_borrow_mut(|state| {
          state.snippets = snippets.clone();
          state._manage = manage;
-         state._shortcut = shortcut;
       });
       for (name, text) in snippets.0 {
          let shown = name.0.clone();
@@ -535,13 +535,13 @@ impl Plugin for MessageTags {
       })
    }
 
-   async fn ui_event(tag: u32, event: Event, _place: Place) {
-      if Hook::try_from(tag) == Ok(Hook::Pick) {
-         if matches!(event, Event::Press) {
-            pick().await;
-         }
-         return;
+   async fn setting_pressed(key: String) {
+      if key == PICK {
+         pick().await;
       }
+   }
+
+   async fn ui_event(tag: u32, event: Event, _place: Place) {
       if matches!(event, Event::Dismissed) {
          STATE.with_borrow_mut(|state| {
             if state.page.as_ref().is_some_and(|(open, _)| *open == tag) {
