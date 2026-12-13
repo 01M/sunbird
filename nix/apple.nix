@@ -48,22 +48,7 @@ let
     ];
   };
 
-  cargoVendorDir = craneLib.vendorCargoDeps {
-    inherit src;
-    # sunhook-sys's build script reads the C sources two directories above its manifest, which
-    # vendoring leaves behind, so they move into the crate.
-    overrideVendorGitCheckout =
-      _: drv:
-      drv.overrideAttrs (old: {
-        postInstall = (old.postInstall or "") + ''
-          if [ -d "$out/sunhook-sys-0.1.0" ]; then
-            cp -r shadowhook "$out/sunhook-sys-0.1.0/shadowhook"
-            substituteInPlace "$out/sunhook-sys-0.1.0/build.rs" \
-              --replace-fail '"../../shadowhook/' '"shadowhook/'
-          fi
-        '';
-      });
-  };
+  cargoVendorDir = craneLib.vendorCargoDeps { inherit src; };
 
   common = {
     inherit src cargoVendorDir;
