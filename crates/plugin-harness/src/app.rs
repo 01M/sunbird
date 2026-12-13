@@ -1066,6 +1066,23 @@ impl App {
       }
    }
 
+   /// Every row the plugin added to the menu on a user, in the order it
+   /// added them. Empty on a client with no such menu.
+   #[must_use]
+   pub fn user_actions(&self) -> Vec<UserAction<'_>> {
+      RECORDER
+         .actions(MenuTarget::User)
+         .into_iter()
+         .map(|(id, label)| {
+            UserAction {
+               app: self,
+               id,
+               label,
+            }
+         })
+         .collect()
+   }
+
    /// The button the plugin mounted in `slot`.
    ///
    /// # Panics
@@ -1640,6 +1657,11 @@ impl Member {
    /// Times them out until `until`, like `2099-01-01T00:00:00.000000+00:00`.
    pub fn time_out_until(self, until: &str) {
       RECORDER.discord(|discord| discord.time_out(self.server, self.user, until));
+   }
+
+   /// Times them out for `left` more from now.
+   pub fn time_out_for(self, left: Duration) {
+      self.time_out_until(&timestamp(SystemTime::now() + left));
    }
 }
 

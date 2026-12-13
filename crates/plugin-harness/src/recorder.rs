@@ -243,6 +243,18 @@ impl Recorder {
       })
    }
 
+   /// The id and label of every row the plugins added to `menu`, oldest first.
+   pub fn actions(&self, menu: MenuTarget) -> Vec<(u64, String)> {
+      self.with(|state| {
+         state
+            .actions
+            .iter()
+            .filter(|(known, ..)| *known == menu)
+            .map(|(_, label, id)| (*id, label.clone()))
+            .collect()
+      })
+   }
+
    /// The id and label of the button the plugins last mounted in `slot`.
    pub fn button(&self, slot: MountSlot) -> Option<(u64, String)> {
       self.with(|state| {
