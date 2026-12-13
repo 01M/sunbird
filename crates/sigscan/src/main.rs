@@ -664,7 +664,20 @@ fn check(
                         "typography {} style {:#x}, scale {}, line_height {} {}px",
                         at(style.typography),
                         style.style,
-                        at(style.scale),
+                        match style.scale {
+                           locate::header::Scale::Call(scale) => at(scale),
+                           locate::header::Scale::Inline {
+                              skip_second,
+                              read,
+                              first,
+                              second,
+                           } =>
+                              format!(
+                                 "inline (skip {}, read {}, {first:#x} {second:#x})",
+                                 at(skip_second),
+                                 at(read)
+                              ),
+                        },
                         at(style.line_height),
                         style.height
                      )

@@ -62,6 +62,10 @@ type PushTextFn = unsafe extern "C" fn(*mut c_void, *const SmolStr) -> *mut c_vo
 type TypographyFn = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void;
 /// `scale(px) -> px`.
 type ScaleFn = unsafe extern "C" fn(f32) -> f32;
+/// `skip_second() -> bool` of an inlined scale.
+type SkipFn = unsafe extern "C" fn() -> bool;
+/// `read(setting) -> f32` of an inlined scale.
+type ReadFn = unsafe extern "C" fn(*const c_void) -> f32;
 /// `line_height(node, px) -> node`.
 type LineHeightFn = unsafe extern "C" fn(*mut c_void, f32) -> *mut c_void;
 
@@ -108,9 +112,50 @@ struct TextFns {
 struct NameStyle {
    typography:  TypographyFn,
    style:       u32,
-   scale:       ScaleFn,
+   scale:       Scale,
    line_height: LineHeightFn,
    height:      f32,
+}
+
+/// [`header::Scale`] with its functions typed.
+enum Scale {
+   Call(ScaleFn),
+   Inline {
+      skip_second: SkipFn,
+      read:        ReadFn,
+      first:       usize,
+      second:      usize,
+   },
+}
+
+impl Scale {
+   /// `px` at Discord's zoom, as the name's own line height gets it.
+   ///
+   /// # Safety
+   ///
+   /// The functions and settings are the ones the locator found on this
+   /// build, called where Discord's render code calls them.
+   unsafe fn apply(&self, px: f32) -> f32 {
+      // SAFETY: forwarded from the caller.
+      unsafe {
+         match *self {
+            Self::Call(scale) => scale(px),
+            Self::Inline {
+               skip_second,
+               read,
+               first,
+               second,
+            } => {
+               let scaled = px * read(first as *const c_void);
+               if skip_second() {
+                  scaled
+               } else {
+                  scaled * read(second as *const c_void)
+               }
+            },
+         }
+      }
+   }
 }
 
 /// The `SmolStr` Discord keeps node text in, built so it owns nothing: up to
@@ -357,7 +402,8 @@ fn text_fns(ix: &crate::located::LazyIndex<'_>) -> Option<TextFns> {
    let style = None::<header::NameStyle>;
    // SAFETY: decoded from Discord's own calls with these signatures: nothing;
    // a handle and a packed color; a handle and the text's address; a handle
-   // and a style index; a float; a handle and a float.
+   // and a style index; a float, or nothing and a setting's address; a handle
+   // and a float.
    unsafe {
       Some(TextFns {
          new:   std::mem::transmute::<usize, NodeNewFn>(text.new),
@@ -367,7 +413,24 @@ fn text_fns(ix: &crate::located::LazyIndex<'_>) -> Option<TextFns> {
             NameStyle {
                typography:  std::mem::transmute::<usize, TypographyFn>(style.typography),
                style:       style.style,
-               scale:       std::mem::transmute::<usize, ScaleFn>(style.scale),
+               scale:       match style.scale {
+                  header::Scale::Call(scale) => {
+                     Scale::Call(std::mem::transmute::<usize, ScaleFn>(scale))
+                  },
+                  header::Scale::Inline {
+                     skip_second,
+                     read,
+                     first,
+                     second,
+                  } => {
+                     Scale::Inline {
+                        skip_second: std::mem::transmute::<usize, SkipFn>(skip_second),
+                        read: std::mem::transmute::<usize, ReadFn>(read),
+                        first,
+                        second,
+                     }
+                  },
+               },
                line_height: std::mem::transmute::<usize, LineHeightFn>(style.line_height),
                height:      style.height,
             }
@@ -580,7 +643,7 @@ fn append_text(
       {
          piece = (name.typography)(piece, name.style);
          if !piece.is_null() {
-            piece = (name.line_height)(piece, (name.scale)(name.height));
+            piece = (name.line_height)(piece, name.scale.apply(name.height));
          }
       }
       if !piece.is_null()
