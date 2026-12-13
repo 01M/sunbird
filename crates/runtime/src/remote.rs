@@ -6,7 +6,10 @@
 //! since `/eval` runs with the Discord session.
 
 use std::{
-   collections::VecDeque,
+   collections::{
+      HashMap,
+      VecDeque,
+   },
    io::{
       BufRead,
       BufReader,
@@ -27,11 +30,16 @@ use std::{
       PoisonError,
       atomic::{
          AtomicU8,
+         AtomicU64,
          Ordering,
       },
    },
    thread,
-   time::Duration,
+   time::{
+      Duration,
+      SystemTime,
+      UNIX_EPOCH,
+   },
 };
 
 use serde::{
@@ -72,6 +80,17 @@ static EVENTS: Ring = Ring::new(MAX_EVENTS_LOG);
 pub struct Ring {
    entries: LazyLock<Mutex<VecDeque<Box<RawValue>>>>,
    max:     usize,
+   next:    AtomicU64,
+}
+
+/// A [`Ring`] entry with what tells it apart from an identical one: its
+/// place in the ring's order and the Unix time in milliseconds it came in.
+#[derive(Serialize)]
+struct Stamped<'a, T> {
+   id:    u64,
+   time:  u64,
+   #[serde(flatten)]
+   entry: &'a T,
 }
 
 impl Ring {
@@ -80,6 +99,7 @@ impl Ring {
       Self {
          entries: LazyLock::new(|| Mutex::new(VecDeque::new())),
          max,
+         next: AtomicU64::new(1),
       }
    }
 
@@ -89,7 +109,14 @@ impl Ring {
       if !listening() {
          return;
       }
-      let entry = match serde_json::value::to_raw_value(entry) {
+      let time = SystemTime::now()
+         .duration_since(UNIX_EPOCH)
+         .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX));
+      let entry = match serde_json::value::to_raw_value(&Stamped {
+         id: self.next.fetch_add(1, Ordering::Relaxed),
+         time,
+         entry,
+      }) {
          Ok(entry) => entry,
          Err(err) => {
             log::warn!("remote: a debug entry did not serialize: {err}");
@@ -145,14 +172,63 @@ pub type Reply = (&'static str, &'static str, Vec<u8>);
 #[derive(Serialize)]
 #[serde(tag = "source", rename_all = "camelCase")]
 pub enum Trace<'a> {
-   /// A gateway event, by name and payload size.
-   Gateway { event: &'a str, bytes: usize },
+   /// A gateway event, by name, payload size and what it is about.
+   Gateway {
+      event: &'a str,
+      bytes: usize,
+      #[serde(flatten)]
+      about: About,
+   },
    /// One of Discord's own API requests.
    Http {
       method: &'a str,
       path:   &'a str,
       bytes:  usize,
    },
+}
+
+/// What a gateway event is about: the ids at the top of its payload, and of
+/// the user or author it carries, and a presence's status. Never text a
+/// person wrote or a name, so it fits a [`Trace`].
+#[derive(Default, PartialEq, Eq, Debug, Serialize)]
+pub struct About {
+   #[serde(skip_serializing_if = "Option::is_none")]
+   guild:   Option<String>,
+   #[serde(skip_serializing_if = "Option::is_none")]
+   channel: Option<String>,
+   #[serde(skip_serializing_if = "Option::is_none")]
+   user:    Option<String>,
+   #[serde(skip_serializing_if = "Option::is_none")]
+   message: Option<String>,
+   /// The payload's own `id`, which names the message, role, channel or
+   /// whatever else the event is about. Not `id`, which is the entry's.
+   #[serde(skip_serializing_if = "Option::is_none")]
+   object:  Option<String>,
+   #[serde(skip_serializing_if = "Option::is_none")]
+   status:  Option<String>,
+}
+
+impl About {
+   /// Reads `payload`'s top level, leaving out what does not parse.
+   #[must_use]
+   pub fn of(payload: &str) -> Self {
+      let Ok(top) = serde_json::from_str::<HashMap<&str, &RawValue>>(payload) else {
+         return Self::default();
+      };
+      let text = |key: &str| top.get(key).and_then(|raw| serde_json::from_str(raw.get()).ok());
+      let id_in = |key: &str| {
+         let object: HashMap<&str, &RawValue> = serde_json::from_str(top.get(key)?.get()).ok()?;
+         serde_json::from_str(object.get("id")?.get()).ok()
+      };
+      Self {
+         guild:   text("guild_id"),
+         channel: text("channel_id"),
+         user:    text("user_id").or_else(|| id_in("author")).or_else(|| id_in("user")),
+         message: text("message_id"),
+         object:  text("id"),
+         status:  text("status"),
+      }
+   }
 }
 
 /// Records `trace` into the debug event log while the debug shell listens.
@@ -1201,6 +1277,7 @@ mod tests {
          record(&Trace::Gateway {
             event: name,
             bytes: 0,
+            about: About::default(),
          });
          String::from_utf8(EVENTS.recent(&format!("match={name}"), 50).2)
             .unwrap()
@@ -1218,6 +1295,8 @@ mod tests {
       assert!(request("listening"));
       assert!(requests().contains("/channels/listening/pins"));
       assert!(event("LISTENING_PROBE"));
+      let newest: serde_json::Value = serde_json::from_slice(&EVENTS.recent("", 1).2).unwrap();
+      assert!(newest[0]["id"].as_u64().is_some() && newest[0]["time"].as_u64().is_some());
 
       set_flag(false);
       assert!(!enabled());
@@ -1229,6 +1308,31 @@ mod tests {
       assert!(request("again"));
       assert!(requests().contains("/channels/again/pins"));
       assert!(event("AGAIN_PROBE"));
+   }
+
+   #[test]
+   fn tells_what_an_event_is_about_without_its_text() {
+      let message = r#"{"id":"30","channel_id":"20","guild_id":"10","content":"secret","author":{"id":"40","username":"someone"}}"#;
+      assert_eq!(About::of(message), About {
+         guild: Some("10".into()),
+         channel: Some("20".into()),
+         user: Some("40".into()),
+         object: Some("30".into()),
+         ..About::default()
+      });
+      let presence = r#"{"user":{"id":"40"},"status":"idle","activities":[]}"#;
+      assert_eq!(About::of(presence), About {
+         user: Some("40".into()),
+         status: Some("idle".into()),
+         ..About::default()
+      });
+      // A status that is not text, and a payload that is not an object.
+      assert_eq!(About::of(r#"{"status":{"x":1},"user_id":"40"}"#), About {
+         user: Some("40".into()),
+         ..About::default()
+      });
+      assert_eq!(About::of("[1]"), About::default());
+      assert_eq!(About::of("not json"), About::default());
    }
 
    #[test]
