@@ -24,7 +24,10 @@ use crate::{
       Guest,
       bindings::sunbird::plugin::ui,
       lock,
-      session::Session,
+      session::{
+         Busy,
+         Session,
+      },
    },
 };
 
@@ -153,7 +156,7 @@ pub fn render(decoration: Decoration, id: u64) -> Vec<Rendered> {
       .collect::<Vec<_>>();
    let mut drawn = decorators
       .into_iter()
-      .filter_map(|decorator| render_one(decorator, id))
+      .filter_map(|decorator| render_one(decorator, id).ok().flatten())
       .collect::<Vec<_>>();
    drawn.sort_by_key(|rendered| rendered.priority);
    drawn
@@ -181,23 +184,18 @@ pub fn try_render(decoration: Decoration, id: u64) -> Option<Vec<Rendered>> {
    Some(drawn)
 }
 
-/// What `decorator` draws for `id`, or `None` when it draws nothing or its
-/// plugin is busy, stopped or trapped. Plugins may register or drop
-/// decorators, so the lock goes before calling them.
-#[must_use]
-pub fn render_one(decorator: u64, id: u64) -> Option<Rendered> {
-   render_one_with(decorator, id, true).ok().flatten()
+/// What `decorator` draws for `id`, or [`Busy`] when another step held its
+/// store too long.
+///
+/// `None` when it draws nothing or its plugin is gone, stopped or trapped.
+/// Plugins may register or drop decorators, so the lock goes before calling
+/// them.
+pub fn render_one(decorator: u64, id: u64) -> Result<Option<Rendered>, Busy> {
+   render_one_with(decorator, id, true)
 }
 
-/// The decorator is gone, or its plugin is busy, stopped or trapped.
-struct Unavailable;
-
-fn render_one_with(
-   decorator: u64,
-   id: u64,
-   blocking: bool,
-) -> Result<Option<Rendered>, Unavailable> {
-   let (session, tag, priority) = lock(&REGISTRATIONS)
+fn render_one_with(decorator: u64, id: u64, wait: bool) -> Result<Option<Rendered>, Busy> {
+   let Some((session, tag, priority)) = lock(&REGISTRATIONS)
       .iter()
       .find(|registration| registration.decorator.id == decorator)
       .map(|registration| {
@@ -207,19 +205,18 @@ fn render_one_with(
             registration.decorator.priority,
          )
       })
-      .ok_or(Unavailable)?;
-   let session = session.upgrade().ok_or(Unavailable)?;
+   else {
+      return Ok(None);
+   };
+   let Some(session) = session.upgrade() else {
+      return Ok(None);
+   };
    let call = async |accessor: &wasmtime::component::Accessor<crate::wasm::Guest>,
                      exports: &crate::wasm::Exports| match exports.ui.as_ref() {
       Some(handler) => handler.call_render(accessor, tag, id).await,
       None => Ok(None),
    };
-   let called = if blocking {
-      session.blocking(call)
-   } else {
-      session.try_blocking(call)
-   };
-   let Some(rendered) = called.ok_or(Unavailable)? else {
+   let Some(Some(rendered)) = session.blocking_or_busy(wait, call)? else {
       return Ok(None);
    };
    let pieces = rendered

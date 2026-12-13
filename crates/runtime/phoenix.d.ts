@@ -1839,8 +1839,8 @@ declare namespace Phoenix {
       priority?: number;
       render(ctx: MessageContext): Rendered | Promise<Rendered>;
     }): Remover;
-    /// Text or icons after a user's name in the member list and on their DM in the DM list.
-    /// Absent on runtimes from before it. It runs once per user, and the result is kept until
+    /// Text or icons after a user's name in the member list, on their DM in the DM list, and
+    /// after the display name on their profile on phones. Absent on runtimes from before it. It runs once per user, and the result is kept until
     /// `update(userId)`.
     addMemberDecoration?(options: {
       priority?: number;

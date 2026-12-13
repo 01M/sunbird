@@ -686,9 +686,11 @@ fn add_contribution<'js>(
       Target::Header | Target::Composer | Target::Action | Target::GifPicker => {
          (label.is_some(), "label and onPress")
       },
-      Target::Content | Target::Timestamp | Target::Member | Target::Author => {
-         (evaluate.is_some(), "render")
-      },
+      Target::Content
+      | Target::Timestamp
+      | Target::Member
+      | Target::ProfileName
+      | Target::Author => (evaluate.is_some(), "render"),
       Target::Profile | Target::Tab | Target::TabPage => {
          (label.is_some() && evaluate.is_some(), "title and render")
       },

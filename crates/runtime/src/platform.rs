@@ -273,7 +273,8 @@ pub enum Decoration {
    /// A message's body text, which a decorator's tint mixes into, by message
    /// id.
    MessageText,
-   /// After a name in the member and DM lists, by user id.
+   /// After a name in the member and DM lists, and after the display name on
+   /// phone profiles, by user id.
    MemberName,
    /// After the author's name in message headers, by user id.
    AuthorName,

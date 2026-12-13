@@ -135,6 +135,7 @@ pub use platform::{
 };
 
 pub use plugin_platform::PluginPlatform;
+pub use wasm::session::Busy;
 
 #[derive(Debug, flub::Error)]
 pub enum Error {
@@ -680,10 +681,10 @@ pub fn wasm_try_decorate(decoration: Decoration, id: u64) -> Option<Vec<Rendered
    wasm::decorations::try_render(decoration, id)
 }
 
-/// What wasm decorator `decorator` draws for `id`. Blocks on its plugin, so
-/// call it off Discord's UI threads.
-#[must_use]
-pub fn wasm_decorate_with(decorator: u64, id: u64) -> Option<Rendered> {
+/// What wasm decorator `decorator` draws for `id`, or [`Busy`] when its plugin
+/// stayed busy, so the caller can ask again. Blocks on its plugin, so call it
+/// off Discord's UI threads.
+pub fn wasm_decorate_with(decorator: u64, id: u64) -> Result<Option<Rendered>, Busy> {
    wasm::decorations::render_one(decorator, id)
 }
 

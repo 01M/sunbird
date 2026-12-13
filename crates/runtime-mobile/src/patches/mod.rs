@@ -177,6 +177,8 @@ pub enum Outcome {
       page: u32,
       root: PageNode,
    },
+   /// The plugin was busy, so it is asked again instead of remembered.
+   Busy,
 }
 
 /// A piece of a profile tab's page. `handler` indexes the callbacks the
@@ -440,6 +442,8 @@ struct Patches {
    handlers:       HashMap<i32, Handler>,
    results:        HashMap<(ContributionId, Place), Outcome>,
    pending:        HashSet<(ContributionId, Place)>,
+   /// How often each pending answer found its plugin busy.
+   busy:           HashMap<(ContributionId, Place), u8>,
    next_id:        i32,
    /// The channel last seen open.
    channel:        Option<String>,
@@ -642,6 +646,9 @@ pub fn update_user(id: ContributionId, user: &str) {
    let about = |place: &Place| {
       match place {
          Place::User(known) => known.as_deref() == Some(user),
+         // A DM drawn before its channel reached the cache has no user yet,
+         // so it is asked again whenever this decoration redraws a user.
+         Place::Channel(_) if target == Target::Member && !users.contains_key(place) => true,
          _ => {
             users
                .get(place)
@@ -651,7 +658,10 @@ pub fn update_user(id: ContributionId, user: &str) {
    };
    let shown = slots
       .iter()
-      .filter(|slot| slot.kind == SlotKind::Target(target) && about(&slot.place))
+      .filter(|slot| {
+         matches!(slot.kind, SlotKind::Target(drawn) if drawn.drawn_by() == target)
+            && about(&slot.place)
+      })
       .map(|slot| slot.place.clone())
       .collect::<HashSet<_>>();
    results.retain(|(contribution, place), _| {

@@ -351,22 +351,27 @@ pub fn render(contribution: ContributionId, id: &str) -> Option<Outcome> {
       return None;
    };
    let is_markup = markup().contains(&decorator);
-   let rendered = id
-      .parse()
-      .ok()
-      .and_then(|id| Some((id, phoenix_runtime::wasm_decorate_with(decorator, id)?)))
-      .map(|(id, rendered)| {
-         Rendered {
-            text:  if is_markup {
-               plain_markup(&rendered.text(), id)
-            } else {
-               rendered.text()
-            },
-            color: rendered.color().map(i64::from),
-            tint:  rendered.tint.map(i64::from),
-            icons: rendered.icons().filter_map(|icon| icon.uri.clone()).collect(),
-         }
-      });
+   let Ok(id) = id.parse() else {
+      return Some(Outcome::Text(None));
+   };
+   let Ok(rendered) = phoenix_runtime::wasm_decorate_with(decorator, id) else {
+      return Some(Outcome::Busy);
+   };
+   let rendered = rendered.map(|rendered| {
+      Rendered {
+         text:  if is_markup {
+            plain_markup(&rendered.text(), id)
+         } else {
+            rendered.text()
+         },
+         color: rendered.color().map(i64::from),
+         tint:  rendered.tint.map(i64::from),
+         icons: rendered
+            .icons()
+            .filter_map(|icon| icon.uri.clone())
+            .collect(),
+      }
+   });
    Some(Outcome::Text(rendered))
 }
 

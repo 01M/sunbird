@@ -277,7 +277,8 @@ names! {
       /// tint mixes into the text's own color with its alpha as the share, and the author's name
       /// keeps its color.
       MessageText = "message-text",
-      /// After a name in the member and DM lists. The id is the user's.
+      /// After a name in the member and DM lists, and after the display name on phone
+      /// profiles. The id is the user's.
       MemberName = "member-name",
       /// After the author's name in message headers. The id is the user's.
       AuthorName = "author-name",

@@ -452,11 +452,22 @@ fn evaluate(contribution: ContributionId, place: Place) -> Vec<Op> {
 /// is about, or draws nothing when there is none, like in a group DM.
 fn decorate(contribution: ContributionId, place: Place) -> Vec<Op> {
    let known = patches().users.get(&place).cloned();
-   let user = known.unwrap_or_else(|| {
+   let user = if let Some(user) = known {
+      user
+   } else {
       let user = match &place {
          Place::User(user) => user.clone(),
          Place::Message(message) => message_author(message),
-         Place::Channel(channel) => dm_recipient(channel),
+         Place::Channel(channel) => {
+            match dm_recipient(channel) {
+               Recipient::One(user) => Some(user),
+               Recipient::Nobody => None,
+               // Left out of `users`, so the next redraw looks again.
+               Recipient::Uncached => {
+                  return patches().evaluated(contribution, place, Outcome::Text(None));
+               },
+            }
+         },
          Place::MessageNear { .. } | Place::Screen => None,
       };
       let mut state = patches();
@@ -464,8 +475,9 @@ fn decorate(contribution: ContributionId, place: Place) -> Vec<Op> {
          state.users.clear();
       }
       state.users.insert(place.clone(), user.clone());
+      drop(state);
       user
-   });
+   };
    let Some(user) = user else {
       return patches().evaluated(contribution, place, Outcome::Text(None));
    };
@@ -526,17 +538,31 @@ fn grouped_without_text(message: &str, previous: &str) -> bool {
    message.content.is_empty() && String::from(message.author.id) == String::from(previous.author.id)
 }
 
-/// The one recipient of DM `channel` in Phoenix's cache, kept under the empty
+/// Whom a DM channel is with.
+enum Recipient {
+   /// The one user of a DM.
+   One(String),
+   /// A group DM, or a channel that names no single user.
+   Nobody,
+   /// Not in Phoenix's cache yet.
+   Uncached,
+}
+
+/// The recipient of DM `channel` in Phoenix's cache, kept under the empty
 /// guild.
-fn dm_recipient(channel: &str) -> Option<String> {
+fn dm_recipient(channel: &str) -> Recipient {
    #[derive(Deserialize)]
    struct Channel {
       r#type:        u8,
       recipient_ids: Vec<Snowflake>,
    }
-   let channel = cached::<Channel>("channels", format!("{:0>20}:{channel:0>20}", 0))?;
-   let [user] = <[Snowflake; 1]>::try_from(channel.recipient_ids).ok()?;
-   (channel.r#type == 1).then(|| user.into())
+   let Some(channel) = cached::<Channel>("channels", format!("{:0>20}:{channel:0>20}", 0)) else {
+      return Recipient::Uncached;
+   };
+   match <[Snowflake; 1]>::try_from(channel.recipient_ids) {
+      Ok([user]) if channel.r#type == 1 => Recipient::One(user.into()),
+      _ => Recipient::Nobody,
+   }
 }
 
 fn view_event(
