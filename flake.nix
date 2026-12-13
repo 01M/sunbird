@@ -25,12 +25,6 @@
         "aarch64-darwin"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      canary =
-        system:
-        import ./nix/canary.nix {
-          pkgs = nixpkgs.legacyPackages.${system};
-          inherit (self.packages.${system}) sigscan;
-        };
     in
     {
       packages =
@@ -174,13 +168,6 @@
           };
         in
         {
-          onSchedule.canary = {
-            when = {
-              hour = 15;
-              minute = 17;
-            };
-            outputs.effects.canary = (canary "x86_64-linux").effect;
-          };
           onPush.publish.outputs.effects =
             if tag == version then
               { inherit (effects) release; }
@@ -191,13 +178,6 @@
             else
               { };
         };
-
-      apps = forAllSystems (system: {
-        canary-check = {
-          type = "app";
-          program = nixpkgs.lib.getExe (canary system).app;
-        };
-      });
 
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
