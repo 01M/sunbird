@@ -35,6 +35,7 @@
 
 mod matcher;
 mod matrix;
+mod triage;
 
 use std::{
    collections::HashMap,
@@ -111,10 +112,12 @@ struct Cli {
 
 #[derive(Parse)]
 enum Command {
-   /// run every locator for this file's platform, exiting 1 on a miss
+   /// run all locators or repeat --only for exact names, exiting 1 on a miss
    Check {
-      /// also write events to `<out>.events`
-      out: Option<PathBuf>,
+      /// also write events to `<out>.events` after a full check
+      out:  Option<PathBuf>,
+      #[pound(long)]
+      only: Vec<String>,
    },
    /// print the gateway registry's event names, one per line
    Events,
@@ -207,20 +210,24 @@ impl FromStr for Explained {
 fn main() -> misstep::Result<()> {
    misstep::install_panic_hook();
 
-   if args_os().nth(1).is_some_and(|arg| arg == "matrix") {
-      return matrix::run();
+   match args_os().nth(1).as_deref().and_then(|arg| arg.to_str()) {
+      Some("matrix") => matrix::run(),
+      Some("triage") => triage::run(),
+      _ => scan(Cli::parse()),
+   }
+}
+
+fn scan(cli: Cli) -> misstep::Result<()> {
+   if let Some(Command::Check { out: Some(_), only }) = &cli.command
+      && !only.is_empty()
+   {
+      return Err(misstep::Report::msg("a focused check cannot write events"));
    }
 
-   let cli = Cli::parse();
    let path = cli.binary.display().to_string();
    let data = fs::read(&cli.binary).with_context(|| format!("reading {path}"))?;
    if data.starts_with(&ios::HERMES_MAGIC) {
-      let switch = ios::switch_entrypoint(&data).map_err(misstep::Report::msg)?;
-      println!(
-         "ok    {:<20} {:#x}",
-         "switch entrypoint", switch.default_config
-      );
-      return Ok(());
+      return hermes(&data, cli.command.as_ref());
    }
    let parsed = BinaryFile::parse(&path, &data)?;
    let image = parsed.image();
@@ -236,7 +243,7 @@ fn main() -> misstep::Result<()> {
    };
    match command {
       Command::Events => events(image, &mut io::stdout().lock()),
-      Command::Check { out } => check_build(&parsed, out.as_deref()),
+      Command::Check { out, only } => check_build(&parsed, out.as_deref(), &only),
       Command::Ops { addr, count } => {
          ops(image, &index(), addr.resolve(base), count);
          Ok(())
@@ -305,6 +312,23 @@ fn main() -> misstep::Result<()> {
          Ok(())
       },
    }
+}
+
+fn hermes(data: &[u8], command: Option<&Command>) -> misstep::Result<()> {
+   if let Some(Command::Check { only, .. }) = command
+      && only.iter().any(|name| name != "switch entrypoint")
+   {
+      return Err(misstep::Report::msg(
+         "Hermes only supports switch entrypoint",
+      ));
+   }
+
+   let switch = ios::switch_entrypoint(data).map_err(misstep::Report::msg)?;
+   println!(
+      "ok    {:<20} {:#x}",
+      "switch entrypoint", switch.default_config
+   );
+   Ok(())
 }
 
 const fn isa_of(image: &Image<'_>, machine: Machine) -> Isa {
@@ -440,12 +464,15 @@ const DESKTOP_GATE: &[u8] = b"discord_desktop_chat::";
 /// started.
 struct Checks<'scope, 'env> {
    scope:   &'scope Scope<'scope, 'env>,
+   only:    &'scope [String],
    pending: Vec<(&'static str, ScopedJoinHandle<'scope, Found<String>>)>,
 }
 
 impl<'scope> Checks<'scope, '_> {
    fn report(&mut self, name: &'static str, run: impl FnOnce() -> Found<String> + Send + 'scope) {
-      self.pending.push((name, self.scope.spawn(run)));
+      if self.only.is_empty() || self.only.iter().any(|selected| selected == name) {
+         self.pending.push((name, self.scope.spawn(run)));
+      }
    }
 }
 
@@ -457,6 +484,7 @@ fn check(
    family: Family,
    machine: Machine,
    macho: bool,
+   only: &[String],
 ) -> misstep::Result<()> {
    let at = |addr: usize| format!("{addr:#x}");
    let http = LazyLock::new(|| locate::http::http_transport(ix));
@@ -471,6 +499,7 @@ fn check(
    let missed = std::thread::scope(|scope| {
       let mut checks = Checks {
          scope,
+         only,
          pending: Vec::new(),
       };
       checks.report("gateway registry", || {
@@ -826,6 +855,14 @@ fn check(
             mobile_theme::color_tables(ix).and_then(|found| fits(ix, &found))
          });
       }
+      for selected in only {
+         if !checks.pending.iter().any(|(name, _)| selected == name) {
+            return Err(misstep::Report::msg(format!(
+               "no locator {selected:?} on this platform"
+            )));
+         }
+      }
+
       let mut missed = 0;
       for (name, handle) in checks.pending {
          let found = handle
@@ -839,8 +876,8 @@ fn check(
             },
          }
       }
-      missed
-   });
+      Ok(missed)
+   })?;
    if missed > 0 {
       return Err(misstep::Report::msg(format!(
          "{missed} locators missed this build"
@@ -861,7 +898,11 @@ fn ops(image: &Image<'_>, ix: &Index<'_>, at: usize, count: usize) {
 }
 
 /// Runs [`check`], then with `out` writes `events` to `out.events`.
-fn check_build(parsed: &BinaryFile<'_>, out: Option<&Path>) -> misstep::Result<()> {
+fn check_build(
+   parsed: &BinaryFile<'_>,
+   out: Option<&Path>,
+   only: &[String],
+) -> misstep::Result<()> {
    let image = parsed.image();
    let machine = parsed.machine();
    let family = if machine == Machine::X86_64
@@ -878,6 +919,7 @@ fn check_build(parsed: &BinaryFile<'_>, out: Option<&Path>) -> misstep::Result<(
       family,
       machine,
       matches!(parsed, BinaryFile::MachO(_)),
+      only,
    )?;
    let Some(out) = out else {
       return Ok(());

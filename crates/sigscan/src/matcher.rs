@@ -215,7 +215,7 @@ fn hashed(kind: u8, bytes: &[u8]) -> u64 {
 /// of 0x400000 or more it printed with the field it came from.
 type Found = (bool, Vec<(String, usize)>);
 
-fn check_row(line: &str) -> Option<(bool, &str, &str)> {
+pub fn check_row(line: &str) -> Option<(bool, &str, &str)> {
    let (passed, rest) = match line.split_at_checked(6)? {
       ("ok    ", rest) => (true, rest),
       ("MISS  ", rest) => (false, rest),
