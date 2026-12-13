@@ -110,7 +110,6 @@ let
   linux =
     arch:
     let
-      native = arch == "x86_64";
       craneLib = (crane.mkLib pkgs).overrideToolchain (
         with fenix.x86_64-linux;
         combine (
@@ -118,30 +117,26 @@ let
             stable.cargo
             stable.rustc
           ]
-          ++ lib.optional (!native) targets."${arch}-unknown-linux-gnu".stable.rust-std
+          ++ lib.optional (arch != "x86_64") targets."${arch}-unknown-linux-gnu".stable.rust-std
         )
       );
       target = "${arch}-unknown-linux-gnu.2.35";
-      # sunhook-sys compiles with `clang` by name, whose wrapper adds x86-64 glibc headers, so a
-      # cross build takes zig's for the target. Its strlcpy is declared from glibc 2.38 on.
-      clang =
-        if native then
-          pkgs.llvmPackages.clang
-        else
-          pkgs.writeShellScriptBin "clang" ''
-            case " $* " in
-              *" --target=${arch}-unknown-linux-gnu "*) ;;
-              *) exec ${lib.getExe pkgs.llvmPackages.clang} "$@" ;;
-            esac
-            args=()
-            for arg; do
-              case $arg in
-                --target=*) ;;
-                *) args+=("$arg") ;;
-              esac
-            done
-            exec ${lib.getExe pkgs.zig} cc -target ${arch}-linux-gnu.2.38 "''${args[@]}"
-          '';
+      # sunhook-sys compiles with `clang` by name, and nixpkgs' clang declares the store's newer
+      # glibc, whose symbols (`__isoc23_sscanf`) 2.35 lacks, so the target's C goes to zig.
+      clang = pkgs.writeShellScriptBin "clang" ''
+        case " $* " in
+          *" --target=${arch}-unknown-linux-gnu "*) ;;
+          *) exec ${lib.getExe pkgs.llvmPackages.clang} "$@" ;;
+        esac
+        args=()
+        for arg; do
+          case $arg in
+            --target=*) ;;
+            *) args+=("$arg") ;;
+          esac
+        done
+        exec ${lib.getExe pkgs.zig} cc -target ${arch}-linux-gnu.2.35 "''${args[@]}"
+      '';
     in
     release craneLib
       {
