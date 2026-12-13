@@ -38,7 +38,9 @@ mod emoji;
 #[cfg(x86_desktop)]
 mod favorite_media;
 mod fetch;
+mod folder_column;
 mod folder_icons;
+mod folder_toggle;
 mod forward;
 mod frames;
 mod gateway_send;
@@ -1074,6 +1076,7 @@ impl Platform for Desktop {
          Tweak::SaveAvatars => Hold::AvatarViewer,
          Tweak::FavoriteMedia => Hold::FavoriteMedia,
          Tweak::CollapseChannels => Hold::CollapsedChannels,
+         Tweak::FolderColumn => Hold::FolderColumn,
          Tweak::ExpandProfileRoles => Hold::ExpandRoles,
          Tweak::StayAfterForward => Hold::StayAfterForward,
          Tweak::OpenUnloadedUsers => Hold::OpenUnloadedUsers,
@@ -1088,6 +1091,8 @@ impl Platform for Desktop {
          Tweak::NoAnimationMessageFade if cfg!(x86_desktop) => Hold::NoMessageFade,
          Tweak::CtrlEnterSend if cfg!(any(x86_desktop, target_os = "macos")) => Hold::CtrlEnterSend,
          Tweak::GifPaste => Hold::GifPaste,
+         Tweak::PlainFolderIcons => Hold::PlainFolders,
+         Tweak::Folders(act) => Hold::Folders(act),
          Tweak::QuickReactions(count) if (1..=reactions::MOST).contains(&count) => {
             Hold::QuickReactions(count)
          },

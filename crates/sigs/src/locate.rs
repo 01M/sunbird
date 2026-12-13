@@ -42,6 +42,8 @@ pub mod elements;
 #[cfg(desktop_locators)]
 pub mod paint;
 #[cfg(desktop_locators)]
+pub mod folder_toggle;
+#[cfg(desktop_locators)]
 pub mod forward;
 #[cfg(desktop_locators)]
 pub mod frames;
@@ -1830,7 +1832,7 @@ pub const LOCATORS: &[Locator] = &[
          let id = found.check(ix.isa, || Ok(scale_fade::scale_fade(ix)?.layout))?;
          Ok(format!(
             "grid {} (args {:?}), layer {:#x} (mask {:#x}), source {:#x}, folder id {:x?}, {:x?}, \
-             {:x?}",
+             {:x?}, badges {}",
             hookable(ix, found.grid)?,
             found.args,
             found.layer,
@@ -1839,6 +1841,45 @@ pub const LOCATORS: &[Locator] = &[
             found.folder_id,
             found.layout,
             id,
+            hookable(ix, found.badged)?,
+         ))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "open folder tile",
+      families: DESKTOP,
+      run:      |ix| {
+         let layouts = gpui_layout::gpui_layouts(ix, &gpui::gpui(ix)?)?;
+         let img = image::img_builders(ix, &layouts.div)?;
+         let grid = folder_icon::folder_grid(ix, img.new)?.grid;
+         let found = folder_icon::open_tile(ix, grid)?;
+         let sign = if found.ctx < 0 { '-' } else { '+' };
+         Ok(format!(
+            "tile {:#x}, context at the grid's id {sign}{:#x}",
+            found.tile,
+            found.ctx.unsigned_abs()
+         ))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "folder mask wrap",
+      families: DESKTOP,
+      run:      |ix| {
+         let layouts = gpui_layout::gpui_layouts(ix, &gpui::gpui(ix)?)?;
+         let img = image::img_builders(ix, &layouts.div)?;
+         let grid = folder_icon::folder_grid(ix, img.new)?;
+         // Pictures and plain folders do without it, plain ones without
+         // their badge.
+         let Some(wrap) = grid.wrap else {
+            return Ok("plain wrap: none".to_owned());
+         };
+         let tile = folder_icon::open_tile(ix, grid.grid)?.tile;
+         let hover = folder_icon::tile_hover(ix, tile, wrap, grid.mask_size)?;
+         Ok(format!(
+            "wrap {}, tile hover at mask+{hover:#x}",
+            hookable(ix, wrap)?
          ))
       },
    },
@@ -1854,6 +1895,64 @@ pub const LOCATORS: &[Locator] = &[
             found.field,
             found.borrow,
             found.remeasure
+         ))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "server folders",
+      families: DESKTOP,
+      run:      |ix| {
+         let found = rail::folders(ix)?;
+         Ok(format!(
+            "entries +{:#x} ({:#x} bytes, tile kind {}, index +{:#x}), tiles +{:#x} ({:#x} bytes, \
+             servers +{:#x}, id +{:#x}), open +{:#x}, contains {:#x}",
+            found.entries,
+            found.entry_size,
+            found.tile_kind,
+            found.tile_index,
+            found.tiles,
+            found.tile_size,
+            found.servers,
+            found.folder_id,
+            found.open,
+            found.contains
+         ))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "folder transition",
+      families: DESKTOP,
+      run:      |ix| {
+         let transition = rail::folder_transition(ix)?;
+         let area = rail::folder_area(ix)?;
+         Ok(format!("transition {transition:#x}, area {area:#x}"))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "folder toggle",
+      families: DESKTOP,
+      run:      |ix| {
+         let found = folder_toggle::folder_toggle(ix)?;
+         Ok(format!(
+            "client {:#x}, store {:x?}, set open {:#x}, reload {:#x}",
+            found.client, found.store, found.set_open, found.reload
+         ))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "selected server",
+      families: DESKTOP,
+      run:      |ix| {
+         let found = folder_toggle::selected(ix)?;
+         Ok(format!(
+            "Rail+{:#x} (id +{:#x}), a server's id at +{:#x}",
+            found.tag,
+            found.tag + 8,
+            found.guild_id
          ))
       },
    },
@@ -1894,6 +1993,42 @@ pub const LOCATORS: &[Locator] = &[
             found.column_site,
             hookable(ix, found.publish)?,
             found.rail
+         ))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "published column",
+      families: DESKTOP,
+      run:      |ix| {
+         let found = channel::published_column(ix, &channel::channel_sidebar(ix)?)?;
+         let edges = found
+            .edges
+            .iter()
+            .map(|site| format!("{site:#x}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+         Ok(format!("{}, edges {edges}", hookable(ix, found.func)?))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "rail boxes",
+      families: DESKTOP,
+      run:      |ix| {
+         let found = channel::rail_boxes(ix, &channel::channel_sidebar(ix)?)?;
+         let boxed = if ix.isa == crate::index::Isa::Aarch64 {
+            hookable(ix, found.boxed)?
+         } else {
+            format!("{:#x}", found.boxed)
+         };
+         let stack = stack_arity(ix, &ix.func(found.boxed)?).map_or_else(
+            || "no stack arguments".to_owned(),
+            |args| format!("{args} arguments"),
+         );
+         Ok(format!(
+            "{boxed} ({stack}), rail call {:#x}, panel call {:#x}",
+            found.rail, found.panel
          ))
       },
    },
@@ -2961,6 +3096,159 @@ fn passes_ping(ix: &Index<'_>, steps: &[Step], this: Reg) -> bool {
    regs_of(ix, &steps)
       .last()
       .is_some_and(|regs| arg_offset(regs[usize::from(this)]) == Some(PING))
+}
+
+/// GPUI's X11 frame request, which [`x11_frame`] locates.
+#[cfg(desktop_locators)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct X11Frame {
+   /// `X11WindowStatePtr::refresh(state, callbacks, &options)`, which the
+   /// window's refresh timer calls every frame on GPUI's main thread. It takes
+   /// the state's `force_render_after_recovery` into the options'
+   /// `force_render`, and a forced frame refreshes the whole window.
+   pub refresh:      usize,
+   /// Which argument holds the state's `Rc<RefCell<X11WindowState>>`.
+   pub state_arg:    usize,
+   /// `force_render_after_recovery`'s offset from that `Rc`.
+   pub force_render: usize,
+}
+
+/// Locates [`X11Frame`] on Linux arm64 and x86-64.
+///
+/// `X11Window::draw` sets `force_render_after_recovery` when the GPU was lost
+/// (`mov m, #1; strb m, [s, #n]`, an immediate store on x86, where the state's
+/// fields past 4 KiB come through `add s, state, #0x2000` on arm64). `refresh`
+/// is the one function of `linux/x11/window.rs` that loads that byte straight
+/// off an argument register (`mov i, #n; ldrb b, [state, i]` on arm64).
+#[cfg(desktop_locators)]
+pub fn x11_frame(ix: &Index<'_>) -> Found<X11Frame> {
+   const HEAD: usize = 32;
+   const FAR: isize = 0x1000;
+   const MOST: usize = 0x200;
+   const ARGS: usize = 4;
+   let recovery = ix
+      .literal(b"GPU recovery failed")
+      .iter()
+      .flat_map(|func| recovery_flags(&func.steps()))
+      .collect::<Vec<_>>();
+   if recovery.is_empty() {
+      return Err("no GPU recovery flag store".into());
+   }
+   let taken = |head: &[Step]| -> Option<(usize, usize)> {
+      let mut written = 0_u32;
+      let mut imms = [None::<isize>; 32];
+      for step in head {
+         let read = match step.op {
+            Op::Load {
+               base,
+               offset,
+               size: 1,
+               ..
+            } => Some((base, offset)),
+            Op::LoadIndexed {
+               base,
+               index,
+               offset,
+               size: 1,
+               ..
+            } => {
+               imms
+                  .get(usize::from(index))
+                  .copied()
+                  .flatten()
+                  .map(|at| (base, at + offset))
+            },
+            _ => None,
+         };
+         if let Some((base, offset)) = read
+            && offset >= FAR
+            && written & 1 << base == 0
+            && recovery.contains(&offset)
+            && let Some(arg) = (0..ARGS).find(|&arg| ix.isa.arg(arg) == Some(base))
+         {
+            return Some((arg, usize::try_from(offset).ok()?));
+         }
+         if let Op::Imm { reg, value } = step.op
+            && let Some(slot) = imms.get_mut(usize::from(reg))
+         {
+            *slot = isize::try_from(value).ok();
+         } else {
+            for (reg, slot) in imms.iter_mut().enumerate() {
+               if step.writes & 1 << reg != 0 {
+                  *slot = None;
+               }
+            }
+         }
+         written |= step.writes;
+      }
+      None
+   };
+   let refresh = ix
+      .source("linux/x11/window.rs")
+      .filter(|func| func.size() <= MOST && taken(&func.head(HEAD)).is_some())
+      .one("X11 refresh")?;
+   let (state_arg, force_render) =
+      taken(&refresh.head(HEAD)).ok_or("X11 refresh did not decode")?;
+   Ok(X11Frame {
+      refresh: refresh.start,
+      state_arg,
+      force_render,
+   })
+}
+
+/// The far byte offsets `steps` store 1 to, each from its base register's
+/// offset off whatever it was added to, as the X11 and Wayland draws flag a
+/// frame to force after GPU recovery.
+#[cfg(desktop_locators)]
+fn recovery_flags(steps: &[Step]) -> Vec<isize> {
+   const FAR: isize = 0x1000;
+   let mut bias = [0_isize; 32];
+   let mut ones = 0_u32;
+   let mut found = Vec::new();
+   for step in steps {
+      if let Op::Store {
+         value,
+         base,
+         offset,
+         size: 1,
+      } = step.op
+      {
+         let one = match value {
+            crate::index::Value::Imm(imm) => imm == 1,
+            crate::index::Value::Reg(reg) => ones & 1 << reg != 0,
+         };
+         let at = bias
+            .get(usize::from(base))
+            .map_or(offset, |bias| bias + offset);
+         if one && at >= FAR {
+            found.push(at);
+         }
+      }
+      let (offset_of, one) = match step.op {
+         Op::Offset { base, offset, .. } => {
+            (
+               Some(bias.get(usize::from(base)).copied().unwrap_or(0) + offset),
+               false,
+            )
+         },
+         Op::Imm { value: 1, .. } => (None, true),
+         _ => (None, false),
+      };
+      for reg in 0..32_u8 {
+         if step.writes & 1 << reg == 0 {
+            continue;
+         }
+         if let Some(slot) = bias.get_mut(usize::from(reg)) {
+            *slot = offset_of.unwrap_or(0);
+         }
+         if one {
+            ones |= 1 << reg;
+         } else {
+            ones &= !(1 << reg);
+         }
+      }
+   }
+   found
 }
 
 /// `libdiscord_media::fetch`, the function that enters its tracing span.

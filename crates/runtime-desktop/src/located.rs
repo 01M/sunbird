@@ -304,6 +304,9 @@ pub static PRIMARY_DISPLAY: Locator<locate::LinuxPrimaryDisplay> =
 #[cfg(target_os = "linux")]
 pub static WAYLAND_FRAME: Locator<locate::WaylandFrame> =
    Locator::new("locate::wayland_frame", |ix| locate::wayland_frame(ix));
+#[cfg(target_os = "linux")]
+pub static X11_FRAME: Locator<locate::X11Frame> =
+   Locator::new("locate::x11_frame", |ix| locate::x11_frame(ix));
 pub static SUBMENU: Locator<SubmenuLayout> = Locator::new("menu::submenu", |ix| menu::submenu(ix));
 pub static MANA_THEME: Locator<ManaTheme> =
    Locator::new("mana_theme::mana_theme", |ix| mana_theme::mana_theme(ix));
@@ -401,6 +404,19 @@ pub static SELECTION_COPY: Locator<usize> =
    Locator::new("selectable::copy_selection", |ix| selectable::copy_selection(ix));
 pub static RAIL_LIST: Locator<List> = Locator::new("rail::list", |ix| rail::list(ix));
 pub static RAIL_ITEM: Locator<usize> = Locator::new("rail::item", |ix| rail::item(ix));
+pub static RAIL_FOLDERS: Locator<rail::Folders> =
+   Locator::new("rail::folders", |ix| rail::folders(ix));
+pub static FOLDER_TRANSITION: Locator<usize> =
+   Locator::new("rail::folder_transition", |ix| rail::folder_transition(ix));
+pub static FOLDER_AREA: Locator<usize> =
+   Locator::new("rail::folder_area", |ix| rail::folder_area(ix));
+pub static RAIL_BOXES: Locator<channel::RailBoxes> = Locator::new("channel::rail_boxes", |ix| {
+   channel::rail_boxes(ix, &CHANNEL_SIDEBAR.get(ix)?)
+});
+pub static PUBLISHED_COLUMN: Locator<channel::PublishedColumn> =
+   Locator::new("channel::published_column", |ix| {
+      channel::published_column(ix, &CHANNEL_SIDEBAR.get(ix)?)
+   });
 pub static DISMISS_STACK: Locator<DismissStack> =
    Locator::new("dismiss_stack::dismiss_stack", |ix| {
       dismiss_stack::dismiss_stack(ix)
@@ -438,6 +454,21 @@ pub static FOLDER_GRID: Locator<locate::folder_icon::FolderGrid> =
       })?;
       locate::folder_icon::folder_grid(ix, img.new)
    });
+pub static FOLDER_OPEN: Locator<locate::folder_icon::OpenTile> =
+   Locator::new("folder_icon::open_tile", |ix| {
+      locate::folder_icon::open_tile(ix, FOLDER_GRID.get(ix)?.grid)
+   });
+pub static FOLDER_TOGGLE: Locator<locate::folder_toggle::FolderToggle> =
+   Locator::new("folder_toggle::folder_toggle", |ix| {
+      locate::folder_toggle::folder_toggle(ix)
+   });
+pub static SELECTED_SERVER: Locator<locate::folder_toggle::Selected> =
+   Locator::new("folder_toggle::selected", |ix| locate::folder_toggle::selected(ix));
+pub static FOLDER_HOVER: Locator<usize> = Locator::new("folder_icon::tile_hover", |ix| {
+   let grid = FOLDER_GRID.get(ix)?;
+   let wrap = grid.wrap.ok_or("no plain wrap")?;
+   locate::folder_icon::tile_hover(ix, FOLDER_OPEN.get(ix)?.tile, wrap, grid.mask_size)
+});
 
 /// Runs the slowest locators this build has no saved result for on every
 /// core, before any hook changes the code they read, so their call sites find
@@ -467,6 +498,8 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &PRIMARY_DISPLAY,
       #[cfg(target_os = "linux")]
       &WAYLAND_FRAME,
+      #[cfg(target_os = "linux")]
+      &X11_FRAME,
       &SUBMENU,
       &BUILD_EXPIRY,
       &MANA_THEME,
@@ -499,6 +532,7 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &SELECTABLE,
       &SELECTION_COPY,
       &RAIL_ITEM,
+      &RAIL_FOLDERS,
       &DISMISS_STACK,
       &CHANNEL_SIDEBAR,
       &STREAM_QUALITY,
@@ -511,6 +545,10 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &NAME_STYLE,
       // Reads the server list entry's body, which `server_list` hooks.
       &FOLDER_GRID,
+      &FOLDER_OPEN,
+      &FOLDER_TOGGLE,
+      &SELECTED_SERVER,
+      &FOLDER_HOVER,
    ];
    let missing = cache().as_ref().map(|cache| {
       locators

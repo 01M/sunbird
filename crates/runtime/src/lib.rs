@@ -83,6 +83,7 @@ pub use platform::{
    DialogSpec,
    DiscordBuild,
    Face,
+   FolderAct,
    Gesture,
    Glyph,
    Here,
