@@ -1465,6 +1465,8 @@ impl Platform for Desktop {
    fn notify(&self, notice: Notice<'_>) {
       match notice {
          Notice::UpdateAvailable(update) => {
+            // The newest update notice, waiting for banners to draw.
+            static PENDING: Mutex<Option<(notices::Notice, String)>> = Mutex::new(None);
             let mut parts = Vec::new();
             if let Some(version) = &update.loader {
                if let Some(why) = managed::kept(version)
@@ -1493,7 +1495,46 @@ impl Platform for Desktop {
             } else {
                parts.join(" · ")
             };
-            phoenix_ui_desktop::notify("Sunbird update available", Some(&body));
+            // The same buttons the Updater tab offers: Restart once the batch is
+            // staged, Apply Updates while it still needs installing.
+            let actions = if update.loader.is_some() && update_is_staged(update) {
+               vec![notices::NoticeAction::new("Restart", true, restart_after_update)]
+            } else if !update.plugins.is_empty()
+               || (update.loader.is_some() && recovery::installs_loader())
+            {
+               vec![notices::NoticeAction::new(
+                  "Update",
+                  true,
+                  phoenix_runtime::update::apply,
+               )]
+            } else {
+               Vec::new()
+            };
+            let notice = notices::Notice {
+               duration: actions.is_empty().then_some(notices::DURATION),
+               actions,
+               ..notices::Notice::plain("Sunbird", "Sunbird update available", Some(&body))
+            };
+            // The startup check usually beats the overlay hook, and waiting for
+            // it here would hold up the launcher refresh that follows the check.
+            // One waiter shows the newest notice in PENDING, so checks that land
+            // while it waits don't stack banners.
+            let waiting = PENDING
+               .lock()
+               .unwrap_or_else(PoisonError::into_inner)
+               .replace((notice, body))
+               .is_some();
+            if !waiting {
+               std::thread::spawn(|| {
+                  notices::wait_ready(channel_gate::BANNER_WAIT);
+                  let pending = PENDING.lock().unwrap_or_else(PoisonError::into_inner).take();
+                  if let Some((notice, body)) = pending
+                     && notices::show(notice).is_none()
+                  {
+                     phoenix_ui_desktop::notify("Sunbird update available", Some(&body));
+                  }
+               });
+            }
          },
          Notice::PluginsUpdated(names) if !names.is_empty() => {
             let body = format!("Reloaded: {}", names.join(", "));
