@@ -273,10 +273,39 @@ pub(crate) fn handler_store(ix: &Index<'_>, setter: usize) -> Option<(usize, usi
       Some((field, vtable))
    })
    .or_else(pair)?;
-   let copy = copies(ix, &steps, &regs)
+   let size = copies(ix, &steps, &regs)
       .into_iter()
-      .find(|copy| (vtable + 1..vtable + COPY).contains(&copy.step))?;
-   Some((usize::try_from(field).ok()?, copy.len))
+      .find(|copy| (vtable + 1..vtable + COPY).contains(&copy.step))
+      .map(|copy| copy.len)
+      .or_else(|| copied_out(ix, &steps, steps[vtable].at))?;
+   Some((usize::try_from(field).ok()?, size))
+}
+
+/// How far `steps` past `after` write into the return slot, for a setter that
+/// copies `self` out with inline loads and stores (macOS arm64 2.0.101557).
+fn copied_out(ix: &Index<'_>, steps: &[Step], after: usize) -> Option<usize> {
+   let mut end = None;
+   flow::follow(ix.isa, steps, ix.isa.sret(), |step, holds| {
+      let (base, offset, size) = match step.op {
+         Op::Store {
+            base, offset, size, ..
+         }
+         | Op::VecStore {
+            base, offset, size, ..
+         } => (base, offset, isize::from(size)),
+         Op::StorePair {
+            base, offset, size, ..
+         }
+         | Op::VecStorePair {
+            base, offset, size, ..
+         } => (base, offset, 2 * isize::from(size)),
+         _ => return,
+      };
+      if step.at > after && holds(base) {
+         end = end.max(usize::try_from(offset + size).ok());
+      }
+   });
+   end
 }
 
 /// The field `style_mut` loads from the `Interactivity` it reads at

@@ -592,11 +592,12 @@ pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<Sideba
    let (sidebar, steps, row, push) = sidebar_render(ix)?;
    let push = VecPush::decode(ix, push)?;
    let entry_size = push.size();
-   // Flattened, and on arm64 ELF builds the store may trail the address by a
-   // few steps (an outlined stub's moves, or loads scheduled between).
+   // Flattened, and on arm64 ELF and PE builds the store may trail the
+   // address by a few steps (an outlined stub's moves, or stores scheduled
+   // between, 7 of them on Windows 2.0.101557).
    let row_steps = ix.func(row)?.flat_steps();
    let reach = if ix.isa == crate::index::Isa::Aarch64 && ix.image.function_starts.is_none() {
-      6
+      8
    } else {
       1
    };
@@ -634,7 +635,7 @@ pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<Sideba
    } else {
       3
    };
-   let selected = steps
+   let mut selected = steps
       .iter()
       .enumerate()
       .filter(|(_, step)| {
@@ -655,6 +656,14 @@ pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<Sideba
          })
       })
       .collect::<Vec<_>>();
+   // macOS x86-64 2.0.101557 also maps the page through a lookup table for
+   // another use, where the selected-page map only compares.
+   if selected.len() > 1 {
+      selected.retain(|&(map, ..)| {
+         ix.func(map)
+            .is_ok_and(|func| !func.steps().iter().any(|step| matches!(step.op, Op::Addr { .. })))
+      });
+   }
    let (selected, selected_via, selected_call) = one("sidebar selected-page map", &selected)?;
    ROW.check(ix, "settings row", row)?;
    Ok(SidebarRows {

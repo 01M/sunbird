@@ -189,7 +189,7 @@ pub fn modal(ix: &Index<'_>, div_into_any: usize, div: &DivLayout) -> Found<Moda
          footer,
          subtitle: subtitle(ix, &setters, size)?,
          on_close: on_close(ix, &setters, size)?,
-         scale: scale(ix, modal_new, size)?,
+         scale: scale(ix, modal_new, &setters, size)?,
       },
    })
 }
@@ -405,7 +405,7 @@ fn modal_new(ix: &Index<'_>) -> Found<usize> {
          continue;
       }
       let loaders = ix.loaders(hit..hit + 1);
-      if loaders.iter().any(|func| func.size() > 0x4000) {
+      if loaders.iter().any(|func| func.size() > 0x1000) {
          ranked.extend(
             loaders
                .iter()
@@ -501,20 +501,27 @@ fn pushers(ix: &Index<'_>, element_into_any: usize, size: usize) -> Vec<(usize, 
                .iter()
                .rev()
                .take(6)
-               .find(|before| before.writes & 1 << vec_arg != 0)
+               .find(|before| {
+                  before.writes & 1 << vec_arg != 0
+                     || matches!(before.writeback, Some((reg, _)) if reg == vec_arg)
+               })
                .and_then(|before| {
-                  match before.op {
-                     Op::Offset { reg, base, offset }
-                        if reg == vec_arg
-                           && base != ix.isa.sp()
-                           && !matches!(regs[usize::from(base)], Val::Stack(_)) =>
+                  // arm64 2.0.101557 loads `cap` with `ldr x8, [x0, #vec]!`.
+                  let (base, offset) = match (before.op, before.writeback) {
+                     (Op::Offset { reg, base, offset }, _) if reg == vec_arg => (base, offset),
+                     (Op::Load { base, offset, .. }, Some((moved, by)))
+                        if base == vec_arg && moved == vec_arg && by == offset =>
                      {
-                        usize::try_from(offset)
-                           .ok()
-                           .filter(|vec| (1..0x100).contains(vec))
+                        (base, offset)
                      },
-                     _ => None,
+                     _ => return None,
+                  };
+                  if base == ix.isa.sp() || matches!(regs[usize::from(base)], Val::Stack(_)) {
+                     return None;
                   }
+                  usize::try_from(offset)
+                     .ok()
+                     .filter(|vec| (1..0x100).contains(vec))
                });
             push = vec.map(|vec| (func.start, target, vec));
          });
@@ -571,17 +578,25 @@ fn div_id(ix: &Index<'_>) -> Found<usize> {
 fn subtitle(ix: &Index<'_>, setters: &[Func<'_>], size: usize) -> Found<usize> {
    let self_arg = ix.isa.arg(0).ok_or("no argument registers")?;
    let checks_tag = |steps: &[Step], at: usize| -> Option<(Reg, isize)> {
-      let Op::Load {
-         reg,
-         base,
-         offset,
-         size: 1,
-      } = steps.get(at)?.op
-      else {
-         return None;
-      };
-      matches!(steps.get(at + 1)?.op, Op::Cmp { reg: tested, value: 0xFF } if tested == reg)
-         .then_some((base, offset))
+      match steps.get(at)?.op {
+         // macOS x86-64 2.0.101557 compares the tag in memory.
+         Op::CmpMem {
+            base,
+            offset,
+            size: 1,
+            value: 0xFF,
+         } => Some((base, offset)),
+         Op::Load {
+            reg,
+            base,
+            offset,
+            size: 1,
+         } => {
+            matches!(steps.get(at + 1)?.op, Op::Cmp { reg: tested, value: 0xFF } if tested == reg)
+               .then_some((base, offset))
+         },
+         _ => None,
+      }
    };
    let ranked = setters.iter().filter_map(|setter| {
       let steps = setter.flat_steps();
@@ -666,8 +681,9 @@ fn on_close(ix: &Index<'_>, setters: &[Func<'_>], size: usize) -> Found<usize> {
 }
 
 /// `Modal::size`, the byte most often stored into the `Modal` right after
-/// `Modal::new` returns it.
-fn scale(ix: &Index<'_>, modal_new: usize, size: usize) -> Found<usize> {
+/// `Modal::new` returns it, or where no caller inlines it (macOS x86-64
+/// 2.0.101557), the most called setter storing its value byte.
+fn scale(ix: &Index<'_>, modal_new: usize, setters: &[Func<'_>], size: usize) -> Found<usize> {
    const AFTER: usize = 12;
    let mut counts = HashMap::<usize, usize>::new();
    for caller in ix.func(modal_new)?.callers() {
@@ -704,11 +720,38 @@ fn scale(ix: &Index<'_>, modal_new: usize, size: usize) -> Found<usize> {
          }
       }
    }
-   clear_winner(
-      "Modal size store",
-      counts.into_iter().map(|(field, count)| (count, field)),
-      4,
-   )
+   if !counts.is_empty() {
+      return clear_winner(
+         "Modal size store",
+         counts.into_iter().map(|(field, count)| (count, field)),
+         4,
+      );
+   }
+   let (Some(modal), Some(value)) = (ix.isa.arg(1), ix.isa.arg(2)) else {
+      return Err("no argument registers".to_owned());
+   };
+   let stores = setters.iter().filter_map(|setter| {
+      let fields = setter
+         .steps()
+         .iter()
+         .filter_map(|step| {
+            match step.op {
+               Op::Store {
+                  value: Value::Reg(stored),
+                  base,
+                  offset,
+                  size: 1,
+               } if stored == value && base == modal => usize::try_from(offset).ok(),
+               _ => None,
+            }
+         })
+         .collect::<Vec<_>>();
+      match fields[..] {
+         [field] if field < size => Some((ix.call_sites(setter.start).len(), field)),
+         _ => None,
+      }
+   });
+   clear_winner("Modal size setter", stores, 4)
 }
 
 /// Follows the `backdrop` element in `Workspace::render_overlays` a few small
@@ -832,7 +875,8 @@ fn on_mouse_down(
    if !reads_button || !ix.image.is_code(hitbox_is_hovered) {
       return None;
    }
-   let after = &wrapper[at + 1..wrapper.len().min(at + 6)];
+   // Windows arm64 2.0.101557 sets up the next call's arguments first.
+   let after = &wrapper[at + 1..wrapper.len().min(at + 12)];
    let branch = after
       .iter()
       .position(|step| matches!(step.op, Op::Branch(_)))?;

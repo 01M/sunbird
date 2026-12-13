@@ -1123,12 +1123,15 @@ pub fn host_allocator(ix: &Index<'_>, alloc_or_oom: usize) -> Found<(usize, usiz
    let (_, end) = image
       .function_bounds(alloc)
       .ok_or("__rust_alloc has no bounds")?;
-   // Windows links a range extension thunk between the two.
-   let after = if thunk_target(image, end).is_some() {
-      end + 12
-   } else {
-      end
-   };
+   // Windows links range extension thunks between the two, two of them and
+   // alignment padding on arm64 2.0.101557.
+   let mut after = end;
+   while thunk_target(image, after).is_some() {
+      after += 12;
+   }
+   while after % 16 != 0 && image.read(after, 4) == Some(&[0; 4]) {
+      after += 4;
+   }
    if let Some((next, next_end)) = image.function_bounds(after)
       && next == after
       && frees(next, next_end)
