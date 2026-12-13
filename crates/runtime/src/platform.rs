@@ -45,6 +45,14 @@ use crate::{
    },
 };
 
+/// A Discord build and the `web/discord.json` `distros` key of the client
+/// running it, `linux-aarch64`.
+#[derive(Clone, Debug)]
+pub struct DiscordBuild {
+   pub build:  String,
+   pub distro: &'static str,
+}
+
 /// Where a wasm plugin's button goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -828,7 +836,7 @@ pub trait Platform: Sync {
 
    /// The Discord build this runs in, as `web/discord.json` and the site's
    /// `discord_loaders` name it, when the platform reads one.
-   fn discord_build(&self) -> Option<String> {
+   fn discord_build(&self) -> Option<DiscordBuild> {
       None
    }
 

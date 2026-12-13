@@ -81,6 +81,7 @@ pub use platform::{
    Decoration,
    DialogSize,
    DialogSpec,
+   DiscordBuild,
    Face,
    Gesture,
    Glyph,
