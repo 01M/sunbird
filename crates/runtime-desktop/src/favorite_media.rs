@@ -35,6 +35,7 @@ use std::{
 use phoenix_hook::image::Image;
 use phoenix_sigs::locate::favorite_media::{
    AnimatedTest,
+   ClickFlag,
    FavoriteMedia,
    GIF_CAP,
    GifLayout,
@@ -81,6 +82,7 @@ type RenderFn = unsafe extern "C" fn(
 /// `(builder, clickable, captures)`, the captures holding the `MediaItem`
 /// second.
 type ClickFn = unsafe extern "C" fn(usize, u8, *const usize) -> usize;
+type ClickPointerFn = unsafe extern "C" fn(usize, *const usize) -> usize;
 type VideoRenderFn = unsafe extern "C" fn(*mut u8, *mut u8, usize, usize) -> *mut u8;
 type FinishFn = unsafe extern "C" fn(*mut u8, *mut u8) -> *mut u8;
 type ChildrenFn = unsafe extern "C" fn(*mut u8, *mut u8, *mut u8) -> *mut u8;
@@ -105,6 +107,7 @@ static ANIMATED: OnceLock<AnimatedFn> = OnceLock::new();
 static EXTENSION: OnceLock<ExtensionFn> = OnceLock::new();
 static RENDER: OnceLock<RenderFn> = OnceLock::new();
 static CLICK: OnceLock<ClickFn> = OnceLock::new();
+static CLICK_POINTER: OnceLock<ClickPointerFn> = OnceLock::new();
 static VIDEO_RENDER: OnceLock<VideoRenderFn> = OnceLock::new();
 static FINISH: OnceLock<FinishFn> = OnceLock::new();
 static COVER: OnceLock<CoverFn> = OnceLock::new();
@@ -168,17 +171,31 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    } {
       let _ = RENDER.set(orig);
    }
-   // SAFETY: the wrapper tied to the renderer's inverted playback flag takes a
-   // builder, that byte, and a pointer to its captures.
-   if let Some(orig) = unsafe {
-      crate::hook_sret(
-         image,
-         found.clickable,
-         clickable as *const () as usize,
-         "favorite media click",
-      )
-   } {
-      let _ = CLICK.set(orig);
+   match found.click_flag {
+      // SAFETY: the wrapper tied to the renderer's inverted playback flag
+      // takes a builder, that byte, and a pointer to its captures.
+      ClickFlag::Byte => unsafe {
+         if let Some(orig) = crate::hook_sret(
+            image,
+            found.clickable,
+            clickable as *const () as usize,
+            "favorite media click",
+         ) {
+            let _ = CLICK.set(orig);
+         }
+      },
+      // SAFETY: the wrapper's callee takes a builder and captures led by a
+      // pointer to that byte.
+      ClickFlag::Pointer => unsafe {
+         if let Some(orig) = crate::hook_sret(
+            image,
+            found.clickable,
+            clickable_pointer as *const () as usize,
+            "favorite media click",
+         ) {
+            let _ = CLICK_POINTER.set(orig);
+         }
+      },
    }
    install_video(image, &found);
    install_poster(image, &found);
@@ -667,6 +684,27 @@ extern "C" fn clickable(builder: usize, clickable: u8, captures: *const usize) -
    };
    // SAFETY: forwards Discord's arguments with only the click flag changed.
    unsafe { CLICK.wait()(builder, clickable, captures) }
+}
+
+/// [`clickable`] for builds that inline the wrapper, whose callee reads the
+/// flag through the first capture.
+extern "C" fn clickable_pointer(builder: usize, captures: *const usize) -> usize {
+   // SAFETY: the captures lead with a pointer to the closure's own flag byte,
+   // then hold the MediaItem third.
+   unsafe {
+      if !captures.is_null()
+         && ENABLED.load(Ordering::Acquire)
+         && let flag = captures.read() as *mut u8
+         && !flag.is_null()
+         && flag.read() == 0
+         && FOUND
+            .get()
+            .is_some_and(|found| promoted_image(captures.add(2).read() as *const u8, found))
+      {
+         flag.write(1);
+      }
+      CLICK_POINTER.wait()(builder, captures)
+   }
 }
 
 extern "C" fn render(

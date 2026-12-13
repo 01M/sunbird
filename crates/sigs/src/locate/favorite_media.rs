@@ -50,6 +50,17 @@ pub enum AnimatedTest {
    Extension,
 }
 
+/// How the click wrapper `clickable` takes the renderer's `!playing` flag.
+#[derive(
+   Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum ClickFlag {
+   /// `(builder, clickable, captures)`, the captures holding the item second.
+   Byte,
+   /// `(builder, &(&clickable, captures...))`, the item third (101557).
+   Pointer,
+}
+
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FavoriteMedia {
    pub build:               usize,
@@ -63,6 +74,7 @@ pub struct FavoriteMedia {
    pub animated_test:       AnimatedTest,
    pub render:              usize,
    pub clickable:           usize,
+   pub click_flag:          ClickFlag,
    pub animation:           usize,
    pub item_size:           usize,
    pub url:                 usize,
@@ -321,7 +333,7 @@ pub fn favorite_media(ix: &Index<'_>) -> Found<FavoriteMedia> {
    let poster = video
       .as_ref()
       .and_then(|video| poster_star(ix, abi, render, video).ok());
-   let clickable = clickable_wrapper(ix, abi, render)?;
+   let (clickable, click_flag) = clickable_wrapper(ix, abi, render)?;
    let item_size = item_stride(ix, abi, build)?;
    validate_ranges(item_size, &mut [
       (url, 24),
@@ -344,6 +356,7 @@ pub fn favorite_media(ix: &Index<'_>) -> Found<FavoriteMedia> {
       },
       render,
       clickable,
+      click_flag,
       animation,
       item_size,
       url,
@@ -755,16 +768,21 @@ fn attachment_renderer(ix: &Index<'_>, animation: usize) -> Found<usize> {
 /// media playing inline get no click to open the viewer. Found in the
 /// renderer's wrapper closure as the call after loading the playback flag's
 /// byte into that argument's register and inverting it with `xor reg, 1`.
-fn clickable_wrapper(ix: &Index<'_>, abi: Abi, render: usize) -> Found<usize> {
+/// 101557 inlines the wrapper into the closure, which stores the inverted
+/// byte and calls the wrapper's callee with a pointer to it first in the
+/// captures it passes.
+fn clickable_wrapper(ix: &Index<'_>, abi: Abi, render: usize) -> Found<(usize, ClickFlag)> {
    let flag = abi.reg(1);
-   let writes = |insn: &Instruction| {
-      insn.op0_kind() == OpKind::Register && insn.op0_register().full_register() == flag
+   let writes = |insn: &Instruction, reg: Register| {
+      insn.op0_kind() == OpKind::Register && insn.op0_register().full_register() == reg
    };
    let render = ix
       .function(render)
       .ok_or("attachment renderer is not a function")?;
-   let found = render
-      .calls()
+   let mut callees = render.calls();
+   callees.sort_unstable();
+   callees.dedup();
+   let found = callees
       .into_iter()
       .filter_map(|callee| {
          let code = ix
@@ -772,7 +790,8 @@ fn clickable_wrapper(ix: &Index<'_>, abi: Abi, render: usize) -> Found<usize> {
             .filter(|func| func.size() <= 1024)
             .and_then(|func| decode(ix, func))?;
          code.iter().enumerate().find_map(|(at, load)| {
-            let loads_byte = writes(load)
+            let reg = load.op0_register().full_register();
+            let loads_byte = load.op0_kind() == OpKind::Register
                && load.op1_kind() == OpKind::Memory
                && load.memory_size().size() == 1
                && matches!(load.mnemonic(), Mnemonic::Mov | Mnemonic::Movzx);
@@ -780,17 +799,34 @@ fn clickable_wrapper(ix: &Index<'_>, abi: Abi, render: usize) -> Found<usize> {
                return None;
             }
             let rest = &code[at + 1..];
-            let invert = rest.iter().position(|i| writes(i) || flow::is_call(i))?;
+            let invert = rest.iter().position(|i| writes(i, reg) || flow::is_call(i))?;
             let inverts = rest[invert].mnemonic() == Mnemonic::Xor
-               && writes(&rest[invert])
+               && writes(&rest[invert], reg)
                && rest[invert].try_immediate(1).is_ok_and(|imm| imm == 1);
             if !inverts {
                return None;
             }
-            // The flag must still be in its register at the next call.
+            // The flag must still be in its register at the next call, or
+            // stored as a byte before it.
+            let stores = |i: &Instruction| {
+               i.mnemonic() == Mnemonic::Mov
+                  && i.op0_kind() == OpKind::Memory
+                  && i.op1_kind() == OpKind::Register
+                  && i.op1_register().full_register() == reg
+                  && i.memory_size().size() == 1
+            };
             let rest = &rest[invert + 1..];
-            let call = rest.iter().position(|i| writes(i) || flow::is_call(i))?;
-            flow::callee(ix, &rest[call])
+            let next = rest
+               .iter()
+               .position(|i| writes(i, reg) || flow::is_call(i) || stores(i))?;
+            if reg == flag && flow::is_call(&rest[next]) {
+               return Some((flow::callee(ix, &rest[next])?, ClickFlag::Byte));
+            }
+            if !stores(&rest[next]) {
+               return None;
+            }
+            let call = rest[next..].iter().position(flow::is_call)?;
+            Some((flow::callee(ix, &rest[next + call])?, ClickFlag::Pointer))
          })
       })
       .collect();
@@ -1668,24 +1704,32 @@ fn inlined_string_constructor(ix: &Index<'_>, abi: Abi, alloc: usize) -> Option<
 }
 
 /// The media `Vec`'s stride: an `imul reg, reg, size` in a small callee of the
-/// builder that also loads `size` as an argument.
+/// builder that also loads `size` as an argument. 101557 grows and frees the
+/// `Vec` through generic helpers, so its small callees pass `size` beside the
+/// alignment 8 to them instead.
 fn item_stride(ix: &Index<'_>, abi: Abi, build: Func<'_>) -> Found<usize> {
    let args = abi
       .regs()
       .iter()
       .filter_map(|reg| u8::try_from(reg.number()).ok())
       .collect::<Vec<_>>();
-   let mut sizes = Vec::new();
-   for func in build
-      .calls()
+   let mut callees = build.calls();
+   callees.sort_unstable();
+   callees.dedup();
+   let small = callees
       .into_iter()
       .filter_map(|callee| ix.function(callee))
-   {
-      if func.size() > 160 {
-         continue;
-      }
+      .filter(|func| func.size() <= 160)
+      .collect::<Vec<_>>();
+   let passes = |steps: &[crate::index::Step], value: u64| {
+      steps.iter().any(|s| {
+         matches!(s.op, Op::Imm { reg, value: imm } if imm == value && args.contains(&reg))
+      })
+   };
+   let mut sizes = Vec::new();
+   for func in &small {
       let steps = func.steps();
-      for insn in decode(ix, func).into_iter().flatten() {
+      for insn in decode(ix, *func).into_iter().flatten() {
          if insn.mnemonic() != Mnemonic::Imul
             || !matches!(
                insn.op2_kind(),
@@ -1695,14 +1739,31 @@ fn item_stride(ix: &Index<'_>, abi: Abi, build: Func<'_>) -> Found<usize> {
             continue;
          }
          let size = insn.immediate32();
-         if size > 128
-            && steps.iter().any(|s| {
-               matches!(s.op, Op::Imm { reg, value } if value == u64::from(size) && args.contains(&reg))
-            })
-         {
+         if size > 128 && passes(&steps, u64::from(size)) {
             sizes.push(size as usize);
          }
       }
+   }
+   if sizes.is_empty() {
+      for func in &small {
+         let Some(body) = Body::at(ix, abi, func.start) else {
+            continue;
+         };
+         for call in body.flow(ix).calls {
+            let ints = (0..8).filter_map(|at| call.int(at)).collect::<Vec<_>>();
+            if !ints.contains(&Val::Imm(8)) {
+               continue;
+            }
+            sizes.extend(ints.iter().filter_map(|int| {
+               match *int {
+                  Val::Imm(size) if (129..=0xffff).contains(&size) => usize::try_from(size).ok(),
+                  _ => None,
+               }
+            }));
+         }
+      }
+      sizes.sort_unstable();
+      sizes.dedup();
    }
    only(sizes, "media vector strides")
 }
