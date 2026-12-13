@@ -18,6 +18,7 @@ mod ctrl_enter_send;
 mod dearrow;
 mod desktop_themes;
 mod disable_call_idle;
+mod double_click_voice_channel;
 mod emoji_spam;
 mod favorite_anything;
 mod fix_embeds;

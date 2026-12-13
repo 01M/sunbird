@@ -562,6 +562,25 @@ impl Change {
    }
 }
 
+/// A call's `CALL_CREATE` or `CALL_UPDATE`, the second of which names nobody
+/// in it.
+#[derive(Serialize, Deserialize)]
+struct Call {
+   #[serde(rename = "channel_id")]
+   channel:      String,
+   ringing:      Vec<String>,
+   #[serde(default, skip_serializing_if = "Vec::is_empty")]
+   voice_states: Vec<Caller>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Caller {
+   #[serde(rename = "user_id")]
+   user:    String,
+   #[serde(rename = "channel_id")]
+   channel: String,
+}
+
 /// What a plugin draws above the account's own panel.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Panel {
@@ -1387,6 +1406,65 @@ impl App {
             .expect("the plugin settles"),
          "the Discord build has no event for {change:?}"
       );
+   }
+
+   /// Has `caller` start a call in `dm` that rings the account, and tells
+   /// whether Discord then rings for it.
+   ///
+   /// # Panics
+   ///
+   /// When the Discord build has no `CALL_CREATE`, or the plugin leaves a
+   /// payload that is no call.
+   #[must_use]
+   pub fn called(&self, dm: Channel, caller: User) -> bool {
+      let callers = vec![Caller {
+         user:    caller.0.to_string(),
+         channel: dm.0.to_string(),
+      }];
+
+      self.rings("CALL_CREATE", dm, callers)
+   }
+
+   /// Has the call in `dm` ring the account again, and tells whether Discord
+   /// then rings for it.
+   ///
+   /// # Panics
+   ///
+   /// When the Discord build has no `CALL_UPDATE`, or the plugin leaves a
+   /// payload that is no call.
+   #[must_use]
+   pub fn rung_again(&self, dm: Channel) -> bool {
+      self.rings("CALL_UPDATE", dm, Vec::new())
+   }
+
+   fn rings(&self, event: &str, dm: Channel, voice_states: Vec<Caller>) -> bool {
+      let call = Call {
+         channel: dm.0.to_string(),
+         ringing: vec![ACCOUNT.to_string()],
+         voice_states,
+      };
+      let data = serde_json::to_string(&call).expect("a call's fields are strings");
+
+      while self.session.taken().is_some() {}
+      assert!(
+         self
+            .session
+            .receive(&format!(r#"{{"t":"{event}","d":{data}}}"#))
+            .expect("the plugin settles"),
+         "the Discord build has no {event}"
+      );
+
+      let Some(taken) = self.session.taken() else {
+         return false;
+      };
+      let left = serde_json::from_str::<Call>(&taken).expect("the plugin leaves a call");
+      left.ringing.contains(&ACCOUNT.to_string())
+   }
+
+   /// Whether a click on voice channel `channel` joins it.
+   #[must_use]
+   pub fn joins_voice(&self, channel: Channel) -> bool {
+      phoenix_runtime::wasm_voice_join(channel.0)
    }
 
    /// The panel the plugin draws above the account's own, when it draws one.
