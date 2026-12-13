@@ -276,7 +276,16 @@ fn action_id(ix: &Index<'_>, func: usize, number: usize) -> Option<Vec<u8>> {
       }
       case = Some(target);
    }
-   let block = crate::index::op::decode(ix.image, ix.isa, case?, func.end);
+   let mut block = crate::index::op::decode(ix.image, ix.isa, case?, func.end);
+   // macOS x86-64 2.0.101557 jumps from each case to a shared `pop rbp; ret`.
+   if let Some(jump) = block.iter().take(8).position(|step| matches!(step.op, Op::Jump(_)))
+      && !block[..jump].iter().any(|step| step.op == Op::Ret)
+      && let Op::Jump(tail) = block[jump].op
+      && (func.start..func.end).contains(&tail)
+   {
+      block.truncate(jump);
+      block.extend(crate::index::op::decode(ix.image, ix.isa, tail, func.end));
+   }
    let ret = block.iter().take(8).position(|step| step.op == Op::Ret)?;
    let regs = crate::locate::regs_of(ix, &block[..=ret]);
    // A `&str` comes back in the first two return registers.

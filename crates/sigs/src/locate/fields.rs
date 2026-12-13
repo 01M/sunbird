@@ -261,39 +261,57 @@ pub fn text_fields(ix: &Index<'_>) -> Found<TextFields> {
 /// `FieldState::new(out, a, b)` and `new_multiline`, thunks forwarding to
 /// `inner(out, multiline, a, b)`, that inner function, and the three
 /// `Option<SharedString>` slots it (or a callee holding its tail) last clears.
+/// macOS x86-64 from 2.0.101557 first builds a value from `a` and `b`, in a
+/// call that holds the slots, and then calls `inner(out, &value, multiline,
+/// a, b)`.
 fn field_state_new(ix: &Index<'_>) -> Found<(usize, usize, usize, [usize; 3])> {
-   // macOS opens with `push rbp; mov rbp, rsp; push rbx; push rax`.
-   const THUNK: usize = 10;
+   // macOS opens with `push rbp; mov rbp, rsp; push rbx; push rax`, and the
+   // 2.0.101557 shape reaches its second call at step 21.
+   const THUNK: usize = 24;
    let isa = ix.isa;
-   let (Some(flag), Some(a), Some(b), Some(from_a), Some(from_b)) = (
-      isa.arg(1),
-      isa.arg(2),
-      isa.arg(3),
-      isa.slot_arg(0),
-      isa.slot_arg(1),
-   ) else {
+   let (Some(from_a), Some(from_b)) = (isa.slot_arg(0), isa.slot_arg(1)) else {
       return Err("no FieldState::new argument registers".to_owned());
    };
-   let thunk = |head: &[Step]| -> Option<(bool, usize)> {
-      let end = head
-         .iter()
-         .position(|step| matches!(step.op, Op::Call(_) | Op::Jump(_)))?;
-      let (Op::Call(target) | Op::Jump(target)) = head[end].op else {
-         return None;
-      };
-      let setup = &head[..end];
-      let moves = |dst: Reg, src: Reg| setup.iter().any(|step| step.op == Op::Move { dst, src });
-      let multiline = setup.iter().rev().find_map(|step| {
-         match step.op {
-            Op::Imm { reg, value } if reg == flag => Some(value),
-            _ => None,
+   let layouts = [1, 2].map(|at| (isa.arg(at), isa.arg(at + 1), isa.arg(at + 2)));
+   let thunk = |head: &[Step]| -> Option<(bool, usize, Option<usize>)> {
+      // Each register's original argument and constant, if it holds either.
+      let mut regs: [(Option<Reg>, Option<u64>); 32] =
+         std::array::from_fn(|reg| (Reg::try_from(reg).ok(), None));
+      let forget = |regs: &mut [(Option<Reg>, Option<u64>); 32], mask: u32| {
+         for (reg, held) in regs.iter_mut().enumerate() {
+            if mask & 1 << reg != 0 {
+               *held = (None, None);
+            }
          }
-      });
-      match multiline {
-         Some(0) if moves(b, from_b) && moves(a, from_a) => Some((false, target)),
-         Some(1) if moves(b, from_b) && moves(a, from_a) => Some((true, target)),
-         _ => None,
+      };
+      let mut first = None;
+      for step in head {
+         match step.op {
+            Op::Call(target) | Op::Jump(target) => {
+               let found = layouts.iter().find_map(|&layout| {
+                  let (Some(flag), Some(a), Some(b)) = layout else {
+                     return None;
+                  };
+                  let multiline = match regs[usize::from(flag)].1? {
+                     0 => false,
+                     1 => true,
+                     _ => return None,
+                  };
+                  (regs[usize::from(a)].0 == Some(from_a) && regs[usize::from(b)].0 == Some(from_b))
+                     .then_some((multiline, target, first))
+               });
+               if found.is_some() || matches!(step.op, Op::Jump(_)) || first.is_some() {
+                  return found;
+               }
+               first = Some(target);
+               forget(&mut regs, isa.caller_saved());
+            },
+            Op::Move { dst, src } => regs[usize::from(dst)] = regs[usize::from(src)],
+            Op::Imm { reg, value } => regs[usize::from(reg)] = (None, Some(value)),
+            _ => forget(&mut regs, step.writes),
+         }
       }
+      None
    };
    let before_ret = |func: &Func<'_>| {
       let mut steps = func.steps();
@@ -325,19 +343,21 @@ fn field_state_new(ix: &Index<'_>) -> Found<(usize, usize, usize, [usize; 3])> {
       })
    };
 
-   let mut by_inner = HashMap::<usize, [Option<usize>; 2]>::new();
+   let mut by_inner = HashMap::<usize, ([Option<usize>; 2], Option<usize>)>::new();
    for func in ix.heads(THUNK, |head| thunk(head).is_some()) {
-      if let Some((multiline, inner)) = thunk(&func.head(THUNK)) {
-         by_inner.entry(inner).or_default()[usize::from(multiline)].get_or_insert(func.start);
+      if let Some((multiline, inner, value)) = thunk(&func.head(THUNK)) {
+         let (pair, built) = by_inner.entry(inner).or_default();
+         pair[usize::from(multiline)].get_or_insert(func.start);
+         *built = built.or(value);
       }
    }
    let pairs = by_inner
       .into_iter()
-      .filter_map(|(inner, pair)| {
+      .filter_map(|(inner, (pair, value))| {
          let [Some(single), Some(multi)] = pair else {
             return None;
          };
-         Some((single, multi, inner, slots(inner)?))
+         Some((single, multi, inner, slots(inner).or_else(|| slots(value?))?))
       })
       .collect::<Vec<_>>();
    only(pairs, "FieldState::new thunks")
@@ -395,12 +415,13 @@ fn none_stores(ix: &Index<'_>, steps: &[Step]) -> Vec<(Reg, usize)> {
 /// weak handle right after. The one making the fewest calls sets no props.
 fn cx_new(ix: &Index<'_>, ctor: usize, inner: usize, name: &str) -> Found<CxNew> {
    const HEAD: usize = 24;
-   // x86 builders run to 0x211 bytes before their first `ret`, arm64 ones are
-   // measured whole. Windows arm64 ones run 0x1a0 bytes, addressing their
-   // locals through a copy of `sp`.
+   // x86 builders run to 0x211 bytes before their first `ret`, macOS arm64
+   // ones to 0x19c on 2.0.101557. Windows arm64 ones are measured whole, 0x1a0
+   // bytes, addressing their locals through a copy of `sp`.
+   let pe_arm64 = ix.isa == Isa::Aarch64 && ix.image.format == Format::Pe;
    let most = match ix.isa {
-      Isa::Aarch64 if ix.image.format == Format::Pe => 0x200,
-      Isa::Aarch64 => 0x160,
+      Isa::Aarch64 if pe_arm64 => 0x200,
+      Isa::Aarch64 => 0x1c0,
       _ => 0x260,
    };
    let (Some(app), Some(window), Some(third)) =
@@ -432,7 +453,7 @@ fn cx_new(ix: &Index<'_>, ctor: usize, inner: usize, name: &str) -> Found<CxNew>
       .flat_callers()
       .iter()
       .filter_map(|func| {
-         let end = if ix.isa == Isa::Aarch64 {
+         let end = if pe_arm64 {
             func.end
          } else {
             func
@@ -677,8 +698,13 @@ fn pick_set_value(
       })?;
       Some((steps, target))
    };
+   // macOS x86-64 from 2.0.101557 decrements in the first helper.
    let outlined_drop = |drop: usize| {
-      let (steps, target) = tail(tail(drop, false)?.1, true)?;
+      let (steps, target) = tail(drop, false)?;
+      if steps.iter().any(releases) {
+         return Some(target);
+      }
+      let (steps, target) = tail(target, true)?;
       steps.iter().any(releases).then_some(target)
    };
    let mut found = Vec::new();
