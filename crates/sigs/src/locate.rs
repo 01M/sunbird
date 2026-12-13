@@ -1591,7 +1591,12 @@ pub const LOCATORS: &[Locator] = &[
       families: DESKTOP,
       run:      |ix| {
          pending::pending_delete(ix)
-            .map(|found| format!("record {:#x}, remove {:#x}", found.record, found.remove))
+            .map(|found| {
+               let copy = found
+                  .replay_remove
+                  .map_or_else(String::new, |copy| format!(" (replay copy {copy:#x})"));
+               format!("record {:#x}, remove {:#x}{copy}", found.record, found.remove)
+            })
       },
    },
    #[cfg(desktop_locators)]

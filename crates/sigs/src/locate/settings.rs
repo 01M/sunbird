@@ -1429,7 +1429,7 @@ pub fn optimistic_delete<'ix>(ix: &'ix Index<'ix>, handler: Func<'ix>) -> Found<
    siblings.sort_unstable();
    siblings.dedup();
 
-   let delete_beside = |sibling: Func<'ix>| -> Option<Vec<usize>> {
+   let delete_beside = |sibling: Func<'ix>, any_remove: bool| -> Option<Vec<usize>> {
       let calls = sibling.calls();
       let overlap = shared
          .iter()
@@ -1439,41 +1439,55 @@ pub fn optimistic_delete<'ix>(ix: &'ix Index<'ix>, handler: Func<'ix>) -> Found<
          return None;
       }
       let lock = *calls.first()?;
-      let (remove, callers) = calls
+      let mut removes = calls
          .iter()
          .filter_map(|callee| Some((*callee, parents.get(callee)?)))
          .filter(|(_, callers)| callers.len() > 2)
-         .min_by_key(|(_, callers)| callers.len())?;
-      let until = |calls: &[usize]| calls.iter().position(|&callee| callee == remove);
-      let last = *calls[..until(&calls)?].last()?;
-      let deletes = callers
-         .iter()
-         .filter(|func| func.start != handler.start && func.start != sibling.start)
-         .filter(|func| {
-            let calls = func.calls();
-            calls.first() == Some(&lock)
-               && until(&calls).is_some_and(|until| calls[..until].contains(&last))
-         })
-         .map(|func| func.start)
          .collect::<Vec<_>>();
-      (!deletes.is_empty()).then_some(deletes)
+      removes.sort_by_key(|(remove, callers)| (callers.len(), *remove));
+      removes.dedup_by_key(|(remove, _)| *remove);
+      // macOS x86-64 2.0.101557 has the sibling call another shared callee
+      // with fewer callers that the delete doesn't, so the last tier tries the
+      // next ones too.
+      removes.truncate(if any_remove { removes.len() } else { 1 });
+      removes.into_iter().find_map(|(remove, callers)| {
+         let until = |calls: &[usize]| calls.iter().position(|&callee| callee == remove);
+         let last = *calls[..until(&calls)?].last()?;
+         let deletes = callers
+            .iter()
+            .filter(|func| func.start != handler.start && func.start != sibling.start)
+            .filter(|func| {
+               let calls = func.calls();
+               calls.first() == Some(&lock)
+                  && until(&calls).is_some_and(|until| calls[..until].contains(&last))
+            })
+            .map(|func| func.start)
+            .collect::<Vec<_>>();
+         (!deletes.is_empty()).then_some(deletes)
+      })
    };
-   let found_in = |siblings: &[usize]| {
-      let beside = |start| Some((start, delete_beside(ix.func(start).ok()?)?));
+   let found_in = |siblings: &[usize], any_remove: bool| {
+      let beside = |start| Some((start, delete_beside(ix.func(start).ok()?, any_remove)?));
       siblings.iter().filter_map(|&start| beside(start)).collect::<Vec<_>>()
    };
-   let mut found = found_in(&siblings);
+   let mut found = found_in(&siblings, false);
    if found.is_empty() {
-      found = found_in(&wider_siblings(handler.start, &parents, &siblings));
+      found = found_in(&wider_siblings(handler.start, &parents, &siblings, 3), false);
    }
    if found.is_empty() {
       // 100825 on macOS calls the removal straight from the handler, the
       // store's delete and the channel's, so each finds the other beside it.
-      found = found_in(&paired_siblings(handler.start, &parents));
+      found = found_in(&paired_siblings(handler.start, &parents), false);
       found.retain(|&(sibling, _)| {
          ix.func(sibling)
             .is_ok_and(|func| delete_ids(ix, &func).takes_message())
       });
+   }
+   if found.is_empty() {
+      // macOS x86-64 2.0.101557's sibling calls only two of the shared
+      // callees, so only one delete beside a sibling taking the message counts.
+      found = found_in(&wider_siblings(handler.start, &parents, &siblings, 2), true);
+      lone_deletes(ix, &mut found);
    }
    let (sibling, deletes) = match found.as_slice() {
       [(sibling, deletes)] => (*sibling, deletes),
@@ -1525,12 +1539,35 @@ fn copies(ix: &Index<'_>, delete: &Func<'_>) -> Found<Vec<usize>> {
    Ok(deletes)
 }
 
-/// Callers of at least 3 of the handler's shared callees, past `siblings`.
+/// Keeps the siblings taking the message with one delete beside them, past
+/// the pairs that each find the other as their delete, as two of the store's
+/// other siblings do. The store's delete is no sibling of its own.
+fn lone_deletes(ix: &Index<'_>, found: &mut Vec<(usize, Vec<usize>)>) {
+   found.retain(|(sibling, deletes)| {
+      deletes.len() == 1
+         && ix
+            .func(*sibling)
+            .is_ok_and(|func| delete_ids(ix, &func).takes_message())
+   });
+   let mutual = found
+      .iter()
+      .filter(|(sibling, deletes)| {
+         found
+            .iter()
+            .any(|(other, back)| deletes.contains(other) && back.contains(sibling))
+      })
+      .map(|&(sibling, _)| sibling)
+      .collect::<Vec<_>>();
+   found.retain(|(sibling, _)| !mutual.contains(sibling));
+}
+
+/// Callers of at least `least` of the handler's shared callees, past `siblings`.
 /// Newer builds call the once-unique callee from elsewhere too.
 fn wider_siblings(
    handler: usize,
    parents: &HashMap<usize, Funcs<'_>>,
    siblings: &[usize],
+   least: usize,
 ) -> Vec<usize> {
    let mut counts = HashMap::<usize, usize>::new();
    for func in parents.values().flat_map(Funcs::iter) {
@@ -1540,7 +1577,7 @@ fn wider_siblings(
    }
    let mut wider = counts
       .into_iter()
-      .filter(|&(start, count)| count >= 3 && !siblings.contains(&start))
+      .filter(|&(start, count)| count >= least && !siblings.contains(&start))
       .map(|(start, _)| start)
       .collect::<Vec<_>>();
    wider.sort_unstable();
