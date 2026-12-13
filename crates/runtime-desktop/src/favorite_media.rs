@@ -256,7 +256,15 @@ fn install_video(image: &Image<'static>, found: &FavoriteMedia) {
 
 fn install_poster(image: &Image<'static>, found: &FavoriteMedia) {
    let Some(poster) = &found.poster else {
-      log::warn!("favorite poster: not located on this build, posters get no star");
+      let shared = found
+         .video
+         .as_ref()
+         .is_some_and(|video| matches!(video.context, VideoContext::Shared(_)));
+      if shared {
+         log::info!("favorite poster: the video context is shared, posters get no star");
+      } else {
+         log::warn!("favorite poster: not located on this build, posters get no star");
+      }
       return;
    };
    // SAFETY: the locator checked this call returns the cover it takes first,
