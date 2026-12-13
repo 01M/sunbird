@@ -83,6 +83,8 @@ pub mod pending;
 #[cfg(desktop_locators)]
 pub mod profile_roles;
 #[cfg(desktop_locators)]
+pub mod profiles;
+#[cfg(desktop_locators)]
 pub mod rail;
 #[cfg(desktop_locators)]
 pub mod reactions;
@@ -569,6 +571,18 @@ pub const fn elements_target(isa: Isa, format: phoenix_hook::image::Format) -> b
          | (Isa::X86_64 { win64: false }, Format::Elf)
          | (Isa::X86_64 { win64: true }, Format::Pe)
    )
+}
+
+/// `found` as text on the x86-64 Windows and Linux builds whose profile names
+/// and friend rows are hooked, and a note elsewhere.
+#[cfg(desktop_locators)]
+fn on_profiles_target(ix: &Index<'_>, found: impl FnOnce() -> Found<String>) -> Found<String> {
+   use phoenix_hook::image::Format;
+   match (ix.isa, ix.image.format) {
+      (Isa::X86_64 { .. }, Format::Pe | Format::Elf) => found(),
+      (Isa::Aarch64, _) => Ok("not located on arm64".to_owned()),
+      _ => Ok("not used on this platform".to_owned()),
+   }
 }
 
 /// `found` as text where element rules run, and a note elsewhere.
@@ -1162,6 +1176,29 @@ pub const LOCATORS: &[Locator] = &[
       name:     "dm row",
       families: DESKTOP,
       run:      |ix| rows::dm_row(ix).map(|row| format!("{row:x?}")),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "profile name",
+      families: DESKTOP,
+      run:      |ix| {
+         on_profiles_target(ix, || {
+            let layout = gpui_layout::gpui_layouts(ix, &gpui::gpui(ix)?)?;
+            let text = header::node_text(ix, &header::message_header(ix)?)?;
+            profiles::profile_name(ix, &layout, &text).map(|found| format!("{found:x?}"))
+         })
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "friend row",
+      families: DESKTOP,
+      run:      |ix| {
+         on_profiles_target(ix, || {
+            let layout = gpui_layout::gpui_layouts(ix, &gpui::gpui(ix)?)?;
+            profiles::friend_row(ix, &rows::dm_row(ix)?, &layout).map(|found| format!("{found:x?}"))
+         })
+      },
    },
    #[cfg(desktop_locators)]
    Locator {

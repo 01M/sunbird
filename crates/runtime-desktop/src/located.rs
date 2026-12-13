@@ -125,6 +125,11 @@ use phoenix_sigs::{
          self,
          Modal,
       },
+      profiles::{
+         self,
+         FriendRow,
+         ProfileName,
+      },
       rail::{
          self,
          List,
@@ -301,6 +306,14 @@ pub static TARGET_MENUS: Locator<TargetMenus> = Locator::new("menu::target_menus
    menu::target_menus(ix, item)
 });
 pub static DM_ROW: Locator<DmRow> = Locator::new("rows::dm_row", |ix| rows::dm_row(ix));
+#[cfg(x86_desktop)]
+pub static PROFILE_NAME: Locator<ProfileName> = Locator::new("profiles::profile_name", |ix| {
+   profiles::profile_name(ix, &GPUI_LAYOUTS.get(ix)?, &HEADER_TEXT.get(ix)?)
+});
+#[cfg(x86_desktop)]
+pub static FRIEND_ROW: Locator<FriendRow> = Locator::new("profiles::friend_row", |ix| {
+   profiles::friend_row(ix, &DM_ROW.get(ix)?, &GPUI_LAYOUTS.get(ix)?)
+});
 #[cfg(target_os = "linux")]
 pub static PRIMARY_DISPLAY: Locator<locate::LinuxPrimaryDisplay> =
    Locator::new("locate::linux_primary_display", |ix| {
@@ -492,6 +505,7 @@ pub static DM_LIST: Locator<locate::dm_list::DmList> =
 /// them saved. Run serially they took most of a 3.3 s cold start on Linux.
 /// The ones reading only the image follow the access gate, which builds the
 /// index, so they run while it builds.
+#[expect(clippy::too_many_lines, reason = "one line per prefetched locator")]
 pub fn prefetch(ix: &LazyIndex<'_>) {
    let locators: &[&dyn Prefetch] = &[
       &ACCESS_GATE,
@@ -512,6 +526,10 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &MESSAGE_CONTEXT_MENU,
       &TARGET_MENUS,
       &DM_ROW,
+      #[cfg(x86_desktop)]
+      &PROFILE_NAME,
+      #[cfg(x86_desktop)]
+      &FRIEND_ROW,
       &MODAL,
       #[cfg(target_os = "linux")]
       &PRIMARY_DISPLAY,

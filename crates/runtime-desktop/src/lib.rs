@@ -80,6 +80,8 @@ mod observers;
 mod onboarding;
 mod os;
 mod pending_delete;
+#[cfg(x86_desktop)]
+mod profiles;
 mod reactions;
 #[cfg(any(x86_desktop, target_os = "macos"))]
 mod read_state;
@@ -565,6 +567,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("accessories", || accessories::install(&image, &ix));
    feature("profile_roles", || roles::install(&ix));
    feature("members", || members::install(&image, &ix));
+   #[cfg(x86_desktop)]
+   feature("profiles", || profiles::install(&image, &ix));
    feature("channels", || channels::install(&image, &ix));
    if let Some(header) = header {
       feature("headers", || headers::install(&image, header));

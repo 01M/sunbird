@@ -34,6 +34,8 @@ pub enum Target {
    Messages,
    Members,
    Dms,
+   /// Profile popouts and the friends widget, which draw member decorations.
+   Profiles,
    Channels,
    ServerRail,
    ServerTooltip(u64),
