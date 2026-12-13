@@ -39,6 +39,17 @@ use crate::{
    only,
 };
 
+/// What the builder's animated format calls take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AnimatedTest {
+   /// `(url, len, proxy, proxy_len, flagged) -> bool`, testing the first
+   /// non-empty URL.
+   Pick,
+   /// `(url, len, ext, ext_len) -> bool` with `gif`, after the caller picks
+   /// the URL, and the caller ORs in the animated flag (101557).
+   Extension,
+}
+
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FavoriteMedia {
    pub build:               usize,
@@ -49,6 +60,7 @@ pub struct FavoriteMedia {
    /// The embed media helper's call to the same animated format test, which
    /// decides for linked images.
    pub embed_animated_call: usize,
+   pub animated_test:       AnimatedTest,
    pub render:              usize,
    pub clickable:           usize,
    pub animation:           usize,
@@ -297,10 +309,12 @@ pub fn favorite_media(ix: &Index<'_>) -> Found<FavoriteMedia> {
       gif,
    } = media_layout(ix)?;
 
-   let (build, attachment, test) = media_builder(ix, &gif)?;
+   let (build, attachment, animated_test) = media_builder(ix, &gif)?;
    let string_from_slice = string_constructor(ix, attachment)?;
-   let animated_call = animated_check(build, test)?;
-   let embed_animated_call = embed_animated_check(ix, build, test)?;
+   let (animated_call, embed_animated_call) = match animated_test {
+      Ok(test) => (animated_check(build, test)?, embed_animated_check(ix, build, test)?),
+      Err(()) => extension_checks(ix, abi, build)?,
+   };
    let (accessory, gif_format, animated) = accessory_selector(ix, abi)?;
    let video = video_star(ix, abi, accessory, animated).ok();
    let render = attachment_renderer(ix, animation)?;
@@ -324,6 +338,10 @@ pub fn favorite_media(ix: &Index<'_>) -> Found<FavoriteMedia> {
       gif_format,
       animated_call,
       embed_animated_call,
+      animated_test: match animated_test {
+         Ok(_) => AnimatedTest::Pick,
+         Err(()) => AnimatedTest::Extension,
+      },
       render,
       clickable,
       animation,
@@ -870,8 +888,12 @@ fn loads_prefix(ix: &Index<'_>, func: &Func<'_>, prefix: &[u8]) -> bool {
 /// into one literal, Linux keeps them apart), while 2498 checks only `gif`, in
 /// one `(url, animated)` helper the favorite builder calls and the test jumps
 /// to after picking the URL. The favorite builder clears its `video` flag. The
-/// builder calls both and names `.gif`.
-fn media_builder<'a>(ix: &'a Index<'a>, gif: &GifLayout) -> Found<(Func<'a>, Func<'a>, usize)> {
+/// builder calls both and names `.gif`. 101557 inlines the test into the
+/// builder, which passes `gif` to an extension helper instead (`Err(())`).
+fn media_builder<'a>(
+   ix: &'a Index<'a>,
+   gif: &GifLayout,
+) -> Found<(Func<'a>, Func<'a>, Result<usize, ()>)> {
    let checks = ix
       .literal(b"gif")
       .filter(|func| loads_prefix(ix, func, b"gif"));
@@ -903,18 +925,73 @@ fn media_builder<'a>(ix: &'a Index<'a>, gif: &GifLayout) -> Found<(Func<'a>, Fun
       })
       .map(|func| func.start)
       .collect::<Vec<_>>();
-   let build = attachment
-      .callers()
-      .filter(|func| {
-         loads_prefix(ix, func, b".gif") && func.calls().iter().any(|c| tests.contains(c))
-      })
-      .one("media list builder")?;
+   let builders = || {
+      attachment
+         .callers()
+         .filter(|func| loads_prefix(ix, func, b".gif"))
+   };
+   let Ok(build) = builders()
+      .filter(|func| func.calls().iter().any(|c| tests.contains(c)))
+      .one("media list builder")
+   else {
+      let abi = Abi::of(ix.isa)?;
+      let build = builders()
+         .filter(|func| !extension_calls(ix, abi, func.start).is_empty())
+         .one("media list builder")?;
+      return Ok((build, attachment, Err(())));
+   };
    let calls = build.calls();
    let test = tests
       .into_iter()
       .filter(|test| calls.contains(test))
       .collect();
-   Ok((build, attachment, only(test, "animated format check")?))
+   Ok((build, attachment, Ok(only(test, "animated format check")?)))
+}
+
+/// The sites in `func` that call a helper with `("gif", 3)` as its third
+/// and fourth arguments, the extension a URL is tested for.
+fn extension_calls(ix: &Index<'_>, abi: Abi, func: usize) -> Vec<usize> {
+   let Some(body) = Body::at(ix, abi, func) else {
+      return Vec::new();
+   };
+   body
+      .flow(ix)
+      .calls
+      .iter()
+      .filter(|call| {
+         let gif = match call.int(2) {
+            Some(Val::Addr(at)) => usize::try_from(at)
+               .ok()
+               .and_then(|at| ix.image.read(at, 3))
+               .is_some_and(|text| text == b"gif"),
+            _ => false,
+         };
+         gif && call.int(3) == Some(Val::Imm(3))
+      })
+      .filter_map(|call| usize::try_from(body.code[call.index].ip()).ok())
+      .collect()
+}
+
+/// The builder's one `gif` extension test for an attachment, and the one in
+/// the embed media helper, which only the builder calls. The item push and
+/// attachment favorite helpers test too and have other callers.
+fn extension_checks(ix: &Index<'_>, abi: Abi, build: Func<'_>) -> Found<(usize, usize)> {
+   let site = only(extension_calls(ix, abi, build.start), "builder gif extension tests")?;
+   let mut callees = build.calls();
+   callees.sort_unstable();
+   callees.dedup();
+   let embed = callees
+      .into_iter()
+      .filter(|&callee| {
+         callee != build.start
+            && ix
+               .call_sites(callee)
+               .into_iter()
+               .all(|site| ix.function(site).is_some_and(|func| func.start == build.start))
+      })
+      .flat_map(|callee| extension_calls(ix, abi, callee))
+      .collect();
+   Ok((site, only(embed, "embed gif extension tests")?))
 }
 
 /// Whether `func` stores a cleared `video` flag beside a `GifFavorite`'s width

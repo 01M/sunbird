@@ -34,6 +34,7 @@ use std::{
 
 use phoenix_hook::image::Image;
 use phoenix_sigs::locate::favorite_media::{
+   AnimatedTest,
    FavoriteMedia,
    GIF_CAP,
    GifLayout,
@@ -57,6 +58,7 @@ type StringFn = unsafe extern "C" fn(*mut u8, *const u8, usize) -> *mut u8;
 type AccessoryFn =
    unsafe extern "C" fn(*mut u8, usize, *const u8, usize, u8, u8, u8, usize) -> *mut u8;
 type AnimatedFn = unsafe extern "C" fn(*const u8, usize, *const u8, usize, u8) -> bool;
+type ExtensionFn = unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> bool;
 type RenderFn = unsafe extern "C" fn(
    usize,
    usize,
@@ -100,6 +102,7 @@ type ProviderFn = unsafe extern "Rust" fn(usize) -> (*const u8, *const usize);
 static ORIGINAL: OnceLock<BuildFn> = OnceLock::new();
 static ACCESSORY: OnceLock<AccessoryFn> = OnceLock::new();
 static ANIMATED: OnceLock<AnimatedFn> = OnceLock::new();
+static EXTENSION: OnceLock<ExtensionFn> = OnceLock::new();
 static RENDER: OnceLock<RenderFn> = OnceLock::new();
 static CLICK: OnceLock<ClickFn> = OnceLock::new();
 static VIDEO_RENDER: OnceLock<VideoRenderFn> = OnceLock::new();
@@ -195,16 +198,29 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
    // and the embed helper's call to the same test, which decides for linked
    // images.
    for site in [found.animated_call, found.embed_animated_call] {
-      // SAFETY: the test takes two borrowed strs and a flag.
-      if let Some(orig) = unsafe {
-         crate::hook_call(
-            image,
-            site,
-            animated as *const () as usize,
-            "favorite media animated",
-         )
-      } {
-         let _ = ANIMATED.set(orig);
+      match found.animated_test {
+         // SAFETY: the test takes two borrowed strs and a flag.
+         AnimatedTest::Pick => unsafe {
+            if let Some(orig) = crate::hook_call(
+               image,
+               site,
+               animated as *const () as usize,
+               "favorite media animated",
+            ) {
+               let _ = ANIMATED.set(orig);
+            }
+         },
+         // SAFETY: the test takes the URL and the `gif` extension as strs.
+         AnimatedTest::Extension => unsafe {
+            if let Some(orig) = crate::hook_call(
+               image,
+               site,
+               animated_extension as *const () as usize,
+               "favorite media animated",
+            ) {
+               let _ = EXTENSION.set(orig);
+            }
+         },
       }
    }
    // SAFETY: the native accessory selector's arguments for this build's
@@ -450,6 +466,22 @@ extern "C" fn animated(
    }
    // SAFETY: the builder passes a live, initialized URL slice.
    still_image(unsafe { std::slice::from_raw_parts(url, len) })
+}
+
+/// [`animated`] for builds whose caller picks the URL and passes `gif`.
+extern "C" fn animated_extension(
+   url: *const u8,
+   url_len: usize,
+   ext: *const u8,
+   ext_len: usize,
+) -> bool {
+   // SAFETY: forwards the builder's arguments unchanged.
+   let original = unsafe { EXTENSION.wait()(url, url_len, ext, ext_len) };
+   if original || !ENABLED.load(Ordering::Acquire) || url.is_null() || url_len > 64 * 1024 {
+      return original;
+   }
+   // SAFETY: the builder passes a live, initialized URL slice.
+   still_image(unsafe { std::slice::from_raw_parts(url, url_len) })
 }
 
 fn still_image(url: &[u8]) -> bool {
