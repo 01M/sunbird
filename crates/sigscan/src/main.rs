@@ -818,7 +818,12 @@ fn check(
             });
             if macho {
                checks.report("pages under frame", || {
-                  locate::macos::pages_under_frame(ix).map(at)
+                  locate::macos::pages_under_frame(ix).map(|found| {
+                     match found {
+                        locate::macos::PagesGate::Func(func) => at(func),
+                        loads @ locate::macos::PagesGate::Loads(_) => format!("{loads:x?}"),
+                     }
+                  })
                });
                checks.report("relaunch", || {
                   locate::macos::relaunch(ix).map(|found| format!("{found:x?}"))

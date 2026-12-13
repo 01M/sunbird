@@ -734,18 +734,30 @@ fn close_enforced(image: &Image<'static>, ix: &located::LazyIndex<'_>) {
 /// `LIBDISCORD_MAC_PAGES_OVER_FRAME`).
 #[cfg(target_os = "macos")]
 fn keep_pages_over_frame(image: &Image<'static>, ix: &located::LazyIndex<'_>) {
-   let func = match located::get("macos::pages_under_frame", || {
+   use phoenix_sigs::locate::macos::PagesGate;
+
+   let gate = match located::get("macos::pages_under_frame", || {
       phoenix_sigs::locate::macos::pages_under_frame(ix)
    }) {
-      Ok(func) => func,
+      Ok(gate) => gate,
       Err(err) => {
          log::warn!("webview pages_under_frame: {err}, leaving it");
          return;
       },
    };
-   // SAFETY: Discord's own code, written from the constructor before it runs.
-   match unsafe { image.write_code(func, &phoenix_sigs::locate::RETURN_FALSE) } {
-      Ok(()) => log::info!("webview: pages_under_frame disabled @ {func:#x}"),
+   let written = match &gate {
+      // SAFETY: Discord's own code, written from the constructor before it runs.
+      PagesGate::Func(func) => unsafe {
+         image.write_code(*func, &phoenix_sigs::locate::RETURN_FALSE)
+      },
+      PagesGate::Loads(loads) => loads.iter().try_for_each(|load| {
+         let zero = (0x5280_0000_u32 | u32::from(load.reg)).to_le_bytes();
+         // SAFETY: as above, `mov w{reg}, #0` in place of the gate byte's `ldrb`.
+         unsafe { image.write_code(load.at, &zero) }
+      }),
+   };
+   match written {
+      Ok(()) => log::info!("webview: pages_under_frame disabled @ {gate:x?}"),
       Err(err) => log::error!("webview pages_under_frame: {err}"),
    }
 }
