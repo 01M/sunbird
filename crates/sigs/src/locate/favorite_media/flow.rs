@@ -255,9 +255,13 @@ pub fn callee(ix: &Index<'_>, insn: &Instruction) -> Option<usize> {
    ix.image.is_code(target).then_some(target)
 }
 
-/// Whether the code at `at` is `jmp rax`, Windows' CFG dispatch.
-fn dispatches_rax(ix: &Index<'_>, at: usize) -> bool {
-   ix.image.read(at, 2) == Some(&[0xFF, 0xE0][..])
+/// Whether `insn` calls through Windows' CFG dispatch slot.
+fn dispatches_rax(ix: &Index<'_>, insn: &Instruction) -> bool {
+   insn.is_ip_rel_memory_operand()
+      && ix
+         .image
+         .guard_dispatch
+         .is_some_and(|slot| slot as u64 == insn.ip_rel_memory_address())
 }
 
 pub fn decode(ix: &Index<'_>, func: Func<'_>) -> Option<Vec<Instruction>> {
@@ -399,7 +403,7 @@ impl Body {
             };
             let target = callee(ix, insn);
             let via = match insn.flow_control() {
-               FlowControl::IndirectCall if target.is_some_and(|at| dispatches_rax(ix, at)) => {
+               FlowControl::IndirectCall if dispatches_rax(ix, insn) => {
                   state.regs.get(&Register::RAX).copied()
                },
                FlowControl::IndirectCall if target.is_none() => read(&state, 0),

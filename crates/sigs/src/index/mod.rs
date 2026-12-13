@@ -1247,6 +1247,7 @@ pub(crate) mod test_image {
          eh_frame_hdr: None,
          arm_exidx: None,
          pdata: None,
+         guard_dispatch: None,
          pointer_width: 8,
          function_starts: None,
          data_hits: phoenix_hook::image::DataHits::default(),
