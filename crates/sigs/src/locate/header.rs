@@ -811,7 +811,16 @@ fn reads(ix: &Index<'_>, step: &Step) -> u32 {
       } => bit(base) | bit(first) | bit(second),
       Op::LoadIndexed { base, index, .. } => bit(base) | bit(index),
       Op::Cmp { reg, .. } => bit(reg),
-      Op::Call(_) | Op::Jump(_) | Op::Branch(_) | Op::Addr { .. } | Op::Imm { .. } | Op::Ret => 0,
+      Op::Call(_) | Op::Jump(_) | Op::Branch(_) | Op::Addr { .. } | Op::Imm { .. }
+      | Op::SetCond { .. } | Op::Ret => 0,
+      Op::Select { if_true, if_false, .. } => bit(if_true) | bit(if_false),
+      Op::Test { lhs, rhs, .. } | Op::Logic { lhs, src: rhs, .. } => {
+         match rhs {
+            Value::Reg(reg) => bit(lhs) | bit(reg),
+            Value::Imm(_) => bit(lhs),
+         }
+      },
+      Op::LogicMem { dst, base, .. } => bit(dst) | bit(base),
       Op::Global { .. } | Op::VecGlobal { .. } | Op::Other => u32::MAX,
    }
 }
