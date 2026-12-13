@@ -158,7 +158,7 @@ fn is_child_node(ix: &Index<'_>, func: usize) -> bool {
    let Ok(func) = ix.func(func) else {
       return false;
    };
-   let steps = func.head(HEAD);
+   let steps = func.leaf_steps().into_iter().take(HEAD).collect::<Vec<_>>();
    let regs = regs_of(ix, &steps);
    let stack = |at: usize, base: Reg| {
       match regs[at][usize::from(base)] {
@@ -437,7 +437,7 @@ fn node_svg(ix: &Index<'_>, child_node: usize) -> Found<NodeSvg> {
    let mut pushes = ix
       .call_sites(new)
       .into_iter()
-      .filter_map(|site| leaf_push(ix, &ix.function(site)?.flat_steps(), site, new))
+      .filter_map(|site| leaf_push(ix, &ix.function(site)?.leaf_steps(), site, new))
       .collect::<Vec<_>>();
    pushes.sort_unstable();
    pushes.dedup();
@@ -961,6 +961,7 @@ fn pick_push(pushes: &[(usize, usize, bool)], kindless: bool) -> Found<usize> {
 /// with `text_color`.
 pub fn node_text(ix: &Index<'_>, header: &MessageHeader) -> Found<NodeText> {
    const HEAD: usize = 24;
+   const CHILD_HEAD: usize = 40;
    let isa = ix.isa;
    let (Some(node), Some(text_arg), Some(kind_arg)) = (isa.arg(0), isa.arg(1), isa.arg(2)) else {
       return Err("no argument registers".to_owned());
@@ -968,14 +969,17 @@ pub fn node_text(ix: &Index<'_>, header: &MessageHeader) -> Found<NodeText> {
    let child_node = ix.func(header.child_node)?;
    // arm64 builds pass the kind from an outlined stub both pushes share.
    let head = |func: &Func<'_>| {
-      let mut steps = func.flat_steps();
+      let mut steps = func.leaf_steps();
       steps.truncate(HEAD);
       steps
    };
-   let push_child = child_push(ix, &head(&child_node))?;
+   // macOS x86-64 101557 copies the child twice before pushing it.
+   let mut child_head = child_node.leaf_steps();
+   child_head.truncate(CHILD_HEAD);
+   let push_child = child_push(ix, &child_head)?;
    let kind_of = |steps: &[Step]| passed_kind(ix, steps, push_child.start, kind_arg);
    // From build 101557 the push is no longer generic over the node kind.
-   let child_kind = kind_of(&head(&child_node));
+   let child_kind = kind_of(&child_head);
    // (push, its size, whether it passes child_node's own kind rather than a
    // copy)
    let pushes = push_child

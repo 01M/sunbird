@@ -16,6 +16,7 @@ use crate::{
       Reg,
       Step,
       Value,
+      flow,
    },
 };
 #[cfg(desktop_locators)] use crate::locate::vec_push::VecPush;
@@ -24,7 +25,6 @@ use crate::{
    index::{
       Func,
       flow::{
-         self,
          Regs,
          Val,
       },
@@ -83,11 +83,13 @@ const HEAD: usize = 40;
 /// ```
 ///
 /// arm64 copies through an outlined stub that loads the length before its
-/// `b memcpy`. Every copy must agree.
+/// `b memcpy`. Tags 0 and 1 share this shape, and only tag 1's builders take
+/// no arguments past `self`, as Sunbird's do. Every copy of the layout whose
+/// builders never read one must agree.
 pub fn submenu(ix: &Index<'_>) -> Found<SubmenuLayout> {
    let sp = ix.isa.sp();
    let len = ix.isa.arg(2).ok_or("ISA has no arg2 register")?;
-   let mut found = ix
+   let shapes = ix
       .heads(HEAD, |head| shape(head, sp, |_| Some(0)).is_some())
       .iter()
       .filter_map(|func| {
@@ -102,6 +104,20 @@ pub fn submenu(ix: &Index<'_>) -> Found<SubmenuLayout> {
          })
       })
       .collect::<Vec<_>>();
+   let builders = shapes
+      .into_iter()
+      .filter_map(|(layout, vtable)| Some((layout, takes_context(ix, vtable)?)))
+      .collect::<Vec<_>>();
+   let contextual = builders
+      .iter()
+      .filter(|(_, context)| *context)
+      .map(|(layout, _)| *layout)
+      .collect::<Vec<_>>();
+   let mut found = builders
+      .into_iter()
+      .map(|(layout, _)| layout)
+      .filter(|layout| !contextual.contains(layout))
+      .collect::<Vec<_>>();
    found.sort_unstable();
    found.dedup();
    match found.as_slice() {
@@ -115,12 +131,32 @@ pub fn submenu(ix: &Index<'_>) -> Found<SubmenuLayout> {
    }
 }
 
+/// `Fn::call` in an `Rc<dyn Fn>` vtable.
+const CALL: usize = 0x28;
+
+/// Whether the builder whose vtable is `vtable` reads through an argument past
+/// `self` (Discord's `Fn(&mut Window, &mut App)` builders), `None` when it is
+/// no closure vtable.
+fn takes_context(ix: &Index<'_>, vtable: usize) -> Option<bool> {
+   let size = ix.image.read_usize(vtable + 8)?;
+   let align = ix.image.read_usize(vtable + 16)?;
+   let call = ix.image.read_usize(vtable + CALL)?;
+   if size > 0x400 || !align.is_power_of_two() || align > 16 || !ix.image.is_code(call) {
+      return None;
+   }
+   let steps = ix.func(call).ok()?.flat_steps();
+   let this = usize::from(ix.isa.arg(0) == Some(ix.isa.sret()));
+   Some((this + 1..=this + 2).any(|index| {
+      ix.isa.arg(index).is_some_and(|reg| flow::dereferenced(ix.isa, &steps, reg).is_some())
+   }))
+}
+
 /// What a store wrote, with constants loaded into a register first (arm64
 /// stores them from one) followed through.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Word {
    Imm(u64),
-   Addr,
+   Addr(usize),
    Other,
 }
 
@@ -196,9 +232,9 @@ fn trace(head: &[Step]) -> (Vec<Stored>, Vec<Field>) {
                *slot = Word::Imm(value);
             }
          },
-         Op::Addr { reg, .. } => {
+         Op::Addr { reg, target } => {
             if let Some(slot) = regs.get_mut(usize::from(reg)) {
-               *slot = Word::Addr;
+               *slot = Word::Addr(target);
             }
          },
          Op::Offset { base, offset, .. } => fields.push((index, base, offset)),
@@ -208,8 +244,13 @@ fn trace(head: &[Step]) -> (Vec<Stored>, Vec<Field>) {
    (stores, fields)
 }
 
-/// `copied` reads the length an outlined copy stub at its address loads.
-fn shape(head: &[Step], sp: Reg, copied: impl Fn(usize) -> Option<u64>) -> Option<SubmenuLayout> {
+/// The layout and the builder's vtable. `copied` reads the length an
+/// outlined copy stub at its address loads.
+fn shape(
+   head: &[Step],
+   sp: Reg,
+   copied: impl Fn(usize) -> Option<u64>,
+) -> Option<(SubmenuLayout, usize)> {
    let (stores, fields) = trace(head);
    let small = |word| matches!(word, Word::Imm(imm) if imm < 0x10);
    let at = |base, offset| {
@@ -222,11 +263,15 @@ fn shape(head: &[Step], sp: Reg, copied: impl Fn(usize) -> Option<u64>) -> Optio
       .iter()
       .find(|store| store.offset == 0 && store.base != sp && small(store.word))?;
    let base = tag.base;
-   let builder = stores.iter().find(|store| {
-      store.base == base
-         && store.offset > 0
-         && store.word == Word::Other
-         && at(base, store.offset + 8) == Some(Word::Addr)
+   let (builder, vtable) = stores.iter().find_map(|store| {
+      match at(base, store.offset + 8) {
+         Some(Word::Addr(vtable))
+            if store.base == base && store.offset > 0 && store.word == Word::Other =>
+         {
+            Some((store, vtable))
+         },
+         _ => None,
+      }
    })?;
    let kind = stores
       .iter()
@@ -244,17 +289,18 @@ fn shape(head: &[Step], sp: Reg, copied: impl Fn(usize) -> Option<u64>) -> Optio
    let word = |word| {
       match word {
          Word::Imm(imm) => Some(imm),
-         Word::Addr | Word::Other => None,
+         Word::Addr(_) | Word::Other => None,
       }
    };
-   Some(SubmenuLayout {
+   let layout = SubmenuLayout {
       tag:        word(tag.word)?,
       builder:    usize::try_from(builder.offset).ok()?,
       kind:       usize::try_from(kind.offset).ok()?,
       kind_value: word(kind.word)?,
       props:      usize::try_from(props).ok()?,
       props_size: usize::try_from(size?).ok()?,
-   })
+   };
+   Some((layout, vtable))
 }
 
 /// `MenuItem` and its `Action` variant.
@@ -1491,8 +1537,12 @@ impl std::fmt::Display for MarkRead {
    }
 }
 
-/// Where builds name the menu's actions, the one caller of the function
-/// matching an action against both `mark-guild-read` and `mute-guild-for-`.
+/// The server list menu's Mark As Read handler.
+///
+/// Where builds name the menu's actions, it is the one caller of the function
+/// in `guild_menu.rs` matching an action against both `mark-guild-read` and
+/// `mute-guild-for-`. From 2.0.101557 it compares `mark-guild-read` as two
+/// overlapping immediate words, so its last eight bytes are what is found.
 ///
 /// Before that, the server list menu builder (one of those loading "Hide
 /// Muted Channels") boxes the server id beside the handler's `Fn` vtable in
@@ -1503,9 +1553,19 @@ pub fn mark_read(ix: &Index<'_>) -> Found<MarkRead> {
    const ID: &[u8] = b"MARK_AS_READ";
    /// Calls past the row's constructor the boxing may sit behind.
    const AFTER: usize = 4;
+   /// The last word of `mark-guild-read`.
+   const TAIL: u64 = u64::from_le_bytes(*b"ild-read");
+   let named = ix.literal(b"mark-guild-read");
    let actions = ix
-      .literal(b"mark-guild-read")
-      .and(&ix.literal(b"mute-guild-for-"));
+      .literal(b"mute-guild-for-")
+      .and(&ix.source("channel-list-view/src/guild_menu.rs"))
+      .filter(|func| {
+         named.iter().any(|them| them.start == func.start)
+            || func
+               .flat_steps()
+               .iter()
+               .any(|step| matches!(step.op, Op::Imm { value, .. } if value == TAIL))
+      });
    if actions.iter().next().is_some() {
       let dispatch = actions.one("the server menu's action dispatcher")?;
       let handler = dispatch.callers().one("the server menu's action handler")?;

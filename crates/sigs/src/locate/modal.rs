@@ -916,7 +916,7 @@ fn boxed_listener(
 /// `on_next_frame_notify` (which boxes a 12-byte closure) reached from the
 /// `modal-layer-scrim` calls.
 pub fn animation_frame(ix: &Index<'_>) -> Found<usize> {
-   const ROOT_STEPS: usize = 28;
+   const ROOT_STEPS: usize = 56;
    const DEPTH: usize = 4;
    const VISITS: usize = 96;
    let scrim = one("modal-layer-scrim", &ix.text(b"modal-layer-scrim"))?;

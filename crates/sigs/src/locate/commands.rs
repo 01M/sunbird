@@ -454,7 +454,7 @@ fn id_field(ix: &Index<'_>, matcher: Callee, command_size: usize) -> Found<usize
                   _ => None,
                }
             })
-            .filter(|&field| field > width && field < size)
+            .filter(|&field| field >= width && field < size)
             .min();
          if let Some(field) = loaded {
             found.push(field - width);
@@ -708,10 +708,10 @@ const PICKERS: u64 = 10;
 /// ```
 pub fn builtin_run(ix: &Index<'_>, code: &BuiltinCode) -> Found<BuiltinRun> {
    let matcher = code.matcher.func;
+   // From 2.0.101557 the matcher's caller sits behind one more call.
    let looks_up = |resolver: &Func<'_>| {
-      resolver.calls().iter().any(|&callee| {
-         ix.function(callee)
-            .is_some_and(|callee| callee.calls().contains(&matcher))
+      reaches(ix, resolver.start, usize::MAX, 3, |func| {
+         func.calls().contains(&matcher)
       })
    };
    let [first, second] = OPTION_NAMES.map(|name| ix.literal(name));
@@ -927,6 +927,7 @@ pub fn builtin_lookup(
 ) -> Found<BuiltinLookup> {
    const LEAST_ENTRIES: usize = 3;
    const MOST_SIZE: usize = 2048;
+   const GETTER: usize = 0x20;
    let resolver = ix
       .func(run.execute.func)?
       .callers()
@@ -943,10 +944,17 @@ pub fn builtin_lookup(
       });
       dedup(loaded.collect()).len()
    };
+   // From 2.0.101557 the lookup reads the command's kind through a getter.
+   let getter = |at: usize| {
+      ix.function(at)
+         .is_some_and(|func| func.size() <= GETTER && func.calls().is_empty())
+   };
    let name = ix
       .funcs(resolver.calls())
       .filter(|func| {
-         func.size() <= MOST_SIZE && func.calls().is_empty() && entries(func) >= LEAST_ENTRIES
+         func.size() <= MOST_SIZE
+            && func.calls().into_iter().all(getter)
+            && entries(func) >= LEAST_ENTRIES
       })
       .one("built-in command name lookup")?;
    at_most(ix, name.start, 1, "name lookup")?;
@@ -1132,6 +1140,12 @@ pub fn builtin_sections(
          query.start != code.matcher.func && query.start != browse.start && loads_key(query)
       })
       .filter(|func| constants(ix, func).contains(&(item_size as u64)))
+      // 2.0.101557 also counts the commands in a function that matches the draft.
+      .filter(|func| {
+         !reaches(ix, func.start, usize::MAX, 3, |callee| {
+            callee.calls().contains(&code.matcher.func)
+         })
+      })
       .one("built-in typed list")?;
    at_most(ix, browse.start, 7, "list")?;
    at_most(ix, typed.start, 1, "typed list")?;
@@ -1832,15 +1846,19 @@ fn choice_number(ix: &Index<'_>, choices: &BuiltinChoices) -> Found<u64> {
       }
       false
    });
+   // From 2.0.101557 two serializers reach the value, both with the same niche.
    match found[..] {
-      [(_, 1)] => Ok(CHOICE_INTEGER + 1),
-      [(func, highest)] => {
+      [] => Err("no choice value serializer".into()),
+      [(_, highest), ..] if found.iter().any(|&(_, other)| other != highest) => {
+         Err(format!("choice value serializers disagree: {found:x?}"))
+      },
+      [(_, 1), ..] => Ok(CHOICE_INTEGER + 1),
+      [(func, highest), ..] => {
          Err(format!(
             "choice values in {func:#x} have {} niche variants",
             highest + 1
          ))
       },
-      _ => Err(format!("{} choice value serializers", found.len())),
    }
 }
 
