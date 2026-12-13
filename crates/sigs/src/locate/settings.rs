@@ -3,7 +3,10 @@
 
 use std::collections::HashMap;
 
-use phoenix_hook::image::Format;
+use phoenix_hook::{
+   arm64::Insn,
+   image::Format,
+};
 
 use crate::{
    Found,
@@ -22,10 +25,12 @@ use crate::{
       },
    },
    locate::{
+      CodePatch,
       abi::{
          Abi,
          Arg,
       },
+      arm64_b,
       stack_arity,
       vec_push::{
          InlineSite,
@@ -214,6 +219,84 @@ pub fn settings_visibility(ix: &Index<'_>) -> Found<Vec<VisibilityGuard>> {
       1..=4 => Ok(found),
       count => Err(format!("settings visibility guard matched {count} times")),
    }
+}
+
+/// `is_page_visible` compiled as a tree of compares, as arm64 2.0.101557
+/// builds it, and the branches that make its last gated page always visible.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct VisibilityTree {
+   pub page:    u8,
+   pub patches: Vec<CodePatch>,
+}
+
+/// [`VisibilityTree`] where [`settings_visibility`] finds no range guard.
+///
+/// The function compares the page with each gated page and returns a flag
+/// for those, else `true` from a `mov w, #1` block. The last gated page is
+/// the highest compared, and each `cmp page, #last; b.ne visible` becomes a
+/// `b visible`, so it no longer reaches its flag.
+pub fn settings_visibility_tree(ix: &Index<'_>) -> Found<VisibilityTree> {
+   const OPENS: usize = 8;
+   const MOST: usize = 0x200;
+   const PAGES: std::ops::RangeInclusive<u64> = 9..=40;
+   const GATED: usize = 6;
+   let compares = |steps: &[Step]| {
+      steps
+         .iter()
+         .filter_map(|step| {
+            match step.op {
+               Op::Cmp { value, .. } if PAGES.contains(&value) => Some(value),
+               _ => None,
+            }
+         })
+         .collect::<Vec<_>>()
+   };
+   let trees = ix
+      .heads(OPENS, |head| !compares(head).is_empty())
+      .into_iter()
+      .filter(|func| func.size() <= MOST && func.calls().is_empty())
+      .filter_map(|func| {
+         let steps = func.steps();
+         let mut pages = compares(&steps);
+         pages.sort_unstable();
+         pages.dedup();
+         let &last = pages.last().filter(|_| pages.len() >= GATED)?;
+         // The visible block sets the result to 1 and joins the return.
+         let visible = |target: usize| {
+            steps.iter().position(|step| step.at == target).is_some_and(|at| {
+               matches!(steps[at].op, Op::Imm { value: 1, .. })
+                  && matches!(steps.get(at + 1).map(|step| step.op), Some(Op::Jump(_)))
+            })
+         };
+         let sites = steps
+            .windows(2)
+            .filter(|pair| matches!(pair[0].op, Op::Cmp { value, .. } if value == last))
+            .filter_map(|pair| {
+               match (pair[1].op, pair[1].native) {
+                  (Op::Branch(target), Native::Arm64(Insn::BCond { cond: 1, .. }))
+                     if visible(target) =>
+                  {
+                     Some((pair[1].at, target))
+                  },
+                  _ => None,
+               }
+            })
+            .collect::<Vec<_>>();
+         let page = u8::try_from(last).ok()?;
+         (!sites.is_empty()).then_some((page, sites))
+      })
+      .collect::<Vec<_>>();
+   let [(page, sites)] = &trees[..] else {
+      return Err(format!("settings visibility tree matched {} times", trees.len()));
+   };
+   let patches = sites
+      .iter()
+      .map(|&(site, target)| CodePatch::at(ix, site, &arm64_b(site, target)?.to_le_bytes()))
+      .collect::<Found<Vec<_>>>()?;
+   Ok(VisibilityTree {
+      page: *page,
+      patches,
+   })
 }
 
 /// `(dst, imm)` for `dst = src - imm` in 32 bits: `lea r32, [r - imm]` or

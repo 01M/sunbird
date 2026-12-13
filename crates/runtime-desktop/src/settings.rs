@@ -382,9 +382,17 @@ fn relabel(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
 /// Shows the last gated page and records it as [`PHOENIX_PAGE`]. False when
 /// the guard is not found, since the page is unknown then.
 fn patch_page_visibility(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) -> bool {
-   let Some(guards) = found(crate::located::get("locate::settings_visibility", || {
+   let guards = crate::located::get("locate::settings_visibility", || {
       locate::settings_visibility(ix)
-   })) else {
+   });
+   if guards.is_err()
+      && let Ok(tree) = crate::located::get("locate::settings_visibility_tree", || {
+         locate::settings_visibility_tree(ix)
+      })
+   {
+      return show_tree_page(image, &tree);
+   }
+   let Some(guards) = found(guards) else {
       return false;
    };
    // Lowering the span by one leaves the last page out of the gated switch,
@@ -418,6 +426,20 @@ fn patch_page_visibility(image: &Image<'static>, ix: &crate::located::LazyIndex<
          },
          Err(err) => log::warn!("desktop settings: visibility patch failed: {err}"),
       }
+   }
+   true
+}
+
+/// [`patch_page_visibility`] for an `is_page_visible` compiled as a compare
+/// tree, whose branches past the last gated page's test now always reach
+/// "visible".
+fn show_tree_page(image: &Image<'static>, tree: &locate::VisibilityTree) -> bool {
+   PHOENIX_PAGE.store(tree.page, Ordering::Release);
+   // SAFETY: each patch is one aligned arm64 branch, written from `prepare`
+   // before Discord's threads run.
+   match unsafe { phoenix_sigs::locate::apply_all(image, &tree.patches, true) } {
+      Ok(()) => log::info!("desktop settings: page {} visible", tree.page),
+      Err(err) => log::warn!("desktop settings: visibility patch failed: {err}"),
    }
    true
 }

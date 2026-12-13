@@ -1277,6 +1277,10 @@ pub const LOCATORS: &[Locator] = &[
                .collect::<Vec<_>>()
                .join(", ")
          })
+         .or_else(|_| {
+            settings::settings_visibility_tree(ix)
+               .map(|tree| format!("tree, page {}, {:x?}", tree.page, tree.patches))
+         })
       },
    },
    #[cfg(desktop_locators)]
