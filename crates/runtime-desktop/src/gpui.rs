@@ -2264,7 +2264,7 @@ struct SelectSymbols {
    value:       SelectMoveFn,
    into_any:    SelectIntoAnyFn,
    option_new:  OptionNewFn,
-   option_push: OptionPushFn,
+   option_push: VecPusher,
    on_change:   usize,
 }
 
@@ -2279,7 +2279,6 @@ type SelectIntoAnyFn =
    unsafe extern "C" fn(*mut RawAnyElement, *mut RawSelect, *const c_void) -> *mut RawAnyElement;
 type OptionNewFn =
    unsafe extern "C" fn(*mut RawSelect, *const u8, usize, *mut SharedString) -> *mut RawSelect;
-type OptionPushFn = unsafe extern "C" fn(*mut RawVec, *mut RawSelect);
 
 static SELECT: OnceLock<SelectSymbols> = OnceLock::new();
 
@@ -2316,7 +2315,7 @@ pub fn locate_select(ix: &crate::located::LazyIndex<'_>) {
          value:       std::mem::transmute::<usize, SelectMoveFn>(found.value),
          into_any:    std::mem::transmute::<usize, SelectIntoAnyFn>(found.into_any),
          option_new:  std::mem::transmute::<usize, OptionNewFn>(found.option_new),
-         option_push: std::mem::transmute::<usize, OptionPushFn>(found.option_push),
+         option_push: VecPusher::new(found.option_push),
          on_change:   found.on_change,
       }
    };
@@ -2347,7 +2346,7 @@ pub fn native_select(
       // which Discord's own `push` grows.
       unsafe {
          (sel.option_new)(&raw mut option, value.as_ptr(), value.len(), &raw mut label);
-         (sel.option_push)(&raw mut options, &raw mut option);
+         sel.option_push.push((&raw mut options).cast(), (&raw mut option).cast());
       }
    }
    // `Option<String>`, `None` in the capacity's niche.
