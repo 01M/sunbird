@@ -53,6 +53,7 @@ use phoenix_sigs::locate::commands::{
    Callee,
    Clear,
    OptionLayout,
+   TYPED_FIELDS,
    entry,
    option,
 };
@@ -87,6 +88,7 @@ type HandlersFn = unsafe extern "C" fn(*mut usize, usize) -> *mut usize;
 /// Rust's ABI, a `&str` or `Rc<[T]>` back in two registers.
 type NameFn = unsafe fn(*const u8) -> Pair;
 type TypedFn = unsafe fn(*mut u8) -> Pair;
+type TypedFieldsFn = unsafe fn(Word, Word, Word, Word, Word, Word, Word, Word, Word) -> Pair;
 type ListFn = unsafe extern "C" fn(*mut u8, Word, Word, Word, Word, Word, Word) -> *mut u8;
 type UsedFn = unsafe extern "C" fn(Word, Word, *const u8, *const u8, usize, Word);
 type PushFn = unsafe extern "C" fn(*mut u8, *const u8) -> Word;
@@ -149,6 +151,7 @@ static EXECUTE: OnceLock<ExecuteFn> = OnceLock::new();
 static RUNNER: OnceLock<RunnerFn> = OnceLock::new();
 static NAME: OnceLock<NameFn> = OnceLock::new();
 static TYPED: OnceLock<TypedFn> = OnceLock::new();
+static TYPED_UNPACKED: OnceLock<TypedFieldsFn> = OnceLock::new();
 static BROWSE: OnceLock<ListFn> = OnceLock::new();
 static USED: OnceLock<UsedFn> = OnceLock::new();
 /// One per chained slice of options on builds that keep a copy each.
@@ -491,7 +494,13 @@ unsafe fn hook_lists(
    // SAFETY: forwarded from the caller.
    let sections = sections.filter(|sections| unsafe {
       hook!(image, sections.browse => browse, &BROWSE)
-         && hook!(image, callee(sections.typed) => typed, &TYPED)
+         && match sections.typed_args {
+            1 => hook!(image, callee(sections.typed) => typed, &TYPED),
+            TYPED_FIELDS => {
+               hook!(image, callee(sections.typed) => typed_fields, &TYPED_UNPACKED)
+            },
+            _ => false,
+         }
    });
    (choices, sections)
 }
@@ -2128,7 +2137,30 @@ unsafe fn name(command: *const u8) -> Pair {
 unsafe fn typed(env: *mut u8) -> Pair {
    let orig = orig(&TYPED);
    // SAFETY: forwards the closure's environment.
-   let listed = unsafe { orig(env) };
+   label_typed(unsafe { orig(env) })
+}
+
+/// [`typed`] where the caller unpacks the closure's environment into its
+/// fields.
+#[expect(clippy::too_many_arguments, reason = "Discord's own signature, forwarded")]
+unsafe fn typed_fields(
+   w0: Word,
+   w1: Word,
+   w2: Word,
+   w3: Word,
+   w4: Word,
+   w5: Word,
+   w6: Word,
+   w7: Word,
+   w8: Word,
+) -> Pair {
+   let orig = orig(&TYPED_UNPACKED);
+   // SAFETY: forwards the environment's fields.
+   label_typed(unsafe { orig(w0, w1, w2, w3, w4, w5, w6, w7, w8) })
+}
+
+/// Files plugin commands in a fresh typed list under their own section.
+fn label_typed(listed: Pair) -> Pair {
    if let Some(state) = STATE.get()
       && let Some(sections) = &state.sections
       && !listed.ptr.is_null()

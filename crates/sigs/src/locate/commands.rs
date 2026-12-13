@@ -1233,6 +1233,9 @@ pub struct BuiltinSections {
    /// `typed(env) -> Rc<[Item]>` in Rust's ABI, the built-ins matching a
    /// typed `/`; an item is a command, its label's `String`, then a flag.
    pub typed:        usize,
+   /// The words `typed` takes: its closure's environment, or from 2.0.101557
+   /// on macOS x64 the [`TYPED_FIELDS`] fields its caller unpacks from it.
+   pub typed_args:   usize,
    pub item_size:    usize,
    pub section_size: usize,
    pub builtin_tag:  u64,
@@ -1244,6 +1247,8 @@ pub struct BuiltinSections {
 }
 
 const SECTION_KEY: &[u8] = b"COMMAND_SECTION_BUILT_IN_NAME";
+/// The environment fields an unpacked typed list takes.
+pub const TYPED_FIELDS: usize = 9;
 
 /// `browse` is the one loader of the built-in label besides the matcher that
 /// loads it twice and lists the built-ins twice:
@@ -1313,14 +1318,55 @@ pub fn builtin_sections(
    let (builtin_tag, section_size) = browse_section(ix, &browse, *key)?;
    let app_tag = app_tag(&browse, builtin_tag)?;
    let item_size = code.command_size + 0x20;
+   let (typed, typed_args) = typed_list(ix, &listing, code, browse.start, *key, item_size)?;
+   at_most(ix, browse.start, 7, "list")?;
+   at_most(ix, typed, typed_args, "typed list")?;
+   Ok(BuiltinSections {
+      browse: Callee::of(ix, &browse),
+      typed,
+      typed_args,
+      item_size,
+      section_size,
+      builtin_tag,
+      app_tag,
+      app_id_at: 8,
+      name_at: 0x10,
+      commands_at: 0x10 + STRING,
+   })
+}
+
+/// The typed `/` list and the words it takes.
+fn typed_list(
+   ix: &Index<'_>,
+   listing: &Func<'_>,
+   code: &BuiltinCode,
+   browse: usize,
+   key: usize,
+   item_size: usize,
+) -> Found<(usize, usize)> {
    let loads_key = |func: &Func<'_>| {
       func
          .flat_steps()
          .iter()
-         .any(|step| matches!(step.op, Op::Addr { target, .. } if target == *key))
+         .any(|step| matches!(step.op, Op::Addr { target, .. } if target == key))
    };
-   // Called once by a query that formats the label for it. 2498 inlines the
-   // listing into it, calling `collect` there.
+   // Called once by a query that formats the label for it, directly or, from
+   // 2.0.101557 on macOS x64, through a closure that unpacks its environment.
+   // 2498 inlines the listing into it, calling `collect` there.
+   let only_caller = |func: &Func<'_>| {
+      let mut callers = func.callers().iter().map(|caller| caller.start).collect::<Vec<_>>();
+      callers.dedup();
+      <[_; 1]>::try_from(callers).ok().map(|[caller]| caller)
+   };
+   let query_of = |func: &Func<'_>| {
+      let caller = ix.func(only_caller(func)?).ok()?;
+      if loads_key(&caller) {
+         return Some((caller.start, 1));
+      }
+      let query = ix.func(only_caller(&caller)?).ok().filter(|query| loads_key(query))?;
+      (crate::locate::stack_arity(ix, func) == Some(TYPED_FIELDS))
+         .then_some((query.start, TYPED_FIELDS))
+   };
    let typed = ix
       .funcs(
          ix.call_sites(listing.start)
@@ -1329,13 +1375,8 @@ pub fn builtin_sections(
       )
       .filter(|func| func.start != listing.start && !loads_key(func))
       .filter(|func| {
-         let callers = func.callers();
-         let mut queries = callers.iter().collect::<Vec<_>>();
-         queries.dedup_by_key(|query| query.start);
-         let [query] = queries[..] else {
-            return false;
-         };
-         query.start != code.matcher.func && query.start != browse.start && loads_key(query)
+         query_of(func)
+            .is_some_and(|(query, _)| query != code.matcher.func && query != browse)
       })
       .filter(|func| constants(ix, func).contains(&(item_size as u64)))
       // 2.0.101557 also counts the commands in a function that matches the draft.
@@ -1345,19 +1386,8 @@ pub fn builtin_sections(
          })
       })
       .one("built-in typed list")?;
-   at_most(ix, browse.start, 7, "list")?;
-   at_most(ix, typed.start, 1, "typed list")?;
-   Ok(BuiltinSections {
-      browse: Callee::of(ix, &browse),
-      typed: typed.start,
-      item_size,
-      section_size,
-      builtin_tag,
-      app_tag,
-      app_id_at: 8,
-      name_at: 0x10,
-      commands_at: 0x10 + STRING,
-   })
+   let (_, typed_args) = query_of(&typed).ok_or("the typed list lost its query")?;
+   Ok((typed.start, typed_args))
 }
 
 /// The one other small tag `browse` compares a section's first word with.
