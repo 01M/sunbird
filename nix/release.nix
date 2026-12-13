@@ -7,7 +7,7 @@
   # The commit's `lastModified`, `lastModifiedDate` and `rev`.
   commit,
   prerelease,
-  # Takes the Apple loaders from a release, for machines without the Mac builders' Xcode.
+  # Leaves out the Apple loaders, which need the Mac builders' Xcode.
   local ? false,
 }:
 
@@ -168,34 +168,27 @@ let
         install -Dm644 target/${arch}-unknown-linux-gnu/release/libphoenix.so $out/libphoenix-linux-${arch}.so
       '';
 
-  released = pkgs.fetchurl {
-    url = "https://github.com/sunbird-tools/sunbird/releases/download/v0.8.2/site.tar.gz";
-    hash = "sha256-80d1kNrEPnkdSy4c2mRa9HghiZMNerZZJNnQf0jepxY=";
-  };
-
   appleLoader =
     target:
-    if local then
-      pkgs.runCommand "site-${target}-released" { } ''
-        mkdir -p $out/lib
-        tar xzf ${released} -O plugins/libphoenix-${target}.dylib > $out/lib/libphoenix.dylib
-      ''
-    else
-      apple.loader target {
-        name = "site-${target}";
-        inherit stamp;
-        sign = true;
-      };
+    apple.loader target {
+      name = "site-${target}";
+      inherit stamp;
+      sign = true;
+    };
 
-  parts = android // {
-    windows-x86_64 = windows "x86_64";
-    windows-aarch64 = windows "aarch64";
-    linux-x86_64 = linux "x86_64";
-    linux-aarch64 = linux "aarch64";
-    macos-arm64 = appleLoader "macos-arm64";
-    macos-x86_64 = appleLoader "macos-x86_64";
-    ios = appleLoader "ios";
-  };
+  parts =
+    android
+    // {
+      windows-x86_64 = windows "x86_64";
+      windows-aarch64 = windows "aarch64";
+      linux-x86_64 = linux "x86_64";
+      linux-aarch64 = linux "aarch64";
+    }
+    // lib.optionalAttrs (!local) {
+      macos-arm64 = appleLoader "macos-arm64";
+      macos-x86_64 = appleLoader "macos-x86_64";
+      ios = appleLoader "ios";
+    };
 
   # Loaders up to 0.6.0 fetch these names, and get 0.5.1's stepping stone to the current loader.
   steppingStone =
@@ -221,9 +214,11 @@ let
     ${lib.concatMapStrings (part: "cp ${part}/* $out/\n") (
       lib.attrValues (lib.filterAttrs (name: _: !lib.hasPrefix "macos" name && name != "ios") parts)
     )}
-    cp ${parts.macos-arm64}/lib/libphoenix.dylib $out/libphoenix-macos-arm64.dylib
-    cp ${parts.macos-x86_64}/lib/libphoenix.dylib $out/libphoenix-macos-x86_64.dylib
-    cp ${parts.ios}/lib/libphoenix.dylib $out/libphoenix-ios.dylib
+    ${lib.optionalString (!local) ''
+      cp ${parts.macos-arm64}/lib/libphoenix.dylib $out/libphoenix-macos-arm64.dylib
+      cp ${parts.macos-x86_64}/lib/libphoenix.dylib $out/libphoenix-macos-x86_64.dylib
+      cp ${parts.ios}/lib/libphoenix.dylib $out/libphoenix-ios.dylib
+    ''}
     cp ${steppingStone "arm64" "sha256-TxA8qdo2Pi9UBBC5XmIkVXLMLfEqH4GBrVcTxf/c8Ck="} $out/libphoenix-arm64.so
     cp ${steppingStone "armv7" "sha256-zF87o8oHdmEAGUA32FpBUT0opbu7eVZHQxnFOYh6fZg="} $out/libphoenix-armv7.so
     ${lib.optionalString prerelease ''
