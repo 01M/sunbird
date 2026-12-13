@@ -403,6 +403,14 @@ fn mention(ix: &Index<'_>) -> Found<(usize, usize, usize)> {
    unique(found, "author mention editor update")
 }
 
+/// Whether `value` is the editor's address in a pane a register was reloaded
+/// with from the frame. Windows arm64 2.0.101557 spills a pane argument on
+/// each of two paths and reloads it into one register after they join,
+/// which the trace cannot follow, so the reads after the clone decide.
+fn spilled_pane(value: &Expr, editor: isize) -> bool {
+   matches!(value, Expr::Offset(base, offset) if *offset == editor && matches!(**base, Expr::Arg(_)))
+}
+
 /// The editable branch clones the editor from the saved pane argument, then
 /// reads that clone as a `RichTextState` entity. The mode switch above it can
 /// be an indirect jump table. x86 builds spill the saved pane to a frame slot
@@ -487,7 +495,9 @@ fn draws_editor(ix: &Index<'_>, render: &Func<'_>, editor: usize) -> bool {
                && argument(ix, regs, 0) == out
             {
                read = Some(target);
-            } else if saved.contains(&regs.get(pane)) || reloaded.as_ref() == Some(&regs.get(pane))
+            } else if saved.contains(&regs.get(pane))
+               || reloaded.as_ref() == Some(&regs.get(pane))
+               || spilled_pane(&regs.get(pane), offset)
             {
                clone = Some(regs.get(slot));
                cloned = true;

@@ -195,7 +195,9 @@ fn toolbar_placement(ix: &Index<'_>) -> Found<(usize, usize, usize)> {
    );
    let found = works
       .iter()
-      .filter_map(|func| placement(ix.isa, func, false).map(|(new, field, _)| (new, field)))
+      .filter_map(|func| {
+         placement(ix.isa, func, false).and_then(|(calls, field, _)| Some((*calls.first()?, field)))
+      })
       .collect::<Vec<_>>();
    let (new, tooltip) = match found.as_slice() {
       [found] => *found,
@@ -314,8 +316,11 @@ fn tooltip_of(ix: &Index<'_>, new: &Func<'_>, simd: bool) -> Found<usize> {
       .collect::<Vec<_>>();
    for caller in new.flat_callers().iter() {
       if let Some((_, tooltip, value)) =
-         placement(ix.isa, caller, simd).filter(|&(called, tooltip, _)| {
-            (called == new.start || stubs.contains(&called)) && unset.contains(&tooltip)
+         placement(ix.isa, caller, simd).filter(|(calls, tooltip, _)| {
+            calls
+               .iter()
+               .any(|called| *called == new.start || stubs.contains(called))
+               && unset.contains(tooltip)
          })
       {
          *placements.entry(tooltip).or_default() |= matches!(value, Value::Imm(_));
@@ -390,9 +395,11 @@ fn setter_placements(ix: &Index<'_>, new: &Func<'_>, unset: &[usize]) -> BTreeMa
    placements
 }
 
-/// `(new, field, value)`: a copy as long as a byte field's offset, the field
-/// stored right after, and the call building the value before them.
-fn placement(isa: Isa, func: &Func<'_>, simd: bool) -> Option<(usize, usize, Value)> {
+/// `(calls, field, value)`: a copy as long as a byte field's offset, the field
+/// stored right after, and the calls before them that built the value,
+/// nearest first. Windows arm64 2.0.101557 calls a builder method between
+/// `new` and the copy.
+fn placement(isa: Isa, func: &Func<'_>, simd: bool) -> Option<(Vec<usize>, usize, Value)> {
    let pairs = copy_regs(isa)?;
    let steps = func.steps();
    steps.iter().enumerate().find_map(|(at, step)| {
@@ -480,13 +487,18 @@ fn placement(isa: Isa, func: &Func<'_>, simd: bool) -> Option<(usize, usize, Val
             _ => None,
          }
       });
-      let new = steps[..at].iter().rev().take(12).find_map(|step| {
-         match step.op {
-            Op::Call(callee) if Some(callee) != copy => Some(callee),
-            _ => None,
-         }
-      })?;
-      Some((new, usize::try_from(field).ok()?, stored))
+      let calls = steps[..at]
+         .iter()
+         .rev()
+         .take(12)
+         .filter_map(|step| {
+            match step.op {
+               Op::Call(callee) if Some(callee) != copy => Some(callee),
+               _ => None,
+            }
+         })
+         .collect::<Vec<_>>();
+      Some((calls, usize::try_from(field).ok()?, stored))
    })
 }
 
