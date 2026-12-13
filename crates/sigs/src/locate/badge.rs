@@ -132,10 +132,6 @@ fn applies(ix: &Index<'_>) -> Vec<usize> {
    let users = ix.literal(b"app badge");
    let mut starts = users.iter().map(|apply| apply.start).collect::<Vec<_>>();
    starts.extend(users.iter().flat_map(Func::calls));
-   if ix.isa == Isa::Aarch64 {
-      // The Integrations panel calls a separate copy of the fold on 101557.
-      starts.extend(ix.literal(b"INTEGRATIONS").iter().flat_map(Func::calls));
-   }
    starts.sort_unstable();
    starts.dedup();
    starts

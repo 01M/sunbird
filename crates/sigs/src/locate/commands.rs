@@ -27,7 +27,8 @@ const BUILTIN_ANCHORS: [(&[u8], &[u8]); 2] = [
 const NAME_REACH: usize = 0x40;
 const MAX_ENTRY: usize = 0x100;
 const MAX_NAME: usize = 32;
-const MAX_SHIM: usize = 0x100;
+/// macOS arm64's per-entry closure on 2.0.101557 is 0x104 bytes.
+const MAX_SHIM: usize = 0x180;
 const MAX_KEY: usize = 128;
 const MAX_TEXT: usize = 256;
 const MAX_OPTIONS: usize = 25;
@@ -388,8 +389,8 @@ fn listing<'ix>(ix: &'ix Index<'_>, table: &BuiltinTable) -> Found<Func<'ix>> {
       .one("getBuiltInCommands")
 }
 
-/// The one `builtin_commands.rs` function `collect` calls, directly or, from 101321 on Windows,
-/// through a small shim.
+/// The one `builtin_commands.rs` function `collect` calls, directly or, from 101321 on Windows
+/// and 2.0.101557 on macOS arm64, through a small shim.
 fn convert_of(ix: &Index<'_>, collect: &Func<'_>) -> Option<usize> {
    let converts = ix
       .source("state-core/src/builtin_commands.rs")
@@ -468,7 +469,9 @@ fn id_field(ix: &Index<'_>, matcher: Callee, command_size: usize) -> Found<usize
 }
 
 /// The command size whose `Matched` tail `steps` write, both `size` and
-/// `size + 0x18` being copy lengths.
+/// `size + 0x18` being copy lengths. From 2.0.101557 arm64 copies the command
+/// inline, so stores covering everything before the flag byte stand in for the
+/// lengths.
 fn matched_layout(steps: &[Step]) -> Found<usize> {
    const SECTION: isize = 0x18;
    let imms = steps
@@ -482,8 +485,15 @@ fn matched_layout(steps: &[Step]) -> Found<usize> {
       .collect::<std::collections::HashSet<_>>();
    let stored = |base: Reg, offset: isize, size: u8| {
       steps.iter().any(|step| {
-         matches!(step.op, Op::Store { base: at, offset: to, size: width, .. }
-            if at == base && to == offset && width == size)
+         match step.op {
+            Op::Store { base: at, offset: to, size: width, .. } => {
+               at == base && to == offset && width == size
+            },
+            Op::StorePair { base: at, offset: to, size: width, .. } => {
+               at == base && width == size && [to, to + isize::from(width)].contains(&offset)
+            },
+            _ => false,
+         }
       })
    };
    let sizes = steps
@@ -499,8 +509,8 @@ fn matched_layout(steps: &[Step]) -> Found<usize> {
             return None;
          };
          (offset > SECTION
-            && imms.contains(&offset)
-            && imms.contains(&(offset - SECTION))
+            && ((imms.contains(&offset) && imms.contains(&(offset - SECTION)))
+               || covered(steps, base, offset))
             && stored(base, offset + 8, 8)
             && stored(base, offset + 16, 8))
          .then(|| usize::try_from(offset - SECTION).ok())
@@ -511,6 +521,33 @@ fn matched_layout(steps: &[Step]) -> Found<usize> {
       [size] => Ok(*size),
       sizes => Err(format!("built-in match layouts: {sizes:x?}")),
    }
+}
+
+/// Whether stores through `base` write every byte of `[0, end)`.
+fn covered(steps: &[Step], base: Reg, end: isize) -> bool {
+   let mut spans = steps
+      .iter()
+      .filter_map(|step| {
+         let (at, offset, len) = match step.op {
+            Op::Store { base, offset, size, .. } | Op::VecStore { base, offset, size, .. } => {
+               (base, offset, isize::from(size))
+            },
+            Op::StorePair { base, offset, size, .. }
+            | Op::VecStorePair { base, offset, size, .. } => (base, offset, 2 * isize::from(size)),
+            _ => return None,
+         };
+         (at == base).then_some((offset, offset + len))
+      })
+      .collect::<Vec<_>>();
+   spans.sort_unstable();
+   let mut reached = 0;
+   for (start, stop) in spans {
+      if start > reached {
+         break;
+      }
+      reached = reached.max(stop);
+   }
+   reached >= end
 }
 
 /// The composer's submit, `submit(out, client, channel, text, len, flag)`,
@@ -1109,8 +1146,23 @@ pub fn builtin_sections(
          .count();
       (loads, listed)
    };
+   // macOS x64 on 2.0.101557 moves one of the two lists into a call.
+   let user_starts = users().iter().map(|func| func.start).collect::<Vec<_>>();
+   let total = |func: &Func<'_>| {
+      func
+         .calls()
+         .into_iter()
+         .collect::<std::collections::BTreeSet<_>>()
+         .into_iter()
+         .filter(|&callee| callee != func.start && user_starts.contains(&callee))
+         .filter_map(|callee| ix.func(callee).ok())
+         .fold(counted(func), |(loads, listed), callee| {
+            let (more_loads, more_listed) = counted(&callee);
+            (loads + more_loads, listed + more_listed)
+         })
+   };
    let browse = users()
-      .filter(|func| counted(func) == (2, 2))
+      .filter(|func| total(func) == (2, 2))
       .one("built-in command browse")?;
    let (builtin_tag, section_size) = browse_section(ix, &browse, *key)?;
    let app_tag = app_tag(&browse, builtin_tag)?;

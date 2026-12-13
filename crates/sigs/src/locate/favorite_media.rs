@@ -1230,19 +1230,20 @@ fn cover_id(ix: &Index<'_>, abi: Abi, flow: &Flow, shared: usize) -> Found<usize
          three.then_some((at, makes_id?))
       })
       .collect::<Vec<_>>();
-   // 2.0.100825 looks the node up before making the id, where the group's
-   // helpers make it first.
-   let first = sites
-      .iter()
-      .filter(|&&(_, made)| made == 0)
-      .map(|&(at, _)| at)
-      .collect();
-   let second = sites
-      .iter()
-      .filter(|&&(_, made)| made == 1)
-      .map(|&(at, _)| at)
-      .collect();
-   only(first, "play cover ids").or_else(|err| only(second, "play cover ids").map_err(|_| err))
+   // 2.0.100825 looks the node up before making the id, and 101557 on macOS
+   // makes one more call first, where the group's helpers make it first.
+   let made = |calls: usize| {
+      sites
+         .iter()
+         .filter(|&&(_, made)| made == calls)
+         .map(|&(at, _)| at)
+         .collect::<Vec<_>>()
+   };
+   only(made(0), "play cover ids").or_else(|err| {
+      (1..=2)
+         .find_map(|calls| only(made(calls), "play cover ids").ok())
+         .ok_or(err)
+   })
 }
 
 /// The cover's last `child(cover, node)`: of the calls on the cover's handle
@@ -1299,10 +1300,13 @@ fn node_new(ix: &Index<'_>, render: usize) -> Found<usize> {
          }
       })
       .collect::<Vec<_>>();
-   // Pointer helpers share the shape but take their pointer first.
+   // Pointer helpers share the shape but take their pointer first. A call or
+   // jump between ends the setup.
    let sets_first = |at: usize| {
       steps[at.saturating_sub(3)..at]
          .iter()
+         .rev()
+         .take_while(|s| !matches!(s.op, Op::Call(_) | Op::Jump(_) | Op::Ret))
          .any(|s| s.writes & 1 << this != 0)
    };
    let mut targets = calls
@@ -1527,7 +1531,8 @@ fn element_size(ix: &Index<'_>, push: usize) -> Found<usize> {
 /// making the favorite's two Strings: both from `attachment` up to build
 /// 2383, the source through a media proxy helper that falls back to the
 /// constructor on 2498. Linux and macOS builds put unwind cleanup after the
-/// return, so only calls before it count.
+/// return, so only calls before it count. 101557 inlines the constructor, so
+/// the two twice-called callees are its allocation and copy.
 fn string_constructor(ix: &Index<'_>, attachment: Func<'_>) -> Found<usize> {
    let direct = returning_calls(attachment);
    let calls = direct
@@ -1540,8 +1545,49 @@ fn string_constructor(ix: &Index<'_>, attachment: Func<'_>) -> Found<usize> {
       .iter()
       .copied()
       .filter(|callee| calls.iter().filter(|other| *other == callee).count() == 2)
-      .collect();
-   only(twice, "twice-called String constructor")
+      .collect::<Vec<_>>();
+   let abi = Abi::of(ix.isa)?;
+   if let [constructor] = twice[..]
+      && copies_slice(ix, abi, constructor)
+   {
+      return Ok(constructor);
+   }
+   twice
+      .iter()
+      .find_map(|&alloc| inlined_string_constructor(ix, abi, alloc))
+      .ok_or_else(|| format!("twice-called String constructor matched {} times", twice.len()))
+}
+
+/// Whether `func`, taking `(out, ptr, len)`, copies `len` bytes from `ptr`.
+fn copies_slice(ix: &Index<'_>, abi: Abi, func: usize) -> bool {
+   Body::at(ix, abi, func).is_some_and(|body| {
+      body.flow(ix).calls.iter().any(|call| {
+         call.int(1) == Some(Val::Arg(1)) && call.int(2) == Some(Val::Arg(2))
+      })
+   })
+}
+
+/// The lowest of the small `(out, ptr, len) -> out` functions that allocate
+/// `len` bytes with `alloc` and copy `ptr` into them, the constructor most
+/// callers inline.
+fn inlined_string_constructor(ix: &Index<'_>, abi: Abi, alloc: usize) -> Option<usize> {
+   let mut found = ix
+      .call_sites(alloc)
+      .into_iter()
+      .filter_map(|site| ix.function(site))
+      .filter(|func| func.size() <= 256)
+      .map(|func| func.start)
+      .collect::<Vec<_>>();
+   found.sort_unstable();
+   found.dedup();
+   found.into_iter().find(|&start| {
+      copies_slice(ix, abi, start)
+         && Body::at(ix, abi, start).is_some_and(|body| {
+            body.flow(ix).calls.iter().any(|call| {
+               call.target == Some(alloc) && call.int(1) == Some(Val::Arg(2))
+            })
+         })
+   })
 }
 
 /// The media `Vec`'s stride: an `imul reg, reg, size` in a small callee of the
