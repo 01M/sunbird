@@ -274,6 +274,12 @@ pub fn follow(
          },
          _ => (None, None),
       };
+      let written = match step.op {
+         Op::Store { base, offset, .. } => [Some((base, offset)), None],
+         Op::StorePair { base, offset, .. } => [Some((base, offset)), Some((base, offset + 8))],
+         _ => [None; 2],
+      };
+      spills.retain(|slot| !written.contains(&Some(*slot)));
       copies &= !step.writes;
       if calls(step) && !probes_stack(isa, steps, index) {
          copies &= !isa.caller_saved();

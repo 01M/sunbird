@@ -292,12 +292,15 @@ pub const TALLIES: usize = 2;
 /// `out[1]`, and shows the tab while `out[1..=4]` adds up to more than 0. A
 /// tally is what the page, which loads the tab's label, reaches in at most two
 /// calls that compares a relationship type with 3 and 4 and fills its return
-/// slot. Tallies the entry hook can't take are left out.
+/// slot. Tallies the entry hook can't take are left out. Linux 2.0.101557's
+/// page no longer reaches it within two calls, so the DM list's friend
+/// requests count, which calls the same tally, is a second way in.
 pub fn relationship_counts(ix: &Index<'_>) -> Found<Vec<usize>> {
    let near = ix
       .literal(PENDING_TAB)
       .iter()
       .flat_map(Func::calls)
+      .chain(pending_counts(ix).ok().map(|found| found.friend_requests))
       .collect::<Vec<_>>();
    let reached = near
       .iter()
