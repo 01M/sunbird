@@ -1026,8 +1026,7 @@ pub struct TargetMenu {
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct ItemMenu {
    pub size:   usize,
-   /// `fn(&mut Vec<Item>, &Item)`.
-   pub push:   usize,
+   pub push:   VecPush,
    /// `fn(out, id: *const u8, len, label: &Text) -> out`.
    pub new:    usize,
    /// `fn(out: &mut Text, *const u8, len)`, the string type ids and labels
@@ -1302,24 +1301,13 @@ fn item_menu(ix: &Index<'_>, build: usize) -> Found<TargetMenu> {
    for callee in func.calls() {
       *counts.entry(callee).or_default() += 1;
    }
-   let push = counts
+   let mut pushes = counts.into_iter().filter(|&(_, count)| count >= 8).collect::<Vec<_>>();
+   pushes.sort_unstable_by_key(|&(callee, count)| (std::cmp::Reverse(count), callee));
+   let push = pushes
       .iter()
-      .filter(|&(_, &count)| count >= 8)
-      .max_by_key(|&(_, &count)| count)
-      .map(|(&push, _)| push)
+      .find_map(|&(callee, _)| item_push(ix, callee))
       .ok_or("the server menu pushes no rows")?;
-   let size = ix
-      .func(push)?
-      .head(MENU_HEAD)
-      .iter()
-      .find_map(|step| {
-         match step.op {
-            Op::Imm { value, .. } => usize::try_from(value).ok(),
-            _ => None,
-         }
-         .filter(|size| (0x100..=layout::SCRATCH_CAP).contains(size))
-      })
-      .ok_or("the server menu's push copies no item size")?;
+   let size = push.size();
    let rows = menu_rows(ix, build, size)?;
    let flat = func.flat_steps();
    let new = item_new(ix, &flat, b"privacy")?;
@@ -1351,6 +1339,30 @@ fn item_menu(ix: &Index<'_>, build: usize) -> Found<TargetMenu> {
          action_tag,
       }),
    })
+}
+
+/// The server menu's push when `callee` is one: `grow_one` where 2.0.101557
+/// inlines it, else a push whose head copies a fixed item size. The builder's
+/// most-called callee there is `_Unwind_Resume`, which neither matches.
+#[cfg(desktop_locators)]
+fn item_push(ix: &Index<'_>, callee: usize) -> Option<VecPush> {
+   let fits = |size: &usize| (0x100..=layout::SCRATCH_CAP).contains(size);
+   if let Ok(VecPush::Inline { grow, size }) = VecPush::decode(ix, callee) {
+      return fits(&size).then_some(VecPush::Inline { grow, size });
+   }
+   let size = ix
+      .func(callee)
+      .ok()?
+      .head(MENU_HEAD)
+      .iter()
+      .find_map(|step| {
+         match step.op {
+            Op::Imm { value, .. } => usize::try_from(value).ok(),
+            _ => None,
+         }
+         .filter(fits)
+      })?;
+   Some(VecPush::Function { push: callee, size })
 }
 
 /// The constructor `steps` call with `id` and its length, the row id Discord

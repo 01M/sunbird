@@ -115,7 +115,6 @@ type MenuRowsFn = unsafe extern "C" fn(
 
 /// [`ItemMenu`]'s string type, `smol_str`'s 24 bytes.
 type Text = [u64; 3];
-type ItemPushFn = unsafe extern "C" fn(*mut RawMenuVec, *mut RawMenuItem);
 type ItemNewFn =
    unsafe extern "C" fn(*mut RawMenuItem, *const u8, usize, *const Text) -> *mut RawMenuItem;
 type TextFn = unsafe extern "C" fn(*mut Text, *const u8, usize) -> *mut Text;
@@ -1249,7 +1248,7 @@ fn append_item_rows(layout: &ItemMenu, vec: *mut RawMenuVec, target: Target) {
    // SAFETY: `sigs` found each as the function of this shape.
    let (push, new, text) = unsafe {
       (
-         std::mem::transmute::<usize, ItemPushFn>(layout.push),
+         VecPusher::new(layout.push),
          std::mem::transmute::<usize, ItemNewFn>(layout.new),
          std::mem::transmute::<usize, TextFn>(layout.text),
       )
@@ -1286,7 +1285,7 @@ fn append_item_rows(layout: &ItemMenu, vec: *mut RawMenuVec, target: Target) {
       unsafe {
          text(&raw mut label, action.label.as_ptr(), action.label.len());
          new(&raw mut item, id.as_ptr(), id.len(), &raw const label);
-         push(vec, &raw mut item);
+         push.push(vec.cast(), item.as_mut_ptr());
       }
    }
 }
