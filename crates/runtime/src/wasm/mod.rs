@@ -394,6 +394,8 @@ enum Code {
    Deferred,
    /// Targets another platform.
    Foreign,
+   /// Imports what this host lacks, with why.
+   Unlinked(String),
 }
 
 pub struct Host {
@@ -726,7 +728,20 @@ impl Host {
       choices: Choices,
    ) -> Result<bool, WasmError> {
       let state = crate::state().ok_or(WasmError::NotStarted)?;
-      let checked = self.check_for_choices(name, bytes, &choices)?;
+      let checked = match self.check_for_choices(name, bytes, &choices) {
+         // Listed as failed, since the updater only replaces plugins the host lists.
+         Err(err @ WasmError::Outdated { .. }) => {
+            log::error!("{err}");
+
+            Checked {
+               manifest:    vet(name, bytes)?,
+               code:        Code::Unlinked(err.to_string()),
+               permissions: grants_of(name, bytes)?,
+            }
+         },
+         checked => checked?,
+      };
+
       Ok(self.load_checked(name, source, bytes, choices, checked, state.storage_path(name)))
    }
 
@@ -776,6 +791,12 @@ impl Host {
       let crc = crc32fast::hash(bytes);
       let sha256 = crate::repos::sha256(bytes);
       let token = token();
+      let (state, pre) = match code {
+         Code::Foreign => (Lifecycle::Unsupported { requested }, None),
+         Code::Unlinked(why) => (Lifecycle::Failed(why), None),
+         Code::Linked(pre) if requested => (Lifecycle::Starting { token, traps: 0 }, Some(pre)),
+         Code::Linked(_) | Code::Deferred => (Lifecycle::Off, None),
+      };
       let plugin = Arc::new(Plugin {
          shared: Arc::new(Shared {
             name:        name.to_owned(),
@@ -791,19 +812,13 @@ impl Host {
          crc,
          sha256,
          header,
-         state: Mutex::new(if matches!(code, Code::Foreign) {
-            Lifecycle::Unsupported { requested }
-         } else if requested {
-            Lifecycle::Starting { token, traps: 0 }
-         } else {
-            Lifecycle::Off
-         }),
+         state: Mutex::new(state),
       });
       let previous = lock(&self.plugins).insert(name.to_owned(), Arc::clone(&plugin));
       if let Some(previous) = previous {
          previous.stop(Lifecycle::Off);
       }
-      let (Code::Linked(pre), true) = (code, requested) else {
+      let Some(pre) = pre else {
          return false;
       };
       self.boot(&plugin, &pre, token);

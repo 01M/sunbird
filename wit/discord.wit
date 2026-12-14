@@ -107,6 +107,9 @@ interface discord-write {
    }
 
    send: async func(request: write) -> result<response, request-error>;
+   /// Always an error: Discord 2.0.101321 removed the client's named commands. Kept so plugins
+   /// built with it still load.
+   command: async func(name: string, args: string) -> result<string, string>;
    /// Marks each server in `guilds` read through the server menu's own Mark As Read. Desktop
    /// only.
    mark-read: async func(guilds: list<snowflake>) -> result<_, string>;

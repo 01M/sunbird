@@ -1438,6 +1438,15 @@ impl<T: Send> discord_write::HostWithStore<T> for HasSelf<Guest> {
       api(&owner(accessor), method, request.path, request.body).await
    }
 
+   #[expect(clippy::unused_async_trait_impl, reason = "the generated trait declares it async")]
+   async fn command(
+      _accessor: &Accessor<T, Self>,
+      name: String,
+      _args: String,
+   ) -> Result<String, String> {
+      Err(format!("Discord has no {name} command anymore"))
+   }
+
    async fn mark_read(accessor: &Accessor<T, Self>, guilds: Vec<u64>) -> Result<(), String> {
       off_thread(&owner(accessor), move || {
          crate::platform()
