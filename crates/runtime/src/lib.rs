@@ -337,6 +337,10 @@ pub struct Header {
    /// `// @min-sunbird <version>`, the oldest loader the plugin runs on,
    /// compared to [`update::VERSION`] as a string.
    pub min_sunbird: Option<String>,
+   /// `// @min-discord <YYYY-MM-DD>`, the oldest Discord build the plugin runs
+   /// on, by the UTC day its source was committed
+   /// ([`update::discord_outdated`]).
+   pub min_discord: Option<String>,
    /// `// @restart`, for plugins whose switch and settings apply only after
    /// Discord restarts.
    pub restart:     bool,
@@ -368,6 +372,7 @@ impl From<&str> for Header {
             },
             "enabled" => header.default_off = value == "false",
             "min-sunbird" => header.min_sunbird = Some(value.to_owned()),
+            "min-discord" => header.min_discord = Some(value.to_owned()),
             "restart" => header.restart = value != "false",
             _ => {},
          }

@@ -126,6 +126,8 @@ pub enum WasmError {
    Manifest { name: String },
    #[error("{name}: needs Sunbird {min} or newer")]
    TooOld { name: String, min: String },
+   #[error("{name}: needs a Discord build from {min} or later, update Discord")]
+   DiscordTooOld { name: String, min: String },
    /// The plugin imports a function or type this host lacks. The WIT only
    /// grows, so the plugin was built for a newer Sunbird.
    #[error("{name}: needs a newer Sunbird ({detail})")]
@@ -148,6 +150,7 @@ struct Manifest {
    #[serde(default)]
    enabled:     Option<bool>,
    min_sunbird: Option<String>,
+   min_discord: Option<String>,
    #[serde(default)]
    restart:     bool,
 }
@@ -771,6 +774,7 @@ impl Host {
          author:      manifest.author,
          default_off: manifest.enabled == Some(false),
          min_sunbird: manifest.min_sunbird,
+         min_discord: manifest.min_discord,
          restart:     manifest.restart,
       };
       let crc = crc32fast::hash(bytes);
@@ -1486,6 +1490,15 @@ fn vet(name: &str, bytes: &[u8]) -> Result<Manifest, WasmError> {
          min:  min.clone(),
       });
    }
+   if manifest.platform.supported()
+      && let Some(min) = &manifest.min_discord
+      && crate::update::discord_outdated(min)
+   {
+      return Err(WasmError::DiscordTooOld {
+         name: name.to_owned(),
+         min:  min.clone(),
+      });
+   }
    Ok(manifest)
 }
 
@@ -1515,9 +1528,13 @@ mod platform_tests {
    use super::*;
 
    fn foreign_component(extra: &str) -> Vec<u8> {
-      let manifest = format!(
+      component(&format!(
          "{{\"platform\":\"unknown\", \"enabled\":false, \"description\":\"{extra}\"}}"
-      );
+      ))
+   }
+
+   /// A component holding only the manifest `manifest`.
+   fn component(manifest: &str) -> Vec<u8> {
       let mut section = Vec::with_capacity(17 + manifest.len());
       section.push(16);
       section.extend_from_slice(b"sunbird:manifest");
@@ -1553,6 +1570,17 @@ mod platform_tests {
       assert!(plugin.session().is_none());
       assert!(host.toggled().0.iter().any(|enabled| enabled == name));
       host.unload(name);
+   }
+
+   #[test]
+   fn a_discord_with_no_build_date_runs_every_plugin() {
+      // Tests have no platform, so the running Discord's day is unknown.
+      let bytes = component(r#"{"description":"dated","min-discord":"2999-01-01"}"#);
+      assert_eq!(
+         manifest(&bytes).unwrap().min_discord.as_deref(),
+         Some("2999-01-01")
+      );
+      assert!(vet("dated", &bytes).is_ok());
    }
 
    #[test]

@@ -923,6 +923,12 @@ pub trait Platform: Sync {
       None
    }
 
+   /// The UTC day the running Discord's source was committed, `YYYY-MM-DD`,
+   /// which plugins' `min-discord` is compared to, when the platform reads one.
+   fn discord_date(&self) -> Option<String> {
+      None
+   }
+
    /// What replaces the running loader with the site's newer one.
    fn loader_updates(&self) -> LoaderUpdates {
       LoaderUpdates::ByHand

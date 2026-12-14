@@ -589,6 +589,11 @@ pub const LOCATORS: &[Locator] = &[
       run:      |ix| build_expiry::state(ix).map(|found| format!("{found:x?}")),
    },
    Locator {
+      name:     "build date",
+      families: DESKTOP,
+      run:      |ix| build_date(ix.image),
+   },
+   Locator {
       name:     "media fetch",
       families: DESKTOP,
       run:      |ix| media_fetch(ix).map(|func| format!("{func:?}")),
@@ -3257,6 +3262,45 @@ pub fn media_fetch<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
       .one("libdiscord_media::fetch")
 }
 
+/// The release Desktop Phoenix names in its crash reports, kept beside its
+/// Sentry DSN.
+const SENTRY_RELEASE: &[u8] = b"discord-desktop-phoenix@";
+
+/// The UTC day Discord's source was committed, as `2026-12-09`.
+///
+/// It comes from the Sentry release
+/// (`0.1.0-dev.20261209223016.g5738c3c+integrated`), which kept its shape on
+/// every OS from 2498 to 2.0.101588 while the file version went from
+/// 0.1.0.2498 to 2.0.2 and 2.0.101321.
+pub fn build_date(image: &Image<'_>) -> Found<String> {
+   let mut dates = image
+      .find_data(SENTRY_RELEASE)
+      .into_iter()
+      .filter_map(|at| image.read(at + SENTRY_RELEASE.len(), 64))
+      .filter_map(release_date)
+      .collect::<Vec<_>>();
+   dates.sort_unstable();
+   dates.dedup();
+   match <[String; 1]>::try_from(dates) {
+      Ok([date]) => Ok(date),
+      Err(dates) => Err(format!("build date matched {} times", dates.len())),
+   }
+}
+
+/// The `YYYYMMDDhhmmss` component of the release version at the start of
+/// `bytes`, as `YYYY-MM-DD`.
+fn release_date(bytes: &[u8]) -> Option<String> {
+   let len = bytes
+      .iter()
+      .position(|&b| !(b.is_ascii_alphanumeric() || b"._-+".contains(&b)))
+      .unwrap_or(bytes.len());
+   std::str::from_utf8(&bytes[..len])
+      .ok()?
+      .split(['.', '-', '+'])
+      .find(|part| part.len() == 14 && part.bytes().all(|b| b.is_ascii_digit()))
+      .map(|stamp| format!("{}-{}-{}", &stamp[..4], &stamp[4..6], &stamp[6..8]))
+}
+
 /// `getEmojiUnavailableReason(&Emoji, &EmojiContext)`, a leaf that answers 3
 /// for profiles before anything else, or the function Windows 2.0.3 inlines
 /// it into.
@@ -3634,12 +3678,34 @@ mod tests {
 
    use super::{
       Frame,
+      build_date,
       passes_on,
    };
    use crate::index::test_image::{
       BASE,
       arm64,
+      image,
    };
+
+   #[test]
+   fn reads_the_build_date_from_the_sentry_release() {
+      let date = |release: &str| {
+         let mut bytes = format!("sentry.io/451discord-desktop-phoenix@{release}").into_bytes();
+         bytes.resize(bytes.len() + 64, 0);
+         build_date(&image(phoenix_hook::image::Format::Pe, bytes))
+      };
+      assert_eq!(
+         date("0.1.0-dev.20261209223016.g5738c3c+integrated1796856434236").as_deref(),
+         Ok("2026-12-09")
+      );
+      // Linux arm64 0.1.0.2498, with no `+integrated`.
+      assert_eq!(
+         date("0.1.0-dev.20261202182935.gd033504d").as_deref(),
+         Ok("2026-12-02")
+      );
+      assert!(date("0.1.0.2498").is_err());
+      assert!(date("2.0.101321-20261209").is_err());
+   }
 
    #[test]
    fn a_hook_refuses_a_pair_of_arguments_past_the_eighth() {
