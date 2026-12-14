@@ -125,6 +125,8 @@ pub mod wheel;
 #[cfg(desktop_locators)]
 pub mod gpui;
 #[cfg(desktop_locators)]
+pub mod gpui_action;
+#[cfg(desktop_locators)]
 pub mod gpui_layout;
 #[cfg(desktop_locators)]
 pub mod mana_theme;
@@ -1424,6 +1426,20 @@ pub const LOCATORS: &[Locator] = &[
          } else {
             Ok("unsupported desktop target".to_owned())
          }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "GPUI unit actions",
+      families: DESKTOP,
+      run:      |ix| {
+         // GPUI's own, which every build registers.
+         const NO_ACTION: &str = "zed::NoAction";
+         let found = gpui_action::actions(ix)?;
+         found
+            .unit(NO_ACTION)
+            .ok_or_else(|| format!("{found}, without {NO_ACTION}"))?;
+         Ok(found.to_string())
       },
    },
    #[cfg(desktop_locators)]

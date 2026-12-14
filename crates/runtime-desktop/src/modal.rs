@@ -3493,6 +3493,11 @@ unsafe extern "C" fn overlay_render_detour(
    // SAFETY: always render Discord's own overlay stack first.
    let out = unsafe { orig(sret, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) };
    WINDOW_SEEN.store(true, Ordering::Release);
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   // SAFETY: the main window's live Window and App in its overlay render.
+   unsafe {
+      crate::gpui_actions::deliver(window, app);
+   }
    if !holds_vec(sret) {
       if !NOT_A_VEC.swap(true, Ordering::AcqRel) {
          log::warn!(
@@ -3639,6 +3644,11 @@ unsafe extern "C" fn settings_layer_detour(
    // SAFETY: Discord's own render first, with its own arguments.
    let out = unsafe { orig(sret, layer, window, cx) };
    SETTINGS_AT.store(gpui::now_ms().max(1), Ordering::Release);
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   // SAFETY: the Settings layer's live Window and App, on GPUI's UI thread.
+   unsafe {
+      crate::gpui_actions::deliver(window, app);
+   }
    let modal = MODAL_OPEN.load(Ordering::Acquire);
    if !modal {
       IN_SETTINGS.store(false, Ordering::Release);

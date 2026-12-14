@@ -50,6 +50,8 @@ mod gif_paste;
 mod gif_picker;
 mod gpui;
 #[cfg(any(x86_desktop, target_os = "macos"))]
+mod gpui_actions;
+#[cfg(any(x86_desktop, target_os = "macos"))]
 mod gpui_shortcuts;
 mod gpui_font;
 mod gpui_theme;
@@ -546,6 +548,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("user_settings", || user_settings::install(&ix));
    #[cfg(any(x86_desktop, target_os = "macos"))]
    feature("mark_read", || read_state::install(&ix));
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   feature("gpui_actions", || gpui_actions::install(&ix));
    feature("builtin_commands", || builtins::install(&image, &ix));
    let header = X86_CODE.then(|| headers::locate(&image, &ix));
    feature("accessories", || accessories::install(&image, &ix));
@@ -1734,42 +1738,11 @@ impl Platform for Desktop {
                ))
             }
          },
-         ("GET", "/themes/quick-css") => {
-            #[derive(serde::Serialize)]
-            struct QuickCssReply {
-               quick_css: String,
-            }
-            Some(remote::ok_json(&QuickCssReply {
-               quick_css: mana_theme::quick_css(),
-            }))
-         },
-         ("POST", "/themes/quick-css") => {
-            #[derive(serde::Deserialize)]
-            struct QuickCssBody {
-               css: String,
-            }
-            #[derive(serde::Serialize)]
-            struct QuickCssSaved {
-               saved: bool,
-            }
-            if !mana_theme::is_supported() {
-               return Some(remote::err(
-                  "503 Service Unavailable",
-                  "themes are not supported on this build",
-               ));
-            }
-            let Ok(parsed) = serde_json::from_slice::<QuickCssBody>(&request.body) else {
-               return Some(remote::err(
-                  "400 Bad Request",
-                  "expected JSON body {\"css\": \"...\"}",
-               ));
-            };
-            match mana_theme::set_quick_css(&parsed.css) {
-               Ok(()) => Some(remote::ok_json(&QuickCssSaved { saved: true })),
-               Err(err) => Some(remote::err("409 Conflict", &err)),
-            }
+         (method @ ("GET" | "POST"), "/themes/quick-css") => {
+            Some(quick_css_route(method, &request.body))
          },
          (m, p) if p.starts_with("/themes/elements") => elements_route(m, p, &request.body),
+         (method @ ("GET" | "POST"), "/gpui/actions") => Some(gpui_actions(method, &request.body)),
          #[cfg(all(target_os = "macos", debug_assertions))]
          ("GET", "/ui/screen") => Some(screen()),
          #[cfg(all(target_os = "macos", debug_assertions))]
@@ -1783,12 +1756,13 @@ impl Platform for Desktop {
          ", GET /ui, POST /ui/devtools, POST /ui/{choose,sheet}, GET /health, GET /themes/tokens, \
           GET /themes/elements, POST /themes/elements, POST /themes/elements/light, \
           POST /themes/reload, GET /themes/quick-css, \
-          POST /themes/quick-css, GET /ui/screen, POST /ui/input"
+          POST /themes/quick-css, GET /gpui/actions, POST /gpui/actions, GET /ui/screen, \
+          POST /ui/input"
       } else {
          ", GET /ui, POST /ui/devtools, POST /ui/{choose,sheet}, GET /health, GET /themes/tokens, \
           GET /themes/elements, POST /themes/elements, POST /themes/elements/light, \
           POST /themes/reload, GET /themes/quick-css, \
-          POST /themes/quick-css"
+          POST /themes/quick-css, GET /gpui/actions, POST /gpui/actions"
       }
    }
 
@@ -2088,6 +2062,86 @@ fn start_shell() -> String {
    remote::set_flag(true);
    remote::ensure_started();
    remote::dashboard_url()
+}
+
+/// The debug shell's `/gpui/actions`: `GET` lists Discord's unit actions, and
+/// `POST` runs the one `{"name"}` names, as its keystroke would.
+#[cfg(any(x86_desktop, target_os = "macos"))]
+fn gpui_actions(method: &str, body: &[u8]) -> remote::Reply {
+   #[derive(serde::Deserialize)]
+   struct Body {
+      name: String,
+   }
+   #[derive(serde::Serialize)]
+   struct Dispatched<'name> {
+      dispatched: &'name str,
+   }
+   if method == "GET" {
+      return remote::ok_json(&gpui_actions::names());
+   }
+   let Ok(Body { name }) = serde_json::from_slice::<Body>(body) else {
+      return remote::err(
+         "400 Bad Request",
+         "expected JSON body {\"name\": \"namespace::Action\"}",
+      );
+   };
+   if !gpui_actions::names().contains(&name.as_str()) {
+      return remote::err(
+         "404 Not Found",
+         &format!("Discord has no unit action {name}"),
+      );
+   }
+   match gpui_actions::dispatch(&name) {
+      Ok(()) => remote::ok_json(&Dispatched { dispatched: &name }),
+      Err(err) => remote::err("503 Service Unavailable", &err.to_string()),
+   }
+}
+
+/// A GPUI action waits for a redraw of the main window, which only targeted
+/// redraw's targets can ask for.
+#[cfg(not(any(x86_desktop, target_os = "macos")))]
+fn gpui_actions(_method: &str, _body: &[u8]) -> remote::Reply {
+   remote::err(
+      "503 Service Unavailable",
+      "GPUI actions are not on this platform",
+   )
+}
+
+/// The debug shell's `/themes/quick-css` routes.
+fn quick_css_route(method: &str, body: &[u8]) -> remote::Reply {
+   #[derive(serde::Serialize)]
+   struct QuickCssReply {
+      quick_css: String,
+   }
+   #[derive(serde::Deserialize)]
+   struct QuickCssBody {
+      css: String,
+   }
+   #[derive(serde::Serialize)]
+   struct QuickCssSaved {
+      saved: bool,
+   }
+   if method == "GET" {
+      return remote::ok_json(&QuickCssReply {
+         quick_css: mana_theme::quick_css(),
+      });
+   }
+   if !mana_theme::is_supported() {
+      return remote::err(
+         "503 Service Unavailable",
+         "themes are not supported on this build",
+      );
+   }
+   let Ok(parsed) = serde_json::from_slice::<QuickCssBody>(body) else {
+      return remote::err(
+         "400 Bad Request",
+         "expected JSON body {\"css\": \"...\"}",
+      );
+   };
+   match mana_theme::set_quick_css(&parsed.css) {
+      Ok(()) => remote::ok_json(&QuickCssSaved { saved: true }),
+      Err(err) => remote::err("409 Conflict", &err),
+   }
 }
 
 /// The debug shell's `/themes/elements` routes.

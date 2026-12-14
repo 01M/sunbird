@@ -276,6 +276,9 @@ pub static VIEW_NOTIFY: Locator<gpui::ViewNotify> =
 pub static APP_BORROW: Locator<gpui::AppBorrow> =
    Locator::new("gpui::app_borrow", |ix| gpui::app_borrow(ix));
 #[cfg(any(x86_desktop, target_os = "macos"))]
+pub static GPUI_ACTIONS: Locator<locate::gpui_action::Actions> =
+   Locator::new("gpui_action::actions", |ix| locate::gpui_action::actions(ix));
+#[cfg(any(x86_desktop, target_os = "macos"))]
 pub static KEYSTROKE_DISPATCH: Locator<gpui::KeystrokeDispatch> =
    Locator::new("gpui::keystroke_dispatch", |ix| gpui::keystroke_dispatch(ix));
 #[cfg(all(target_os = "linux", x86_desktop))]
@@ -461,6 +464,8 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &APP_BORROW,
       #[cfg(any(x86_desktop, target_os = "macos"))]
       &KEYSTROKE_DISPATCH,
+      #[cfg(any(x86_desktop, target_os = "macos"))]
+      &GPUI_ACTIONS,
       #[cfg(all(target_os = "linux", x86_desktop))]
       &LINUX_EVENT_LOOP,
       &MESSAGE_CONTEXT_MENU,
