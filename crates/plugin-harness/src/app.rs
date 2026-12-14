@@ -1696,6 +1696,22 @@ impl Channel {
       self
    }
 
+   /// Never opened, so the cache keeps no read state for it until it is
+   /// read.
+   #[must_use]
+   pub fn unopened(self) -> Self {
+      RECORDER.discord(|discord| discord.unopen_channel(self.0));
+      self
+   }
+
+   /// Its row in `channels` lags its read state, naming the message before
+   /// the newest.
+   #[must_use]
+   pub fn stale(self) -> Self {
+      RECORDER.discord(|discord| discord.stale_channel(self.0));
+      self
+   }
+
    /// Puts it on screen, where a press takes place.
    #[must_use]
    pub fn open(self) -> Self {
