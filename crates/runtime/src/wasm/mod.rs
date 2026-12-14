@@ -126,9 +126,9 @@ pub enum WasmError {
    Manifest { name: String },
    #[error("{name}: needs Sunbird {min} or newer")]
    TooOld { name: String, min: String },
-   /// The plugin imports a function or type this host lacks. The WIT only
-   /// grows, so the plugin was built for a newer Sunbird.
-   #[error("{name}: needs a newer Sunbird ({detail})")]
+   /// The plugin imports a function or type this host lacks: one added after
+   /// this Sunbird, or one removed since the plugin was built.
+   #[error("{name}: built for another Sunbird, check for updates ({detail})")]
    Outdated { name: String, detail: String },
    #[error("{name}: {message}")]
    Start { name: String, message: String },
@@ -394,7 +394,8 @@ enum Code {
    Deferred,
    /// Targets another platform.
    Foreign,
-   /// Imports what this host lacks, with why.
+   /// This host can't run it, for the reason given. It stays listed as
+   /// failed, so the update check still offers a copy that runs.
    Unlinked(String),
 }
 
@@ -728,20 +729,7 @@ impl Host {
       choices: Choices,
    ) -> Result<bool, WasmError> {
       let state = crate::state().ok_or(WasmError::NotStarted)?;
-      let checked = match self.check_for_choices(name, bytes, &choices) {
-         // Listed as failed, since the updater only replaces plugins the host lists.
-         Err(err @ WasmError::Outdated { .. }) => {
-            log::error!("{err}");
-
-            Checked {
-               manifest:    vet(name, bytes)?,
-               code:        Code::Unlinked(err.to_string()),
-               permissions: grants_of(name, bytes)?,
-            }
-         },
-         checked => checked?,
-      };
-
+      let checked = self.check_for_choices(name, bytes, &choices)?;
       Ok(self.load_checked(name, source, bytes, choices, checked, state.storage_path(name)))
    }
 
@@ -759,7 +747,15 @@ impl Host {
             permissions: grants_of(name, bytes)?,
          })
       } else {
-         self.checked(name, bytes, manifest)
+         self.checked(name, bytes, manifest.clone()).or_else(|err| {
+            log::error!("{err}");
+            Ok(Checked {
+               manifest,
+               code: Code::Unlinked(err.to_string()),
+               permissions: grants_of(name, bytes)
+                  .unwrap_or_else(|_| Permissions::Declared(BTreeSet::new())),
+            })
+         })
       }
    }
 
@@ -1530,9 +1526,13 @@ mod platform_tests {
    use super::*;
 
    fn foreign_component(extra: &str) -> Vec<u8> {
-      let manifest = format!(
+      component(&format!(
          "{{\"platform\":\"unknown\", \"enabled\":false, \"description\":\"{extra}\"}}"
-      );
+      ))
+   }
+
+   /// A component holding only `manifest`.
+   fn component(manifest: &str) -> Vec<u8> {
       let mut section = Vec::with_capacity(17 + manifest.len());
       section.push(16);
       section.extend_from_slice(b"sunbird:manifest");
@@ -1567,6 +1567,34 @@ mod platform_tests {
       assert!(!plugin.info().state.supported());
       assert!(plugin.session().is_none());
       assert!(host.toggled().0.iter().any(|enabled| enabled == name));
+      host.unload(name);
+   }
+
+   #[test]
+   fn refused_component_stays_listed_as_failed() {
+      // It runs here, but has no lifecycle export to start.
+      let bytes = component(r#"{"version":"1.0.0"}"#);
+      let dir = std::env::temp_dir().join("sunbird-platform-test");
+      let host = start(&dir).unwrap();
+      let name = "refused-fixture";
+      assert!(host.check(name, &bytes).is_err());
+      let choices = Choices {
+         enabled: Some(true),
+         ..Choices::default()
+      };
+      let checked = host.check_for_choices(name, &bytes, &choices).unwrap();
+      assert!(!host.load_checked(
+         name,
+         Source::Bytes(bytes.clone().into()),
+         &bytes,
+         choices,
+         checked,
+         dir.join("storage.json"),
+      ));
+      let info = host.plugin(name).unwrap().info();
+      assert!(info.state.error().is_some());
+      assert_eq!(info.header.version.as_deref(), Some("1.0.0"));
+      assert_eq!(host.code_crc(name), Some(crc32fast::hash(&bytes)));
       host.unload(name);
    }
 
