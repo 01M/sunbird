@@ -348,6 +348,142 @@ pub fn check_canary(
    Ok(report)
 }
 
+#[derive(Serialize)]
+struct Record {
+   record: bool,
+   reset:  bool,
+}
+
+#[derive(Deserialize)]
+struct Recorded {
+   supported: bool,
+   elements:  Vec<Seen>,
+}
+
+#[derive(Deserialize)]
+struct Seen {
+   path: Vec<String>,
+}
+
+/// Has the client record the ID path of each container it lays out, or stop.
+pub fn record_elements(shell: &str, token: &str, record: bool) -> Result<(), Error> {
+   const PATH: &str = "/themes/elements";
+   let body = serde_json::to_vec(&Record {
+      record,
+      reset: record,
+   })
+   .map_err(|_| {
+      Error::Shape {
+         path: PATH.to_owned(),
+      }
+   })?;
+   ask(shell, token, "POST", PATH, &body).map(drop)
+}
+
+/// A slot whose buttons Sunbird names.
+struct Place {
+   slot:   &'static str,
+   /// The hook that draws them.
+   hook:   &'static str,
+   /// Of their element IDs.
+   prefix: &'static str,
+   /// The ID of Discord's element they are drawn inside.
+   anchor: &'static str,
+}
+
+const PLACES: [Place; 2] = [
+   Place {
+      slot:   "composer-actions",
+      hook:   "composer_buttons",
+      prefix: "sunbird-composer-",
+      anchor: "emoji-tooltip",
+   },
+   Place {
+      slot:   "header-actions",
+      hook:   "toolbar",
+      prefix: "sunbird-header-",
+      anchor: "channel-header",
+   },
+];
+
+/// Fails where a slot the canary got, by its `log`, laid out none of its
+/// buttons, or one outside the element that slot's buttons go in. Reads what
+/// [`record_elements`] recorded.
+pub fn placed(shell: &str, token: &str, log: &str) -> Result<Report, Error> {
+   const PATH: &str = "/themes/elements";
+   let got = PLACES
+      .into_iter()
+      .filter(|place| log.contains(&format!("canary: got {}", place.slot)))
+      .collect::<Vec<_>>();
+   let mut report = Report::default();
+   let start = Instant::now();
+
+   let recorded = loop {
+      let answer = ask(shell, token, "GET", PATH, &[])?;
+      let recorded = serde_json::from_str::<Recorded>(&answer).map_err(|_| {
+         Error::Shape {
+            path: PATH.to_owned(),
+         }
+      })?;
+      let all = got.iter().all(|place| {
+         recorded.elements.iter().any(|seen| {
+            seen
+               .path
+               .last()
+               .is_some_and(|id| id.starts_with(place.prefix))
+         })
+      });
+      if !recorded.supported || all || start.elapsed() >= DRAW {
+         break recorded;
+      }
+      thread::sleep(Duration::from_millis(250));
+   };
+   if !recorded.supported {
+      report
+         .notes
+         .push("this client records no element paths, so button places are unchecked".to_owned());
+      return Ok(report);
+   }
+
+   for Place {
+      slot,
+      hook,
+      prefix,
+      anchor,
+   } in got
+   {
+      let paths = recorded
+         .elements
+         .iter()
+         .filter(|seen| seen.path.last().is_some_and(|id| id.starts_with(prefix)))
+         .map(|seen| &seen.path)
+         .collect::<Vec<_>>();
+      match paths
+         .iter()
+         .find(|path| !path.iter().any(|id| id == anchor))
+      {
+         _ if paths.is_empty() => {
+            report.failures.push(format!(
+               "{hook}: Discord laid out none of the {slot} buttons, which go in {anchor}"
+            ));
+         },
+         Some(path) => {
+            report.failures.push(format!(
+               "{hook}: a {slot} button was laid out outside {anchor}, at {}",
+               path.join(" > ")
+            ));
+         },
+         None => {
+            report.notes.push(format!(
+               "{slot}: {} buttons laid out inside {anchor}",
+               paths.len()
+            ));
+         },
+      }
+   }
+   Ok(report)
+}
+
 /// A real id holds the millisecond it was made in above its low 22 bits, and
 /// the harness counts its ids up from far below that.
 const MADE: u32 = 22;

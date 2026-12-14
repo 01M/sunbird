@@ -447,6 +447,8 @@ impl Live<'_> {
       // some builds only when that client does.
       thread::spawn(move || second.wait());
 
+      probe::record_elements(shell, token, true)?;
+      let mut drawn = Report::default();
       report.take(probe::check_canary(shell, token, self.canary, || {
          let start = Instant::now();
 
@@ -457,12 +459,15 @@ impl Live<'_> {
             let drew_message = log.contains("canary: drew message-");
 
             if remaining.is_zero() || (initialized && drew_message) {
+               drawn = probe::placed(shell, token, &log)?;
                return Ok(log);
             }
 
             thread::sleep(remaining.min(Duration::from_millis(250)));
          }
       })?);
+      probe::record_elements(shell, token, false)?;
+      report.take(drawn);
 
       report.take(probe::buttons(shell, token)?);
 
