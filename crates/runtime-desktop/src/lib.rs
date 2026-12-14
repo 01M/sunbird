@@ -104,6 +104,7 @@ mod toolbar;
 mod unread_badge;
 mod user_link;
 mod user_panel;
+mod user_settings;
 #[cfg(windows)]
 #[path = "../../inject/src/channel.rs"]
 mod channel;
@@ -497,6 +498,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("completions", || completions::install(&image, &ix));
    feature("double_click", || double_click::pane::install(&ix));
    feature("clients", || clients::install(&image, &ix));
+   feature("user_settings", || user_settings::install(&ix));
    #[cfg(any(x86_desktop, target_os = "macos"))]
    feature("mark_read", || read_state::install(&ix));
    feature("builtin_commands", || builtins::install(&image, &ix));
@@ -843,6 +845,10 @@ impl Platform for Desktop {
    #[cfg(any(x86_desktop, target_os = "macos"))]
    fn mark_read(&self, guilds: &[u64]) -> Result<(), DiscordError> {
       read_state::mark_read(guilds)
+   }
+
+   fn set_game_activity(&self, shown: bool) -> Result<(), DiscordError> {
+      user_settings::set_game_activity(shown)
    }
 
    fn front_account(&self) -> FrontAccount {
