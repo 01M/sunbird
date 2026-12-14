@@ -77,7 +77,40 @@ struct Patch {
 
 #[derive(Deserialize)]
 struct Health {
-   patches: Vec<Patch>,
+   patches:     Vec<Patch>,
+   /// Slots where Discord actually rendered a plugin button (absent on older
+   /// loaders and mobile clients).
+   #[serde(default)]
+   drawn_slots: Option<Vec<MountSlot>>,
+}
+
+/// Slots always visible on screen (even on the Friends / Home view).
+pub const ALWAYS_SLOTS: [(MountSlot, &str); 2] = [
+   (MountSlot::AccountActions, "account-actions"),
+   (MountSlot::ServerList, "server-list"),
+];
+
+/// Slots visible while a guild text channel is open (`GifPicker` only draws
+/// while its popout is open).
+pub const CHANNEL_SLOTS: [(MountSlot, &str); 2] = [
+   (MountSlot::ComposerActions, "composer-actions"),
+   (MountSlot::HeaderActions, "header-actions"),
+];
+
+/// Slots the client at `shell` reports as drawn, or `None` when the loader
+/// does not report `drawn_slots`.
+///
+/// # Errors
+///
+/// When `/health` cannot be read or parsed.
+pub fn drawn_slots(shell: &str, token: &str) -> Result<Option<Vec<MountSlot>>, Error> {
+   let health = ask(shell, token, "GET", "/health", &[])?;
+   let health = serde_json::from_str::<Health>(&health).map_err(|_| {
+      Error::Shape {
+         path: "/health".to_owned(),
+      }
+   })?;
+   Ok(health.drawn_slots)
 }
 
 #[derive(Deserialize)]
@@ -315,8 +348,10 @@ pub fn check_canary(
    ask(shell, token, "PUT", "/plugins/canary", wasm)?;
    ask(shell, token, "POST", "/plugins/canary/enable", &[])?;
    let log = read();
+   let drawn = drawn_slots(shell, token);
    ask(shell, token, "DELETE", "/plugins/canary", &[])?;
    let log = log?;
+   let drawn = drawn?;
 
    let mut report = Report::default();
    let mut said = log
@@ -344,6 +379,20 @@ pub fn check_canary(
          "Discord drew none of the canary's decorations: open a channel with messages first"
             .to_owned(),
       );
+   }
+   if let Some(drawn) = drawn {
+      let in_channel = said.iter().any(|line| line.starts_with("drew message-"));
+      for (slot, name) in ALWAYS_SLOTS.into_iter().chain(CHANNEL_SLOTS) {
+         if drawn.contains(&slot) {
+            report.notes.push(format!("drew {name}"));
+         } else if said.iter().any(|line| *line == format!("got {name}"))
+            && (ALWAYS_SLOTS.contains(&(slot, name)) || in_channel)
+         {
+            report.failures.push(format!(
+               "slot {name} was accepted by mount() but Discord never drew it"
+            ));
+         }
+      }
    }
    Ok(report)
 }

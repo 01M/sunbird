@@ -745,6 +745,7 @@ pub mod buttons {
       div = push_div(div, ours);
       // SAFETY: as above.
       unsafe { ptr::write(wrapper, div) };
+      crate::health::slot_drawn(phoenix_runtime::MountSlot::ComposerActions);
    }
 
    /// Builds the row of account buttons, with right padding when nested inside
@@ -769,6 +770,7 @@ pub mod buttons {
          }
       }
       drop(buttons);
+      crate::health::slot_drawn(phoenix_runtime::MountSlot::AccountActions);
       Some(ours)
    }
 
@@ -1097,6 +1099,7 @@ pub mod buttons {
          return;
       }
       write_any(push_div(row, bar), sret);
+      crate::health::slot_drawn(phoenix_runtime::MountSlot::ComposerActions);
    }
 
    static PRESS_VTBL: RcFnVtbl = RcFnVtbl {

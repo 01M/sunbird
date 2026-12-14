@@ -331,6 +331,7 @@ struct HealthReply {
    patches:        Vec<health::Patch>,
    window_seen:    bool,
    modal_rendered: bool,
+   drawn_slots:    Vec<MountSlot>,
 }
 
 /// Whether Discord's code is x86-64, which every locator in
@@ -1597,6 +1598,7 @@ impl Platform for Desktop {
                patches:        health::snapshot().patches,
                window_seen:    modal::window_seen(),
                modal_rendered: modal::rendered(),
+               drawn_slots:    health::drawn_slots(),
             }))
          },
          ("GET", "/themes/tokens") => {

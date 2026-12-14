@@ -457,10 +457,19 @@ impl Live<'_> {
             let remaining = (DRAWN + probe::DRAW).saturating_sub(start.elapsed());
             let initialized = log.contains("canary: got cache");
             let drew_message = log.contains("canary: drew message-");
-
             if remaining.is_zero() || (initialized && drew_message) {
-               drawn = probe::placed(shell, token, &log)?;
-               return Ok(log);
+               let drew_slots = probe::drawn_slots(shell, token)?.is_none_or(|drawn| {
+                  probe::ALWAYS_SLOTS
+                     .iter()
+                     .chain(&probe::CHANNEL_SLOTS)
+                     .all(|(slot, name)| {
+                        !log.contains(&format!("canary: got {name}")) || drawn.contains(slot)
+                     })
+               });
+               if remaining.is_zero() || drew_slots {
+                  drawn = probe::placed(shell, token, &log)?;
+                  return Ok(log);
+               }
             }
 
             thread::sleep(remaining.min(Duration::from_millis(250)));
