@@ -250,6 +250,19 @@ impl Api {
       })
    }
 
+   /// Whether this changes the account's settings or what it has read, which
+   /// plugins change through the client's own functions.
+   fn bypasses(&self) -> bool {
+      let Self::Other { method, path } = self else {
+         return false;
+      };
+
+      *method != Method::Get
+         && (path.starts_with("/users/@me/settings")
+            || path.starts_with("/read-states/")
+            || path.ends_with("/ack"))
+   }
+
    /// What Discord sends back with a 200 to this, empty for most.
    pub(crate) fn answer(&self) -> Vec<u8> {
       #[derive(Serialize)]
@@ -1976,7 +1989,8 @@ impl UserAction<'_> {
 ///
 /// # Panics
 ///
-/// When `body` fails as some client, with what that child printed, or when
+/// When `body` fails as some client, with what that child printed, when the
+/// plugin wrote the account's settings or read states over HTTP, or when
 /// there is no client to run as.
 pub fn run(test: &str, body: impl FnOnce(&App)) {
    // Without the test binary's own crate name, as the test harness spells it.
@@ -1992,7 +2006,19 @@ pub fn run(test: &str, body: impl FnOnce(&App)) {
       let session = Session::start(&paths, host, &plugin).unwrap_or_else(|err| panic!("{err}"));
       match session.state().unwrap_or_else(|err| panic!("{err}")) {
          PluginState::Unsupported { .. } => {},
-         PluginState::On => body(&App { session, host }),
+         PluginState::On => {
+            body(&App { session, host });
+
+            let direct = RECORDER
+               .requests()
+               .into_iter()
+               .filter(Api::bypasses)
+               .collect::<Vec<Api>>();
+            assert!(
+               direct.is_empty(),
+               "{plugin} wrote Discord's state over HTTP: {direct:?}"
+            );
+         },
          state => panic!("{plugin} did not start as {host}: {state:?}"),
       }
       return;
