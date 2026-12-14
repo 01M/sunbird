@@ -58,8 +58,9 @@ struct BetterFolders;
    settings: Options,
    grants: [],
    description: "Shows open server folders in a column beside the server list and opens or closes folders as you move between servers (Desktop)",
-   version: "0.1.0",
+   version: "0.1.1",
    author: "bilgi42",
+   min_sunbird: "2026.12.13.2208",
    enabled: false,
 )]
 impl Plugin for BetterFolders {}

@@ -293,9 +293,9 @@ struct CustomFolderIcons;
    tags: Hook,
    grants: [gateway, http],
    description: "Shows a picture from a link in place of a server folder's grid of server icons (Desktop, links only)",
-   version: "1.0.0",
+   version: "1.0.1",
    author: "bilgi42",
-   min_sunbird: "2026.12.01.2113",
+   min_sunbird: "2026.12.13.2208",
 )]
 impl Plugin for CustomFolderIcons {
    async fn init() -> Result<(), String> {

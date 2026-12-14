@@ -22,8 +22,9 @@ struct PlainFolderIcons;
    platform: "desktop",
    grants: [],
    description: "Shows a plain folder icon on collapsed server folders instead of their servers' icons (Desktop)",
-   version: "0.1.0",
+   version: "0.1.1",
    author: "bilgi42",
+   min_sunbird: "2026.12.13.2208",
    enabled: false,
 )]
 impl Plugin for PlainFolderIcons {
