@@ -486,6 +486,14 @@ impl Platform for Recorder {
       Ok(())
    }
 
+   fn set_account_switch(&self, key: &str, on: bool) -> Result<(), DiscordError> {
+      self.asked(format!("set_account_switch {key} {on}"), |host| {
+         host.desktop().then_some(()).ok_or(DiscordError::NotOnThisPlatform)
+      })?;
+
+      self.with(|state| state.discord.set_switch(key, on))
+   }
+
    fn front_account(&self) -> FrontAccount {
       FrontAccount::User(ACCOUNT)
    }

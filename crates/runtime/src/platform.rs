@@ -819,6 +819,13 @@ pub trait Platform: Sync {
       Err(DiscordError::NotOnThisPlatform)
    }
 
+   /// Turns the account's switch `key`, a dotted settings key like
+   /// `status.show_current_game`, on or off through Discord's own user
+   /// settings update. Desktop only.
+   fn set_account_switch(&self, _key: &str, _on: bool) -> Result<(), DiscordError> {
+      Err(DiscordError::NotOnThisPlatform)
+   }
+
    /// The account in front, on a platform that keeps several signed in at
    /// once. Plugin hooks ask from Discord's own threads, so it reads only
    /// what the platform already holds and never calls into Discord.

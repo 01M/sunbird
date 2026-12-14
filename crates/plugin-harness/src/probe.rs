@@ -309,8 +309,8 @@ fn script(shell: &str, token: &str, step: &'static str, body: &str) -> Result<St
 }
 
 #[derive(Serialize)]
-struct Press {
-   slot: MountSlot,
+pub struct Press {
+   pub slot: MountSlot,
 }
 
 #[derive(Serialize)]

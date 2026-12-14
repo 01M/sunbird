@@ -76,7 +76,7 @@ pub enum DiscordError {
    #[error("{what} is not found in this Discord build")]
    NotInBuild { what: &'static str },
    #[error("Discord refused the {setting} setting")]
-   SettingRefused { setting: &'static str },
+   SettingRefused { setting: String },
    #[error("Discord's window has not drawn yet")]
    NoWindow,
    #[error("{path}: Discord did not send it")]

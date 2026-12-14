@@ -1469,6 +1469,21 @@ impl<T: Send> discord_write::HostWithStore<T> for HasSelf<Guest> {
       .ok_or("no thread")?
    }
 
+   async fn set_account_switch(
+      accessor: &Accessor<T, Self>,
+      key: String,
+      on: bool,
+   ) -> Result<(), String> {
+      off_thread(&owner(accessor), move || {
+         crate::platform()
+            .ok_or(crate::discord::DiscordError::NotStarted)
+            .and_then(|platform| platform.set_account_switch(&key, on))
+            .map_err(|err| err.to_string())
+      })
+      .await
+      .ok_or("no thread")?
+   }
+
    async fn authorize(
       accessor: &Accessor<T, Self>,
       client_id: u64,

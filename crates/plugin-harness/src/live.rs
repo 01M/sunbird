@@ -21,6 +21,7 @@ use std::{
 
 use phoenix_runtime::{
    Chosen,
+   MountSlot,
    store,
 };
 use serde::Deserialize;
@@ -30,6 +31,7 @@ use crate::{
       self,
       Error,
       Plugin,
+      Press,
       Report,
       Set,
       ask,
@@ -38,6 +40,7 @@ use crate::{
    server::{
       Told,
       Where,
+      Written,
    },
 };
 
@@ -305,6 +308,49 @@ impl Live<'_> {
          })
    }
 
+   /// game-activity-toggle turns `status.show_current_game` off and back on
+   /// through Discord's own settings code, which sends each write to the fake.
+   fn game_activity_toggle(&self, token: &str, report: &mut Report) -> Result<(), Error> {
+      const BUTTONS: &str = "/plugins/game-activity-toggle/buttons";
+      const SETTINGS: &str = "/harness/settings";
+      let written = || {
+         let told = ask(self.fake, "", "GET", SETTINGS, &[])?;
+         serde_json::from_str::<Written>(&told).map_err(|_| {
+            Error::Shape {
+               path: SETTINGS.to_owned(),
+            }
+         })
+      };
+      let press = serde_json::to_vec(&Press {
+         slot: MountSlot::AccountActions,
+      })
+      .map_err(|_| {
+         Error::Shape {
+            path: BUTTONS.to_owned(),
+         }
+      })?;
+
+      // Each press waits for its write, since Discord may send two quick ones
+      // as one.
+      for _ in 0..2 {
+         let before = written()?;
+         ask(self.shell, token, "POST", BUTTONS, &press)?;
+         let flipped = wait("Discord writing the account's settings", TAKEN, || {
+            written()
+               .ok()
+               .filter(|now| now.writes > before.writes && now.shows_game != before.shows_game)
+         });
+         if flipped.is_err() {
+            report.failures.push(format!(
+               "game-activity-toggle's press sent Discord no settings write showing the game {}",
+               if before.shows_game { "hidden" } else { "shown" }
+            ));
+            break;
+         }
+      }
+      Ok(())
+   }
+
    /// block-keywords drops the event, so Discord never stores the message.
    fn block_keywords(&self, token: &str, report: &mut Report) -> Result<(), Error> {
       const SETTING: &str = "/plugins/block-keywords/setting";
@@ -479,6 +525,7 @@ impl Live<'_> {
       probe::record_elements(shell, token, false)?;
       report.take(drawn);
 
+      self.game_activity_toggle(token, &mut report)?;
       report.take(probe::buttons(shell, token)?);
 
       let pushes = SAID

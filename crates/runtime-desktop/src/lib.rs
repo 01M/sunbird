@@ -849,7 +849,11 @@ impl Platform for Desktop {
    }
 
    fn set_game_activity(&self, shown: bool) -> Result<(), DiscordError> {
-      user_settings::set_game_activity(shown)
+      user_settings::set_switch(user_settings::GAME_ACTIVITY, shown)
+   }
+
+   fn set_account_switch(&self, key: &str, on: bool) -> Result<(), DiscordError> {
+      user_settings::set_switch(key, on)
    }
 
    fn front_account(&self) -> FrontAccount {
