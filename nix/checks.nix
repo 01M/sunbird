@@ -136,6 +136,7 @@ let
     desktopLocators
     desktopBuilds
     androidLocators
+    mobileColors
     ;
   pluginChecks = import ./plugin-checks.nix {
     inherit
@@ -162,6 +163,7 @@ in
 androidChecks
 // desktopLocators
 // androidLocators
+// mobileColors
 // pluginChecks
 // lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
   live-linux-x86_64 = import ./live.nix {
