@@ -715,7 +715,7 @@ fn query() -> Result<Option<Update>, String> {
    let sources = crate::repos::sources();
    let mut from_repos = Vec::new();
    let mut origins = BTreeMap::new();
-   for plugin in running {
+   for plugin in running.into_iter().filter(|plugin| plugin.state.supported()) {
       if let Some(repo) = sources.get(&plugin.name) {
          from_repos.push((plugin.name, repo.clone()));
          continue;
