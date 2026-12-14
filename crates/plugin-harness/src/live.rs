@@ -331,6 +331,73 @@ impl Live<'_> {
       Ok(())
    }
 
+   /// Turns on every plugin that is off and supported here, and fails where
+   /// one then stays off.
+   fn plugins(&self, token: &str) -> Result<Report, Error> {
+      let shell = self.shell;
+      let mut report = Report::default();
+      let list = || {
+         ask(shell, token, "GET", "/plugins", &[]).and_then(|plugins| {
+            serde_json::from_str::<Vec<Plugin>>(&plugins).map_err(|_| {
+               Error::Shape {
+                  path: "/plugins".to_owned(),
+               }
+            })
+         })
+      };
+
+      let off = list()?
+         .into_iter()
+         .filter(|plugin| plugin.supported && !plugin.enabled)
+         .collect::<Vec<_>>();
+      for plugin in &off {
+         let path = format!("/plugins/{}/enable", plugin.name);
+         if let Err(error) = ask(shell, token, "POST", &path, &[]) {
+            report
+               .failures
+               .push(format!("plugin {} did not turn on: {error}", plugin.name));
+         }
+      }
+      if !off.is_empty() {
+         thread::sleep(probe::SETTLE);
+      }
+
+      let listed = list()?;
+      let built = fs::read_dir(self.data.join("sunbird").join("plugins"))
+         .into_iter()
+         .flatten()
+         .filter_map(Result::ok)
+         .filter(|entry| entry.path().extension().is_some_and(|kind| kind == "wasm"))
+         .count();
+      let started = listed
+         .iter()
+         .filter(|plugin| plugin.enabled && plugin.error.is_none())
+         .count();
+      let unsupported = listed.iter().filter(|plugin| !plugin.supported).count();
+      report.notes.push(format!(
+         "{started} of {} supported plugins started ({} turned on here), {unsupported} not \
+          supported on this client",
+         listed.len() - unsupported,
+         off.len()
+      ));
+      for plugin in listed
+         .iter()
+         .filter(|plugin| plugin.supported && !plugin.enabled)
+      {
+         report.failures.push(format!(
+            "plugin {} stayed off after it was turned on",
+            plugin.name
+         ));
+      }
+      if listed.len() < built {
+         report.failures.push(format!(
+            "the client lists {} plugins of the {built} in its folder",
+            listed.len()
+         ));
+      }
+      Ok(report)
+   }
+
    /// Runs every step, and reports what did not hold.
    ///
    /// # Errors
@@ -359,28 +426,7 @@ impl Live<'_> {
       // Plugins start once the account is in.
       thread::sleep(probe::SETTLE);
 
-      let mut report = Report::default();
-      let listed = ask(shell, token, "GET", "/plugins", &[])?;
-      let listed = serde_json::from_str::<Vec<Plugin>>(&listed).map_err(|_| shape("/plugins"))?;
-      let built = fs::read_dir(home.join("plugins"))
-         .into_iter()
-         .flatten()
-         .filter_map(Result::ok)
-         .filter(|entry| entry.path().extension().is_some_and(|kind| kind == "wasm"))
-         .count();
-      let started = listed
-         .iter()
-         .filter(|plugin| plugin.enabled && plugin.error.is_none())
-         .count();
-      report
-         .notes
-         .push(format!("{started} of {} plugins started", listed.len()));
-      if listed.len() < built {
-         report.failures.push(format!(
-            "the client lists {} plugins of the {built} in its folder",
-            listed.len()
-         ));
-      }
+      let mut report = self.plugins(token)?;
       report.take(probe::probe(shell, token)?);
 
       let spot = ask(self.fake, "", "GET", "/harness/channel", &[])?;

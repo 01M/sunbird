@@ -82,9 +82,10 @@ struct Health {
 
 #[derive(Deserialize)]
 pub struct Plugin {
-   name:                String,
-   pub enabled:  bool,
-   pub error:    Option<String>,
+   pub name:      String,
+   pub enabled:   bool,
+   pub supported: bool,
+   pub error:     Option<String>,
 }
 
 /// The most fields of a table the harness does not write that a report names.
