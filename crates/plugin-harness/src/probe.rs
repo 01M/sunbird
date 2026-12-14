@@ -440,12 +440,18 @@ struct Place {
    anchor: &'static str,
 }
 
-const PLACES: [Place; 2] = [
+const PLACES: [Place; 3] = [
    Place {
       slot:   "composer-actions",
       hook:   "composer_buttons",
       prefix: "sunbird-composer-",
       anchor: "emoji-tooltip",
+   },
+   Place {
+      slot:   "account-actions",
+      hook:   "user_panel",
+      prefix: "sunbird-account-",
+      anchor: "account-row",
    },
    Place {
       slot:   "header-actions",
