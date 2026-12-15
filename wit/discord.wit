@@ -98,6 +98,7 @@ interface discord-write {
    use discord.{interceptor, request-error, response, route};
 
    enum write-method { post, put, patch, delete }
+   enum voice-action { toggle-mute, toggle-deafen, leave }
 
    record write {
       method: write-method,
@@ -122,6 +123,9 @@ interface discord-write {
    /// new one never changes this interface, and one the running build refuses is an error.
    /// Desktop only.
    set-account-switch: async func(key: string, on: bool) -> result<_, string>;
+   /// Toggles mute or deafen, or leaves the voice channel, the way Discord's own buttons do.
+   /// Desktop only.
+   voice: async func(action: voice-action) -> result<_, string>;
    /// Opens Discord's own authorize screen for OAuth2 application `client-id` and returns the
    /// redirect URL (`redirect-uri?code=...`) once the user approves, within 10 minutes. The URL
    /// holds a credential.

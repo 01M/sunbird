@@ -1484,6 +1484,29 @@ impl<T: Send> discord_write::HostWithStore<T> for HasSelf<Guest> {
       .ok_or("no thread")?
    }
 
+   async fn voice(
+      accessor: &Accessor<T, Self>,
+      action: discord_write::VoiceAction,
+   ) -> Result<(), String> {
+      let asked = match action {
+         discord_write::VoiceAction::ToggleMute => crate::VoiceAction::ToggleMute,
+         discord_write::VoiceAction::ToggleDeafen => crate::VoiceAction::ToggleDeafen,
+         discord_write::VoiceAction::Leave => crate::VoiceAction::Leave,
+      };
+      // A blocking hook holds up the UI thread the action runs on.
+      if accessor.with(|mut access| access.get().blocking) {
+         return Err("voice can't run from a blocking hook".to_owned());
+      }
+      off_thread(&owner(accessor), move || {
+         crate::platform()
+            .ok_or(crate::discord::DiscordError::NotStarted)
+            .and_then(|platform| platform.voice(asked))
+            .map_err(|err| err.to_string())
+      })
+      .await
+      .ok_or("no thread")?
+   }
+
    async fn authorize(
       accessor: &Accessor<T, Self>,
       client_id: u64,

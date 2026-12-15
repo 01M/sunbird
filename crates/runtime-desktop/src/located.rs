@@ -340,6 +340,10 @@ pub static WINDOW_FRAMES: Locator<phoenix_sigs::locate::frames::WindowFrames> =
       phoenix_sigs::locate::frames::window_frames(ix)
    });
 pub static MARK_READ: Locator<MarkRead> = Locator::new("menu::mark_read", |ix| menu::mark_read(ix));
+pub static VOICE_CONTROLS: Locator<locate::voice_controls::VoiceControls> =
+   Locator::new("voice_controls::voice_controls", |ix| {
+      locate::voice_controls::voice_controls(ix)
+   });
 pub static USER_SETTINGS_SET: Locator<usize> =
    Locator::new("settings::user_settings_set", |ix| {
       phoenix_sigs::locate::settings::user_settings_set(ix)
@@ -480,6 +484,7 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &BUILD_EXPIRY,
       &MANA_THEME,
       &MARK_READ,
+      &VOICE_CONTROLS,
       &BUILTIN_TABLE,
       &BUILTIN_CODE,
       &SUBMIT,

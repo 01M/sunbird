@@ -1169,13 +1169,15 @@ declare namespace Phoenix {
   /// What the plugin's `phoenix` object reaches. Anything left out is missing or refused.
   /// - `gateway` every hook point and `stores`.
   /// - `discord` any `phoenix.discord` request or interceptor, made as the user.
+  /// - `discord-read` and `discord-write` the GET half and the changing half of `discord`.
   /// - `http` `fetch` to any host, and images and links Discord draws from any host.
   /// - `messages` `phoenix.messages`, which reads and rewrites message and composer text.
   /// - `gateway-send` `gateway.onSend`, which changes or drops the frames the client sends.
   /// - `hooks` `bridge` and the raw view tree, plus everything above.
   /// - `native` `phoenix.native`, which loads the plugin's own native library. Not implied by
   ///   `hooks`: the user accepts it in a warning dialog first, and until then `native` is missing.
-  type Permission = "gateway" | "discord" | "http" | "messages" | "gateway-send" | "hooks" | "native";
+  type Permission = "gateway" | "discord" | "discord-read" | "discord-write" | "http" | "messages"
+    | "gateway-send" | "hooks" | "native";
 
   type Platform = "android" | "ios" | "windows" | "linux" | "macos";
   type PluginPlatform = "mobile" | "desktop" | Platform
@@ -1295,6 +1297,9 @@ declare namespace Phoenix {
     ): Remover;
     /// The signed-in user from the app's cache, or null before the first login has synced.
     me(): Promise<CurrentUser | null>;
+    /// Toggles mute or deafen, or leaves the voice channel, the way Discord's own buttons do.
+    /// Needs `discord-write`. Desktop on x86-64 and macOS only; rejects elsewhere.
+    voice(action: "toggleMute" | "toggleDeafen" | "leave"): Promise<void>;
     request(path: string, init?: FetchInit): Promise<FetchResponse>;
     get(path: string, init?: FetchInit): Promise<FetchResponse>;
     delete(path: string, init?: FetchInit): Promise<FetchResponse>;

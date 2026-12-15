@@ -114,6 +114,8 @@ pub mod video;
 #[cfg(desktop_locators)]
 pub mod views;
 #[cfg(desktop_locators)]
+pub mod voice_controls;
+#[cfg(desktop_locators)]
 pub mod voice_join;
 #[cfg(desktop_locators)]
 pub mod titlebar;
@@ -806,6 +808,18 @@ pub const LOCATORS: &[Locator] = &[
             hookable(ix, join)?;
          }
          Ok(format!("{found:x?}"))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "voice controls",
+      families: DESKTOP,
+      run:      |ix| {
+         if redraw_desktop(ix) {
+            voice_controls::voice_controls(ix).map(|found| format!("{found:x?}"))
+         } else {
+            Ok("unsupported desktop target".to_owned())
+         }
       },
    },
    #[cfg(desktop_locators)]

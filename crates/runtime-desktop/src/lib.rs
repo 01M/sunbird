@@ -116,6 +116,8 @@ mod channel;
 #[path = "../../inject/src/version_info.rs"]
 mod version_info;
 mod views;
+#[cfg(any(x86_desktop, target_os = "macos"))]
+mod voice;
 #[cfg(any(x86_desktop, arm64_desktop))]
 mod voice_join;
 #[cfg(all(target_os = "linux", x86_desktop))] mod wheel;
@@ -547,6 +549,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("clients", || clients::install(&image, &ix));
    feature("user_settings", || user_settings::install(&ix));
    #[cfg(any(x86_desktop, target_os = "macos"))]
+   feature("voice", || voice::install(&ix));
+   #[cfg(any(x86_desktop, target_os = "macos"))]
    feature("mark_read", || read_state::install(&ix));
    #[cfg(any(x86_desktop, target_os = "macos"))]
    feature("gpui_actions", || gpui_actions::install(&ix));
@@ -909,6 +913,11 @@ impl Platform for Desktop {
 
    fn set_account_switch(&self, key: &str, on: bool) -> Result<(), DiscordError> {
       user_settings::set_switch(key, on)
+   }
+
+   #[cfg(any(x86_desktop, target_os = "macos"))]
+   fn voice(&self, action: phoenix_runtime::VoiceAction) -> Result<(), DiscordError> {
+      voice::run(action)
    }
 
    fn front_account(&self) -> FrontAccount {

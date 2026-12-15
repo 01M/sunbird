@@ -44,6 +44,7 @@ use phoenix_runtime::{
    ThemeInfo,
    Tweak,
    UiRefusal,
+   VoiceAction,
    WasmAction,
    WasmCommand,
    WasmCompletions,
@@ -492,6 +493,12 @@ impl Platform for Recorder {
       })?;
 
       self.with(|state| state.discord.set_switch(key, on))
+   }
+
+   fn voice(&self, action: VoiceAction) -> Result<(), DiscordError> {
+      self.asked(format!("voice {action:?}"), |host| {
+         host.desktop().then_some(()).ok_or(DiscordError::NotOnThisPlatform)
+      })
    }
 
    fn front_account(&self) -> FrontAccount {

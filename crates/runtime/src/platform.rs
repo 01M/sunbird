@@ -53,6 +53,14 @@ pub struct DiscordBuild {
    pub distro: &'static str,
 }
 
+/// What `phoenix.discord.voice` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceAction {
+   ToggleMute,
+   ToggleDeafen,
+   Leave,
+}
+
 /// Where a wasm plugin's button goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -929,6 +937,12 @@ pub trait Platform: Sync {
    /// `status.show_current_game`, on or off through Discord's own user
    /// settings update. Desktop only.
    fn set_account_switch(&self, _key: &str, _on: bool) -> Result<(), DiscordError> {
+      Err(DiscordError::NotOnThisPlatform)
+   }
+
+   /// Mutes, deafens or leaves voice the way Discord's own buttons do.
+   /// Desktop only.
+   fn voice(&self, _action: VoiceAction) -> Result<(), DiscordError> {
       Err(DiscordError::NotOnThisPlatform)
    }
 
