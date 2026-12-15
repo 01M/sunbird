@@ -701,6 +701,8 @@ pub mod buttons {
          crate::user_panel::join(out);
       } else if in_panel && id == ACCOUNT_ANCHOR {
          let _ = panic::catch_unwind(AssertUnwindSafe(|| join_account(out)));
+      } else {
+         crate::user_panel::clear_under(id, out);
       }
       out
    }
