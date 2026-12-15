@@ -653,6 +653,13 @@ pub fn wasm_decorate(decoration: Decoration, id: u64) -> Vec<Rendered> {
    wasm::decorations::render(decoration, id)
 }
 
+/// Non-blocking variant of [`wasm_decorate`] for UI-thread fast paths:
+/// returns `None` when any active plugin store lock is currently held.
+#[must_use]
+pub fn wasm_try_decorate(decoration: Decoration, id: u64) -> Option<Vec<Rendered>> {
+   wasm::decorations::try_render(decoration, id)
+}
+
 /// What wasm decorator `decorator` draws for `id`. Blocks on its plugin, so
 /// call it off Discord's UI threads.
 #[must_use]
