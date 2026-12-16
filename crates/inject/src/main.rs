@@ -211,15 +211,26 @@ mod windows {
             })
    }
 
-   /// Shows `text` in a message box, since the launcher has no console.
+   /// Shows `text` in a message box with the error icon, since the launcher
+   /// has no console.
    pub fn alert(text: &str) {
+      message(text, 0x10);
+   }
+
+   /// Shows `text` in a message box with the information icon, for news that
+   /// is not a failure.
+   fn inform(text: &str) {
+      message(text, 0x40);
+   }
+
+   fn message(text: &str, icon: u32) {
       // SAFETY: both strings are NUL-terminated and outlive the call.
       unsafe {
          MessageBoxW(
             ptr::null_mut(),
             wide(text).as_ptr(),
             wide("Sunbird").as_ptr(),
-            0x10,
+            icon,
          )
       };
    }
@@ -722,7 +733,7 @@ mod windows {
          Choice::Declined => None,
          Choice::NoDialog => {
             let index = apps.iter().position(|app| app == default).unwrap_or(0);
-            alert(&format!(
+            inform(&format!(
                "Sunbird found {} Discord Phoenix installs and starts the one in {}.\n\nRun the \
                 Sunbird installer with --discord <folder> to start another.",
                apps.len(),
@@ -1113,7 +1124,7 @@ mod windows {
    fn reinstall_discord(local: &Path, home: &Path, asked: Option<Channel>) -> misstep::Result<()> {
       let app = default_app(local);
       if let Some(version) = install_discord(local, home, channel(local, &app, asked)?)? {
-         alert(&format!(
+         inform(&format!(
             "Discord {version} is installed in {}.",
             app.display()
          ));
@@ -1766,7 +1777,7 @@ mod windows {
                home.display()
             ));
          },
-         _ => alert("Sunbird is uninstalled. Discord itself was not changed."),
+         _ => inform("Sunbird is uninstalled. Discord itself was not changed."),
       }
    }
 
