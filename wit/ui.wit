@@ -344,7 +344,7 @@ interface ui {
       /// A person, wherever one is right clicked: the member list, a message's author, a voice
       /// channel, a DM.
       user,
-      /// A channel in the server's channel list.
+      /// A channel in the server's channel list or a group DM.
       channel,
       /// A server in the server list.
       guild,
@@ -492,11 +492,71 @@ interface ui {
    /// A user panel showing `panel`, or hidden until its first `update` with `none`. Desktop
    /// only.
    add-user-panel: func(panel: option<panel>) -> result<user-panel, ui-error>;
+
+   enum dm-section-order {
+      /// Preserves Discord's most-recent-message ordering.
+      recent,
+      /// Preserves the order of `channels` supplied by the plugin.
+      custom,
+   }
+
+   /// A collapsible named section in the Home DM list.
+   record dm-section {
+      id: string,
+      name: string,
+      color: option<rgb>,
+      channels: list<snowflake>,
+      collapsed: bool,
+      order: dm-section-order,
+   }
+
+   /// Custom sections shown above the native Direct Messages section.
+   record dm-list-layout {
+      sections: list<dm-section>,
+      /// Whether clicking the native Direct Messages header toggles collapse.
+      dm-section-collapsible: bool,
+      /// Whether the native Direct Messages section is collapsed.
+      dm-section-collapsed: bool,
+   }
+
+   /// Reorder a custom section before or after another section.
+   record dm-section-move {
+      section: string,
+      target: string,
+      after: bool,
+   }
+
+   /// Move or pin a DM channel into a section (optionally before or after a
+   /// sibling channel), or unpin it when `section` is `none`.
+   record dm-channel-move {
+      channel: snowflake,
+      section: option<string>,
+      target: option<snowflake>,
+      after: bool,
+   }
+
+   variant dm-section-event {
+      toggle(string),
+      context-menu(string),
+      toggle-dm-section,
+      move-section(dm-section-move),
+      move-channel(dm-channel-move),
+   }
+
+   /// Owns the Home DM list layout override until dropped.
+   resource dm-list {
+      update: func(layout: dm-list-layout);
+   }
+
    /// Draws the `http` or `https` picture at `url` in place of a server folder's grid of server
    /// icons while the folder is collapsed, until the result is dropped. `folder` is the folder's
    /// id from the user's `guild_folders` settings. The latest picture set for a folder shows, and
    /// until it loads the folder keeps what it drew last. Desktop only.
    set-folder-icon: func(folder: u64, url: string) -> result<mounted, ui-error>;
+   /// Replaces the Home DM list layout with custom sections above the native Direct Messages
+   /// section until the result is dropped. One plugin may own it at a time; returns `refused` if
+   /// already claimed. Desktop only.
+   set-dm-list: func(layout: dm-list-layout) -> result<dm-list, ui-error>;
    /// Asks `click-handler.message-clicked` on each single left click on a message. Desktop only.
    add-message-click: func(tag: u32) -> result<mounted, ui-error>;
    /// The keys held down in Discord's window right now, read from the OS so a click handler sees
@@ -590,4 +650,11 @@ interface voice-join-handler {
    /// The user picked voice channel `channel` to join, and Discord has not connected yet. Runs on
    /// Discord's UI thread, so it answers without waiting on anything.
    on-voice-join-request: func(tag: u32, channel: snowflake) -> verdict;
+}
+
+/// Apart from `ui-handler` so plugins built before it still load.
+interface dm-list-handler {
+   use ui.{dm-section-event};
+
+   on-dm-section: async func(event: dm-section-event);
 }

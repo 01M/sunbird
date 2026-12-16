@@ -265,6 +265,7 @@ pub struct Exports {
    voice:         Option<handlers::voice_join_handler::Guest>,
    account:       Option<handlers::account_handler::Guest>,
    gateway_send:  Option<handlers::gateway_send_handler::Guest>,
+   dm_list:       Option<handlers::dm_list_handler::Guest>,
 }
 
 use bindings::exports::sunbird::plugin as handlers;
@@ -303,6 +304,7 @@ impl Exports {
          voice:         optional!(voice_join_handler),
          account:       optional!(account_handler),
          gateway_send:  optional!(gateway_send_handler),
+         dm_list:       optional!(dm_list_handler),
       })
    }
 }

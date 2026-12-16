@@ -243,12 +243,28 @@ impl guest_log::Host for Guest {
 /// reads writes still queued and two writers never race on one file.
 #[derive(Default)]
 pub(crate) struct Stored {
-   values:  Option<BTreeMap<String, Box<RawValue>>>,
+   values:      Option<BTreeMap<String, Box<RawValue>>>,
    /// `values` changed since the writer last took them.
-   dirty:   bool,
-   writing: bool,
+   dirty:       bool,
+   writing:     bool,
    /// A write failed since the plugin last stored something.
-   failed:  bool,
+   failed:      bool,
+   /// Whether the plugin's last read failed, so it holds defaults: writes
+   /// wait for a read that succeeds, or they would replace the file with them.
+   last_read:   LastRead,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum LastRead {
+   #[default]
+   Read,
+   Failed,
+}
+
+impl LastRead {
+   const fn of<T, E>(read: &Result<T, E>) -> Self {
+      if read.is_ok() { Self::Read } else { Self::Failed }
+   }
 }
 
 static STORED: Mutex<BTreeMap<PathBuf, Weak<Mutex<Stored>>>> = Mutex::new(BTreeMap::new());
@@ -385,19 +401,28 @@ impl Guest {
 
 impl storage::Host for Guest {
    fn get(&mut self, key: String) -> Option<String> {
-      self
-         .with_stored(|values| values.get(&key).map(|value| value.get().to_owned()))
-         .ok()
-         .flatten()
+      let read = self.with_stored(|values| values.get(&key).map(|value| value.get().to_owned()));
+      lock(&self.plugin.stored).last_read = LastRead::of(&read);
+      read.ok().flatten()
    }
 
    fn set(&mut self, key: String, json: String) -> Result<(), storage::StorageError> {
+      if lock(&self.plugin.stored).last_read == LastRead::Failed {
+         return Err(storage::StorageError::Disk);
+      }
       let value = RawValue::from_string(json).map_err(|_| storage::StorageError::BadJson)?;
       self.with_stored(|values| values.insert(key, value))?;
       self.write_behind()
    }
 
    fn delete(&mut self, key: String) {
+      if lock(&self.plugin.stored).last_read == LastRead::Failed {
+         log::error!(
+            "[{}] storage: refusing delete after failed initial read",
+            self.plugin.name
+         );
+         return;
+      }
       if self.with_stored(|values| values.remove(&key).is_some()) == Ok(true)
          && let Err(err) = self.write_behind()
       {
@@ -406,9 +431,9 @@ impl storage::Host for Guest {
    }
 
    fn keys(&mut self) -> Vec<String> {
-      self
-         .with_stored(|values| values.keys().cloned().collect())
-         .unwrap_or_default()
+      let read = self.with_stored(|values| values.keys().cloned().collect());
+      lock(&self.plugin.stored).last_read = LastRead::of(&read);
+      read.unwrap_or_default()
    }
 }
 
@@ -2208,6 +2233,17 @@ impl Drop for UserPanel {
    }
 }
 
+/// Host handle for the custom Home DM list layout registration.
+pub struct DmList {
+   pub(crate) id: u64,
+}
+
+impl Drop for DmList {
+   fn drop(&mut self) {
+      actions::remove_dm_list(self.id);
+   }
+}
+
 /// The platform id for each button tag in `tags`. A button keeps the id a
 /// button with its tag held in `held`, so a press on the frame still on
 /// screen means the same thing after a redraw; a tag new to the panel gets
@@ -2313,6 +2349,20 @@ impl ui::HostUserPanel for Guest {
    }
 
    fn drop(&mut self, held: Resource<UserPanel>) -> wasmtime::Result<()> {
+      self.table.delete(held)?;
+      Ok(())
+   }
+}
+
+impl ui::HostDmList for Guest {
+   fn update(&mut self, held: Resource<DmList>, layout: ui::DmListLayout) {
+      let Ok(dm_list) = self.table.get(&held) else {
+         return;
+      };
+      actions::update_dm_list(dm_list.id, layout);
+   }
+
+   fn drop(&mut self, held: Resource<DmList>) -> wasmtime::Result<()> {
       self.table.delete(held)?;
       Ok(())
    }
@@ -2846,6 +2896,16 @@ impl ui::Host for Guest {
          .table
          .push(Mounted::FolderIcon(id))
          .map_err(|_| ui::UiError::Failed)
+   }
+
+   fn set_dm_list(&mut self, layout: ui::DmListLayout) -> Result<Resource<DmList>, ui::UiError> {
+      let id = next_id();
+      actions::set_dm_list(id, self.session.clone(), layout)?;
+      let Ok(held) = self.table.push(DmList { id }) else {
+         actions::remove_dm_list(id);
+         return Err(ui::UiError::Failed);
+      };
+      Ok(held)
    }
 
    fn add_message_click(&mut self, tag: u32) -> Result<Resource<Mounted>, ui::UiError> {

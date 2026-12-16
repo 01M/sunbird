@@ -166,16 +166,13 @@ static MENU_SYMS: OnceLock<MenuSymbols> = OnceLock::new();
 
 /// Each detour's own original, stored right after the hook that made it: a
 /// detour without one has nowhere to send the call.
-static ROWS_ORIG: [OnceLock<MenuRowsFn>; 3] =
-   [OnceLock::new(), OnceLock::new(), OnceLock::new()];
-static TARGET_ORIG: [OnceLock<BuildTargetFn>; 3] =
-   [OnceLock::new(), OnceLock::new(), OnceLock::new()];
-static TARGET_ROWS_SLOT: [OnceLock<usize>; 3] =
-   [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+static ROWS_ORIG: [OnceLock<MenuRowsFn>; 4] = [const { OnceLock::new() }; 4];
+static TARGET_ORIG: [OnceLock<BuildTargetFn>; 4] = [const { OnceLock::new() }; 4];
+static TARGET_ROWS_SLOT: [OnceLock<usize>; 4] = [const { OnceLock::new() }; 4];
 /// Which argument after the return slot each builder takes its id in.
-static TARGET_ID_ARG: [OnceLock<usize>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+static TARGET_ID_ARG: [OnceLock<usize>; 4] = [const { OnceLock::new() }; 4];
 /// The item type each rows step walks, when it isn't the message menu's.
-static ROWS_ITEMS: [OnceLock<ItemMenu>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+static ROWS_ITEMS: [OnceLock<ItemMenu>; 4] = [const { OnceLock::new() }; 4];
 static SELECT_ORIG: OnceLock<(ItemSelectFn, u64)> = OnceLock::new();
 /// The id prefix of the rows [`append_item_rows`] adds, short enough that
 /// `smol_str` keeps the whole id inline.
@@ -192,7 +189,7 @@ pub fn supports(target: MenuTarget) -> bool {
    match target {
       MenuTarget::Message => MENU_SYMS.get().is_some(),
       MenuTarget::User => TARGET_ORIG[0].get().is_some(),
-      MenuTarget::Channel => TARGET_ORIG[1].get().is_some(),
+      MenuTarget::Channel => TARGET_ORIG[1].get().is_some() || TARGET_ORIG[3].get().is_some(),
       MenuTarget::Guild => TARGET_ORIG[2].get().is_some(),
    }
 }
@@ -831,6 +828,7 @@ fn install_target_menus(image: &Image<'static>, ix: &crate::located::LazyIndex<'
       ("person", &menus.user),
       ("channel", &menus.channel),
       ("server", &menus.guild),
+      ("group dm", &menus.group_dm),
    ]
    .map(|(what, menu)| {
       menu
@@ -850,6 +848,7 @@ fn install_target_menus(image: &Image<'static>, ix: &crate::located::LazyIndex<'
       rows_detour::<0> as *const () as usize,
       rows_detour::<1> as *const () as usize,
       rows_detour::<2> as *const () as usize,
+      rows_detour::<3> as *const () as usize,
    ];
    let mut hooked_rows = Vec::with_capacity(unique.len());
    let items_of = |step: usize| {
@@ -888,6 +887,7 @@ fn install_target_menus(image: &Image<'static>, ix: &crate::located::LazyIndex<'
       target_detour::<0> as *const () as usize,
       target_detour::<1> as *const () as usize,
       target_detour::<2> as *const () as usize,
+      target_detour::<3> as *const () as usize,
    ];
    for (kind_idx, menu) in menus.into_iter().enumerate() {
       let Some((what, menu)) = menu else {
@@ -956,7 +956,7 @@ unsafe extern "C" fn target_detour<const KIND: usize>(
    };
    let target = match KIND {
       0 => Target::User(id),
-      1 => Target::Channel(id),
+      1 | 3 => Target::Channel(id),
       _ => Target::Guild(id),
    };
    let held = BUILDING.replace((active(target.kind()) > 0).then_some((rows_slot, target)));

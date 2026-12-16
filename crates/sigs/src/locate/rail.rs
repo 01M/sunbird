@@ -1186,9 +1186,8 @@ fn until_written(steps: &[Step], reg: Reg) -> &[Step] {
    &steps[..end]
 }
 
-/// The one function loading `key`. Ids sit back to back without a NUL, so
-/// this counts loads of the id's first byte, as `counts` does.
-pub(crate) fn loader(ix: &Index<'_>, key: &[u8]) -> Found<usize> {
+/// Every function loading `key` by its first byte.
+pub(crate) fn loaders(ix: &Index<'_>, key: &[u8]) -> Found<Vec<usize>> {
    let name = String::from_utf8_lossy(key);
    let mut funcs = ix
       .text(key)
@@ -1202,5 +1201,13 @@ pub(crate) fn loader(ix: &Index<'_>, key: &[u8]) -> Found<usize> {
       .collect::<Found<Vec<_>>>()?;
    funcs.sort_unstable();
    funcs.dedup();
+   Ok(funcs)
+}
+
+/// The one function loading `key`. Ids sit back to back without a NUL, so
+/// this counts loads of the id's first byte, as `counts` does.
+pub(crate) fn loader(ix: &Index<'_>, key: &[u8]) -> Found<usize> {
+   let name = String::from_utf8_lossy(key);
+   let funcs = loaders(ix, key)?;
    one(&format!("{name} loader"), &funcs)
 }

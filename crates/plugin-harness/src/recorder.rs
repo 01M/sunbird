@@ -27,6 +27,7 @@ use phoenix_runtime::{
    ButtonSpec,
    ChoiceSpec,
    CommandRefusal,
+   DmListLayoutSpec,
    Face,
    HeldKeys,
    Here,
@@ -115,6 +116,8 @@ struct State {
    web:      Vec<(String, u16, Vec<u8>)>,
    /// The panel drawn above the account's own, when one is.
    panel:    Option<PanelSpec>,
+   /// The custom Home DM list layout when a plugin holds it.
+   dm_list:  Option<(u64, DmListLayoutSpec)>,
    /// The page the plugins last opened, as last drawn.
    page:     Option<(u64, PageSpec)>,
    /// The options the user takes in the pickers still to come.
@@ -243,6 +246,7 @@ impl Recorder {
             hidden:   Vec::new(),
             web:      Vec::new(),
             panel:    None,
+            dm_list:  None,
             page:     None,
             picks:    VecDeque::new(),
             buttons:  Vec::new(),
@@ -312,6 +316,10 @@ impl Recorder {
 
    pub fn panel(&self) -> Option<PanelSpec> {
       self.with(|state| state.panel.clone())
+   }
+
+   pub fn dm_list(&self) -> Option<DmListLayoutSpec> {
+      self.with(|state| state.dm_list.as_ref().map(|(_, layout)| layout.clone()))
    }
 
    pub fn web(&self, url: &str, status: u16, body: Vec<u8>) {
@@ -648,6 +656,30 @@ impl Platform for Recorder {
       self.with(|state| state.panel = None);
    }
 
+   fn set_dm_list(&self, id: u64, layout: DmListLayoutSpec) -> Result<(), UiRefusal> {
+      self.asked(format!("set_dm_list {id:?}"), Host::desktop_ui)?;
+      self.keep(format!("dm_list {id}"));
+      self.with(|state| state.dm_list = Some((id, layout)));
+      Ok(())
+   }
+
+   fn update_dm_list(&self, id: u64, layout: DmListLayoutSpec) {
+      record(format!("update_dm_list {id:?}"));
+      self.with(|state| {
+         if let Some((held, current)) = &mut state.dm_list
+            && *held == id
+         {
+            *current = layout;
+         }
+      });
+   }
+
+   fn remove_dm_list(&self, id: u64) {
+      record(format!("remove_dm_list {id:?}"));
+      self.free(&format!("dm_list {id}"));
+      self.with(|state| state.dm_list.take_if(|(held, _)| *held == id));
+   }
+
    fn update_page(&self, id: u64, page: &PageSpec) {
       record(format!("update_page {id:?} {page:?}"));
       self.with(|state| state.page = Some((id, page.clone())));
@@ -690,6 +722,7 @@ impl Platform for Recorder {
    fn action_removed(&self, action: &WasmAction) {
       record(format!("action_removed {action:?}"));
       self.free(&format!("action {}", action.id));
+      self.with(|state| state.actions.retain(|(_, _, id)| *id != action.id));
    }
 
    fn gif_action_removed(&self, action: &WasmGifAction) {

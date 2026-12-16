@@ -31,12 +31,14 @@ use crate::{
 
 #[derive(Default)]
 struct Channel {
-   unread:   bool,
-   muted:    bool,
-   mentions: u32,
+   unread:     bool,
+   muted:      bool,
+   mentions:   u32,
+   kind:       u8,
+   recipients: Vec<u64>,
    /// The newest message's id.
-   last:     Option<u64>,
-   cached:   Cached,
+   last:       Option<u64>,
+   cached:     Cached,
 }
 
 /// How the cache keeps a channel next to what Discord knows of it.
@@ -492,10 +494,15 @@ impl Discord {
             id:              id.to_string(),
             guild_id:        server.map(|server| server.to_string()),
             nsfw:            false,
-            kind:            u8::from(server.is_none()),
+            kind:            if channel.kind != 0 {
+               channel.kind
+            } else {
+               u8::from(server.is_none())
+            },
             flags:           0,
             position:        0,
             last_message_id: listed.map(|last| last.to_string()),
+            recipient_ids:   channel.recipients.iter().map(u64::to_string).collect(),
          })?);
          if let Some(last) = channel.last.filter(|_| channel.cached != Cached::Unopened) {
             let acked = if channel.unread { last - 1 } else { last };
@@ -595,6 +602,28 @@ impl Discord {
       if let Some(server) = server.and_then(|server| self.server(server)) {
          server.channels.push(id);
       }
+      id
+   }
+
+   /// A 1-on-1 DM with `user`.
+   pub fn add_dm_with(&mut self, user: u64) -> u64 {
+      let id = self.next();
+      self.channels.push((id, Channel {
+         kind: 1,
+         recipients: vec![user],
+         ..Channel::default()
+      }));
+      id
+   }
+
+   /// A group DM containing `users`.
+   pub fn add_group_dm(&mut self, users: &[u64]) -> u64 {
+      let id = self.next();
+      self.channels.push((id, Channel {
+         kind: 3,
+         recipients: users.to_vec(),
+         ..Channel::default()
+      }));
       id
    }
 
@@ -831,6 +860,14 @@ struct Versioned {
 }
 
 #[derive(Serialize)]
+struct PrivateChannel<'discord> {
+   id:            String,
+   r#type:        u8,
+   recipient_ids: Vec<String>,
+   recipients:    Vec<Person<'discord>>,
+}
+
+#[derive(Serialize)]
 struct Ready<'discord> {
    v:                       u32,
    user:                    Myself<'discord>,
@@ -839,7 +876,7 @@ struct Ready<'discord> {
    guilds:                  Vec<Whole<'discord>>,
    users:                   Vec<Person<'discord>>,
    merged_members:          Vec<Vec<Membership<'discord>>>,
-   private_channels:        [(); 0],
+   private_channels:        Vec<PrivateChannel<'discord>>,
    relationships:           [(); 0],
    presences:               [(); 0],
    sessions:                [(); 0],
@@ -1191,6 +1228,19 @@ impl Discord {
                .collect()
          })
          .collect();
+      let private_channels = self
+         .channels
+         .iter()
+         .filter(|(_, channel)| matches!(channel.kind, 1 | 3))
+         .map(|(id, channel)| {
+            PrivateChannel {
+               id:            id.to_string(),
+               r#type:        channel.kind,
+               recipient_ids: channel.recipients.iter().map(u64::to_string).collect(),
+               recipients:    channel.recipients.iter().map(|u| self.person(*u)).collect(),
+            }
+         })
+         .collect();
       serde_json::to_string(&Ready {
          v: 9,
          user: self.myself(),
@@ -1199,7 +1249,7 @@ impl Discord {
          guilds,
          users: self.users.iter().map(|user| self.person(*user)).collect(),
          merged_members,
-         private_channels: [],
+         private_channels,
          relationships: [],
          presences: [],
          sessions: [],

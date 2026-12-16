@@ -347,6 +347,67 @@ pub struct WasmDecorator {
    pub title:      String,
 }
 
+/// How a DM section orders its channels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DmSectionOrder {
+   Recent,
+   Custom,
+}
+
+/// A collapsible named section in the desktop Home DM list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DmSectionSpec {
+   pub id:        String,
+   pub name:      String,
+   pub color:     Option<u32>,
+   pub channels:  Vec<u64>,
+   pub collapsed: bool,
+   pub order:     DmSectionOrder,
+}
+
+/// Custom sections and native-header configuration for the desktop Home DM list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DmListLayoutSpec {
+   pub sections:               Vec<DmSectionSpec>,
+   pub dm_section_collapsible: bool,
+   pub dm_section_collapsed:   bool,
+}
+
+impl DmListLayoutSpec {
+   #[must_use]
+   pub fn has_duplicate_section_ids(&self) -> bool {
+      let mut seen = std::collections::HashSet::with_capacity(self.sections.len());
+      self.sections.iter().any(|section| !seen.insert(&section.id))
+   }
+}
+
+/// Reorder a custom DM section before or after another section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DmSectionMove {
+   pub section: String,
+   pub target:  String,
+   pub after:   bool,
+}
+
+/// Move or pin a DM channel into a custom section, or unpin it when `section` is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DmChannelMove {
+   pub channel: u64,
+   pub section: Option<String>,
+   pub target:  Option<u64>,
+   pub after:   bool,
+}
+
+/// Interaction on a DM section header or the native Direct Messages header.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DmSectionEvent {
+   Toggle(String),
+   ContextMenu(String),
+   ToggleDmSection,
+   MoveSection(DmSectionMove),
+   MoveChannel(DmChannelMove),
+}
+
 /// A GPUI key name held with Ctrl or Alt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortcutSpec {
@@ -1172,6 +1233,17 @@ pub trait Platform: Sync {
    fn show_user_panel(&self, _id: u64, _panel: Option<&PanelSpec>) {}
 
    fn remove_user_panel(&self, _id: u64) {}
+
+   /// Sets the custom sections shown above Direct Messages in the desktop Home
+   /// DM list, for registration `id`, until [`Self::remove_dm_list`].
+   fn set_dm_list(&self, _id: u64, _layout: DmListLayoutSpec) -> Result<(), UiRefusal> {
+      Err(UiRefusal::NotOnThisPlatform)
+   }
+
+   /// Replaces the Home DM list layout previously set as `id`.
+   fn update_dm_list(&self, _id: u64, _layout: DmListLayoutSpec) {}
+
+   fn remove_dm_list(&self, _id: u64) {}
 
    /// Draws `page` as a floating panel over Discord's own window. Desktop
    /// only, and `close_page` and `update_page` take it as any page.

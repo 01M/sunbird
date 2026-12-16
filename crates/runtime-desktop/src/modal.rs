@@ -1731,6 +1731,7 @@ enum ModalAction {
 #[derive(Clone, Copy)]
 enum Holder {
    Frame(u64),
+   Modal,
    Panel(u64),
 }
 
@@ -1739,7 +1740,23 @@ struct ModalActions {
    generation: u64,
    /// The first id each panel's latest draw registered.
    drawn_from: HashMap<u64, u64>,
+   /// Stable ids for native `Select` / `Radio` / `Segmented` callbacks, keyed
+   /// by `(panel, control_id)` with an option fingerprint so open popups keep
+   /// working across repaints while option replacements or reorderings allocate
+   /// a fresh id and reject obsolete selections.
+   selects:    HashMap<(Option<u64>, String), (u64, u64)>,
    held:       HashMap<u64, (Holder, ModalAction)>,
+}
+
+impl ModalActions {
+   fn advance_frame(&mut self) {
+      self.generation = self.generation.wrapping_add(1);
+      let before = self.generation.wrapping_sub(1);
+      self.held.retain(|_, (holder, _)| match holder {
+         Holder::Frame(at) => *at == before,
+         Holder::Modal | Holder::Panel(_) => true,
+      });
+   }
 }
 
 static MODAL_ACTIONS: LazyLock<Mutex<ModalActions>> = LazyLock::new(|| {
@@ -1747,6 +1764,7 @@ static MODAL_ACTIONS: LazyLock<Mutex<ModalActions>> = LazyLock::new(|| {
       next:       0,
       generation: 0,
       drawn_from: HashMap::new(),
+      selects:    HashMap::new(),
       held:       HashMap::new(),
    })
 });
@@ -1766,12 +1784,7 @@ fn start_frame() {
       return;
    }
    let mut actions = modal_actions();
-   actions.generation = actions.generation.wrapping_add(1);
-   let before = actions.generation.wrapping_sub(1);
-   actions.held.retain(|_, (holder, _)| match holder {
-      Holder::Frame(at) => *at == before,
-      Holder::Panel(_) => true,
-   });
+   actions.advance_frame();
    drop(actions);
    // Every frame that could still hold a freed box has finished drawing.
    let fields = PAGE_FIELDS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1807,9 +1820,16 @@ pub fn begin_panel_actions(panel: u64) {
    let mut actions = modal_actions();
    let from = actions.next;
    if let Some(old) = actions.drawn_from.insert(panel, from) {
-      actions
-         .held
-         .retain(|&id, (holder, _)| !matches!(holder, Holder::Panel(of) if *of == panel) || id >= old);
+      let selects: Vec<u64> = actions
+         .selects
+         .iter()
+         .filter_map(|(&(of, _), &(_, id))| (of == Some(panel)).then_some(id))
+         .collect();
+      actions.held.retain(|&id, (holder, _)| {
+         !matches!(holder, Holder::Panel(of) if *of == panel)
+            || id >= old
+            || selects.contains(&id)
+      });
    }
 }
 
@@ -1826,10 +1846,17 @@ pub fn retain_panel_actions(open: &[u64]) {
 fn retain_panel_actions_where(keep: impl Fn(u64) -> bool) {
    let mut actions = modal_actions();
    actions.drawn_from.retain(|&panel, _| keep(panel));
+   actions.selects.retain(|(panel, _), _| panel.is_none_or(&keep));
    actions.held.retain(|_, (holder, _)| match holder {
       Holder::Panel(panel) => keep(*panel),
-      Holder::Frame(_) => true,
+      Holder::Frame(_) | Holder::Modal => true,
    });
+}
+
+fn clear_modal_selects() {
+   let mut actions = modal_actions();
+   actions.selects.retain(|(panel, _), _| panel.is_some());
+   actions.held.retain(|_, (holder, _)| !matches!(holder, Holder::Modal));
 }
 
 fn register_modal_action(action: ModalAction) -> u64 {
@@ -1845,6 +1872,42 @@ fn register_modal_action(action: ModalAction) -> u64 {
    id
 }
 
+/// Tells a control's options apart, so a popup opened on other options never
+/// picks from these.
+fn select_fingerprint<'a>(items: impl IntoIterator<Item = (&'a str, &'a str)>) -> u64 {
+   use std::hash::{
+      Hash,
+      Hasher,
+   };
+   let mut hasher = std::hash::DefaultHasher::new();
+   items.into_iter().for_each(|item| item.hash(&mut hasher));
+   hasher.finish()
+}
+
+fn register_select_action(select_id: &str, fingerprint: u64, presses: Vec<OnPress>) -> u64 {
+   let panel = ACTION_PAGE
+      .with(Cell::get)
+      .filter(|page| page & OUTSIDE_MODAL != 0)
+      .map(|page| page & !OUTSIDE_MODAL);
+   let mut actions = modal_actions();
+   let key = (panel, select_id.to_owned());
+   let id = match actions.selects.get(&key).copied() {
+      Some((prev_fp, id)) if prev_fp == fingerprint => id,
+      old => {
+         if let Some((_, old_id)) = old {
+            actions.held.remove(&old_id);
+         }
+         let id = actions.next;
+         actions.next = id.wrapping_add(1);
+         actions.selects.insert(key, (fingerprint, id));
+         id
+      },
+   };
+   let holder = panel.map_or(Holder::Modal, Holder::Panel);
+   actions.held.insert(id, (holder, ModalAction::Select(presses)));
+   id
+}
+
 fn lookup_modal_action(id: u64) -> Option<ModalAction> {
    modal_actions().held.get(&id).map(|(_, action)| action.clone())
 }
@@ -1853,7 +1916,7 @@ fn lookup_modal_action(id: u64) -> Option<ModalAction> {
 /// thumb is settling. Both follow the OS pointer between frames, so frames
 /// have to keep coming while one is.
 pub fn drag_live() -> bool {
-   crate::floating_panels::dragging() || crate::slider::held()
+   crate::floating_panels::dragging() || crate::slider::held() || crate::dm_list::dragging()
 }
 
 // ---------------------------------------------------------------------------
@@ -2212,11 +2275,17 @@ unsafe fn modal_select_callback(
       // `SharedString` Discord lends for this call.
       let (id, value) = unsafe { (*self_ptr, gpui::shared_str(value)) };
       let Some(ModalAction::Select(options)) = lookup_modal_action(id) else {
+         log::warn!("desktop modal: select callback missed action {id} (value={value:?})");
          return;
       };
-      if let Some(pick) = value.and_then(|at| options.get(at.parse::<usize>().ok()?).cloned()) {
-         page_work(move || pick());
-      }
+      let Some(pick) = value
+         .as_deref()
+         .and_then(|at| options.get(at.parse::<usize>().ok()?).cloned())
+      else {
+         log::warn!("desktop modal: select callback missed action {id} (value={value:?})");
+         return;
+      };
+      page_work(move || pick());
    });
 }
 
@@ -2458,6 +2527,7 @@ pub fn rendered() -> bool {
 }
 
 fn set_active(modal: ActiveModal) {
+   clear_modal_selects();
    let mut guard = active_modal();
    guard.open(modal, Instant::now());
    drop(guard);
@@ -2727,6 +2797,7 @@ fn close_active() {
    }
    let changed = guard.close(Instant::now());
    drop(guard);
+   clear_modal_selects();
    if changed {
       refresh_overlays();
    }
@@ -3508,11 +3579,14 @@ unsafe extern "C" fn overlay_render_detour(
       return out;
    }
    gpui::with_app(app, || {
-      start_frame();
+      if !IN_SETTINGS.load(Ordering::Acquire) || !MODAL_OPEN.load(Ordering::Acquire) {
+         start_frame();
+      }
       // Before the page is built, so this frame draws where the pointer is.
       let sliding = crate::slider::step();
+      let dm_dragging = crate::dm_list::step_drag();
       push_modal(sret, window, cx);
-      if sliding {
+      if sliding || dm_dragging {
          schedule_next_frame(window, app);
       }
       if !sret.is_null() {
@@ -3589,6 +3663,7 @@ fn settings_drawn_recently() -> bool {
 fn push_modal(sret: *mut RawVecAny, window: *mut c_void, cx: *mut c_void) {
    if !MODAL_OPEN.load(Ordering::Acquire) {
       IN_SETTINGS.store(false, Ordering::Release);
+      clear_modal_selects();
       // Nothing draws a queued page's keys in this state, and no modal
       // frame comes to free them, so the GPUI thread hands them back here.
       flush_recycles();
@@ -4340,6 +4415,7 @@ fn build_page_body(
                checks: *checks,
                toggle,
                options,
+               values: None,
             };
             body = push_section(body, select.push(block), frame);
          },
@@ -4482,6 +4558,7 @@ struct Select<'a> {
    checks:  bool,
    toggle:  &'a OnPress,
    options: &'a [(String, bool, OnPress)],
+   values:  Option<&'a [&'a str]>,
 }
 
 impl Select<'_> {
@@ -4492,7 +4569,11 @@ impl Select<'_> {
          let labels: Vec<&str> = options.iter().map(|(label, ..)| label.as_str()).collect();
          let picked = options.iter().position(|(_, chosen, _)| *chosen);
          let presses = options.iter().map(|(.., press)| Arc::clone(press)).collect();
-         let action = register_modal_action(ModalAction::Select(presses));
+         let fingerprint = self.values.map_or_else(
+            || select_fingerprint(labels.iter().map(|&label| (label, label))),
+            |values| select_fingerprint(values.iter().copied().zip(labels.iter().copied())),
+         );
+         let action = register_select_action(self.id, fingerprint, presses);
          if let Some(mut select) =
             gpui::native_select(self.id, &labels, picked, &raw const MODAL_SELECT_VTBL, action)
             && gpui::push_any(&mut block, &mut select)
@@ -4869,7 +4950,8 @@ impl Tree<'_> {
             let picked = entries
                .iter()
                .position(|entry| selected.as_deref() == Some(entry.value.as_str()));
-            let action = register_modal_action(ModalAction::Select(self.picks(node, entries)));
+            let fp = select_fingerprint(entries.iter().map(|e| (e.value.as_str(), e.label.as_str())));
+            let action = register_select_action(&self.id(node), fp, self.picks(node, entries));
             let mut group = gpui::hosted::radio(
                "sunbird-radio",
                self.element_key(node),
@@ -5091,7 +5173,12 @@ impl Tree<'_> {
       let picked = entries
          .iter()
          .position(|entry| selected == Some(entry.value.as_str()));
-      let action = register_modal_action(ModalAction::Select(self.picks(node, entries)));
+      let fingerprint = select_fingerprint(
+         entries
+            .iter()
+            .map(|entry| (entry.value.as_str(), entry.label.as_str())),
+      );
+      let action = register_select_action(&self.id(node), fingerprint, self.picks(node, entries));
       let mut control = gpui::hosted::segmented(
          &self.id(node),
          &labels,
@@ -5133,6 +5220,7 @@ impl Tree<'_> {
       gpui::style_div(&mut block, |s| s.length(s.at.size[0], W_FULL));
       crate::floating_panels::leave_press_to_control(&mut block);
       let id = self.id(node);
+      let values: Vec<&str> = entries.iter().map(|entry| entry.value.as_str()).collect();
       let select = Select {
          id: &id,
          chosen,
@@ -5140,6 +5228,7 @@ impl Tree<'_> {
          checks: false,
          toggle: &toggle,
          options: &options,
+         values: Some(&values),
       };
       Some(select.push(block))
    }
@@ -6297,5 +6386,71 @@ mod tests {
    fn the_caret_counts_tabs_as_drawn() {
       assert_eq!(super::caret_indent("\tconst b = ;", 12), 14);
       assert_eq!(super::caret_indent("x", 1), 0);
+   }
+
+   #[test]
+   fn select_actions_keep_a_stable_id_across_frames_until_cleared() {
+      use std::sync::{
+         Arc,
+         atomic::{
+            AtomicUsize,
+            Ordering,
+         },
+      };
+
+      let first_hits = Arc::new(AtomicUsize::new(0));
+      let first_counter = Arc::clone(&first_hits);
+      let fp = super::select_fingerprint([("recent", "Most recent"), ("custom", "Custom")]);
+      let id = super::register_select_action(
+         "sunbird-set-pin-dms-pinOrder",
+         fp,
+         vec![Arc::new(move || {
+            first_counter.fetch_add(1, Ordering::Relaxed);
+         })],
+      );
+
+      for _ in 0..3 {
+         super::modal_actions().advance_frame();
+      }
+
+      let Some(super::ModalAction::Select(presses)) = super::lookup_modal_action(id) else {
+         panic!("select action should survive frame eviction");
+      };
+      presses[0]();
+      assert_eq!(first_hits.load(Ordering::Relaxed), 1);
+
+      let second_hits = Arc::new(AtomicUsize::new(0));
+      let second_counter = Arc::clone(&second_hits);
+      let same_id = super::register_select_action(
+         "sunbird-set-pin-dms-pinOrder",
+         fp,
+         vec![Arc::new(move || {
+            second_counter.fetch_add(1, Ordering::Relaxed);
+         })],
+      );
+      assert_eq!(same_id, id);
+
+      let Some(super::ModalAction::Select(updated)) = super::lookup_modal_action(id) else {
+         panic!("re-registered select action should remain registered");
+      };
+      updated[0]();
+      assert_eq!(first_hits.load(Ordering::Relaxed), 1);
+      assert_eq!(second_hits.load(Ordering::Relaxed), 1);
+
+      // Reordering or replacing options must allocate a new id and invalidate
+      // the previous id so stale popups cannot invoke the wrong choice.
+      let reordered_fp =
+         super::select_fingerprint([("custom", "Custom"), ("recent", "Most recent")]);
+      let new_id = super::register_select_action(
+         "sunbird-set-pin-dms-pinOrder",
+         reordered_fp,
+         vec![Arc::new(|| {})],
+      );
+      assert_ne!(new_id, id);
+      assert!(super::lookup_modal_action(id).is_none());
+      assert!(super::lookup_modal_action(new_id).is_some());
+
+      super::clear_modal_selects();
+      assert!(super::lookup_modal_action(id).is_none());
    }
 }

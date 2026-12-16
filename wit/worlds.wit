@@ -89,4 +89,5 @@ world plugin {
    export voice-join-handler;
    export account-handler;
    export gateway-send-handler;
+   export dm-list-handler;
 }

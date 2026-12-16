@@ -48,6 +48,7 @@ members  = [
   "no-reply-mention",
   "notification-volume",
   "plain-folder-icons",
+  "pin-dms",
   "questify",
   "quick-delete",
   "quick-mention",

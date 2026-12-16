@@ -85,6 +85,12 @@ pub use platform::{
    DialogSize,
    DialogSpec,
    DiscordBuild,
+   DmChannelMove,
+   DmListLayoutSpec,
+   DmSectionEvent,
+   DmSectionMove,
+   DmSectionOrder,
+   DmSectionSpec,
    Face,
    FloatingPanelLook,
    FolderAct,
@@ -736,6 +742,11 @@ pub fn wasm_double_tap(message: &str, modifiers: Option<TapModifiers>) -> Option
 #[must_use]
 pub fn wasm_voice_join(channel: u64) -> bool {
    wasm::actions::voice_join(channel)
+}
+
+/// Sends a DM list header interaction event to the active layout owner plugin.
+pub fn wasm_dm_section(owner: Option<u64>, event: DmSectionEvent) {
+   wasm::actions::dm_section(owner, event);
 }
 
 /// Whether a wasm plugin asking about clicks took the click on `message`, the

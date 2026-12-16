@@ -578,6 +578,23 @@ fn expand(plugin: Plugin, implemented: &[String]) -> syn::Result<proc_macro2::To
          },
       },
       Handler {
+         export:  "dm-list-handler",
+         grant:   None,
+         methods: &["dm_section"],
+         items:   quote! {
+            /// A click or right click on a DM section header set with `ui::set_dm_list`, or a
+            /// section or DM dragged to a new place in the list.
+            async fn dm_section(_event: #imports::ui::DmSectionEvent) {}
+         },
+         forward: quote! {
+            impl #handlers::dm_list_handler::Guest for SunbirdExports {
+               async fn on_dm_section(event: #imports::ui::DmSectionEvent) {
+                  <#ty as Plugin>::dm_section(event).await;
+               }
+            }
+         },
+      },
+      Handler {
          export:  "commands-handler",
          grant:   None,
          methods: &["command"],

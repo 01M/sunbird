@@ -23,6 +23,7 @@ pub use app::{
    Button,
    Change,
    Channel,
+   ChannelAction,
    Draft,
    Event,
    Message,
@@ -45,6 +46,14 @@ pub use probe::{
    buttons,
    canary,
    probe,
+};
+pub use phoenix_runtime::{
+   DmChannelMove,
+   DmListLayoutSpec,
+   DmSectionEvent,
+   DmSectionMove,
+   DmSectionOrder,
+   DmSectionSpec,
 };
 pub use recorder::Host;
 pub use server::{

@@ -484,6 +484,8 @@ pub static FOLDER_HOVER: Locator<usize> = Locator::new("folder_icon::tile_hover"
    let wrap = grid.wrap.ok_or("no plain wrap")?;
    locate::folder_icon::tile_hover(ix, FOLDER_OPEN.get(ix)?.tile, wrap, grid.mask_size)
 });
+pub static DM_LIST: Locator<locate::dm_list::DmList> =
+   Locator::new("dm_list::dm_list", |ix| locate::dm_list::dm_list(ix));
 
 /// Runs the slowest locators this build has no saved result for on every
 /// core, before any hook changes the code they read, so their call sites find
@@ -568,6 +570,7 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &GUILD_ICON,
       &SELECTED_SERVER,
       &FOLDER_HOVER,
+      &DM_LIST,
    ];
    let missing = cache().as_ref().map(|cache| {
       locators

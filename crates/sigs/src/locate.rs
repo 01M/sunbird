@@ -30,6 +30,8 @@ pub mod counts;
 #[cfg(desktop_locators)]
 pub mod dismiss_stack;
 #[cfg(desktop_locators)]
+pub mod dm_list;
+#[cfg(desktop_locators)]
 pub mod fields;
 #[cfg(desktop_locators)]
 pub mod favorite_media;
@@ -970,9 +972,12 @@ pub const LOCATORS: &[Locator] = &[
          // The runtime hooks whichever menus it finds, but a new build
          // that loses one should still miss here.
          let menus = menu::target_menus(ix, item)?;
-         for (what, menu) in
-            [("person", &menus.user), ("channel", &menus.channel), ("server", &menus.guild)]
-         {
+         for (what, menu) in [
+            ("person", &menus.user),
+            ("channel", &menus.channel),
+            ("group dm", &menus.group_dm),
+            ("server", &menus.guild),
+         ] {
             menu.as_ref().map_err(|err| format!("{what} menu: {err}"))?;
          }
          Ok(format!("{menus:x?}"))
@@ -2052,6 +2057,28 @@ pub const LOCATORS: &[Locator] = &[
             found.tag,
             found.tag + 8,
             found.guild_id
+         ))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "dm list",
+      families: DESKTOP,
+      run:      |ix| {
+         let found = dm_list::dm_list(ix)?;
+         Ok(format!(
+            "render_dm_list {}, render_item {}, sync_list {}, private_channel_ids {} (prefetch \
+             returns to {:#x}), row_height {} (top_items +{:#x}/+{:#x})",
+            hookable(ix, found.render_dm_list)?,
+            hookable(ix, found.render_item)?,
+            hookable(ix, found.sync_list)?,
+            hookable(ix, found.private_channel_ids)?,
+            found.prefetch_return,
+            found
+               .row_height
+               .map_or_else(|| Ok("inlined".to_owned()), |at| hookable(ix, at))?,
+            found.top_nav_len,
+            found.top_has_req,
          ))
       },
    },

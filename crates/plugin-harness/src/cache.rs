@@ -161,6 +161,8 @@ pub struct Channel {
    pub flags:           u64,
    pub position:        u32,
    pub last_message_id: Option<String>,
+   #[serde(default, skip_serializing_if = "Vec::is_empty")]
+   pub recipient_ids:   Vec<String>,
 }
 
 /// A channel's row of `read_states`, keyed by the channel.
