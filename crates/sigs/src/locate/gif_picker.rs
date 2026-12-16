@@ -385,3 +385,118 @@ pub fn gif_send(ix: &Index<'_>) -> Found<usize> {
    let update = span.callers().one("GIF send update")?;
    update.callers().one("GIF send").map(|func| func.start)
 }
+
+/// `fn(out: &mut Option<FrontPage>, client, media_format: u8) -> out`, the
+/// picker's cached categories and trending tile.
+///
+/// Discord keeps them for the session under the locale and media format
+/// alone, and the read writes `u64::MAX` to `out` when nothing is cached. The
+/// picker's constructor and `gif_shared` call it, the only client GIF op with
+/// two callers that writes that miss.
+pub fn gif_front_page(ix: &Index<'_>) -> Found<usize> {
+   ix.source("client/src/ops/gif_picker.rs")
+      .filter(|func| func.callers().iter().count() == 2 && writes_miss(ix, func))
+      .one("GIF front page cache read")
+      .map(|func| func.start)
+}
+
+fn writes_miss(ix: &Index<'_>, func: &Func<'_>) -> bool {
+   let mut miss = false;
+   flow::walk(ix.isa, &func.steps(), |_, step, regs| {
+      if let Op::Store {
+         value,
+         offset: 0,
+         size: 8,
+         ..
+      } = step.op
+      {
+         miss |= match value {
+            crate::index::Value::Imm(imm) => imm == u64::MAX,
+            crate::index::Value::Reg(reg) => regs[usize::from(reg)] == Val::Imm(u64::MAX),
+         };
+      }
+   });
+   miss
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GifSearch {
+   /// `GifPicker::search(&mut self, query: String, cx)`, which a category
+   /// click calls with its name.
+   pub search:        usize,
+   /// `fn(picker, window, cx)`, the search field's change handler, which
+   /// reads the field's text and searches for it after a delay, or shows the
+   /// front page again when the field is empty.
+   pub query_changed: usize,
+   /// The task builder both of them spawn a search with,
+   /// `fn(out: &mut Task, delay, query: &String, cx) -> out`.
+   pub spawn:         usize,
+}
+
+/// The picker's searches.
+///
+/// The constructor reading the front page also runs the change handler, and
+/// the handler and `search` are the only callers of a task builder that loads
+/// the vtable of an async block in the picker's file.
+pub fn gif_search(ix: &Index<'_>) -> Found<GifSearch> {
+   let front = gif_front_page(ix)?;
+   let blocks = ix
+      .source("chat/gif_picker.rs")
+      .iter()
+      .map(|func| func.start)
+      .collect::<BTreeSet<_>>();
+   let width = ix.image.pointer_width;
+   let spawns = |func: &Func<'_>| {
+      func.loads().into_iter().any(|vtable| {
+         (0..6).any(|slot| {
+            ix.image
+               .read_usize(vtable + slot * width)
+               .is_some_and(|entry| blocks.contains(&entry))
+         })
+      })
+   };
+   let callees = |func: &Func<'_>| {
+      func
+         .calls()
+         .into_iter()
+         .filter_map(|callee| ix.function(callee).filter(|func| func.start == callee))
+         .collect::<Vec<_>>()
+   };
+   let mut found = BTreeSet::new();
+   for ctor in ix
+      .function(front)
+      .into_iter()
+      .flat_map(|func| func.callers())
+   {
+      let near = callees(&ctor)
+         .iter()
+         .map(|func| func.start)
+         .collect::<Vec<_>>();
+      for spawn in near
+         .iter()
+         .filter_map(|&at| ix.function(at))
+         .flat_map(|func| callees(&func))
+      {
+         let from = spawn
+            .callers()
+            .iter()
+            .map(|func| func.start)
+            .collect::<Vec<_>>();
+         if let [a, b] = from[..]
+            && near.contains(&a) != near.contains(&b)
+            && spawns(&spawn)
+         {
+            let (query_changed, search) = if near.contains(&a) { (a, b) } else { (b, a) };
+            found.insert((search, query_changed, spawn.start));
+         }
+      }
+   }
+   let found = found.into_iter().collect::<Vec<_>>();
+   crate::one("GIF search", &found).map(|(search, query_changed, spawn)| {
+      GifSearch {
+         search,
+         query_changed,
+         spawn,
+      }
+   })
+}

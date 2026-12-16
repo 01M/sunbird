@@ -1006,7 +1006,7 @@ pub mod buttons {
             // closes through Discord's own Ctrl+G, as `gif_menu` does.
             #[cfg(any(x86_desktop, target_os = "macos"))]
             if crate::gif_picker::holds(id) {
-               crate::gpui_shortcuts::press_after_input(b"g");
+               crate::gpui_shortcuts::press_after_input(&[b"g"]);
             }
             let _ = worker().send(id);
          }
