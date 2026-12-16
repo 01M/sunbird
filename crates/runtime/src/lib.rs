@@ -61,6 +61,7 @@ pub mod markup;
 pub mod native;
 pub mod permissions;
 mod platform;
+pub mod plugin_list;
 mod plugin_platform;
 mod plugin_registry;
 pub mod presence;

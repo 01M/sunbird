@@ -675,6 +675,8 @@ enum Action {
    EditPluginCode(String),
    OpenInstallUrl,
    InstallFromFile,
+   ExportPlugins,
+   ImportPlugins,
    UninstallPlugin(String),
    InstallCatalog(String),
    /// A plugin a repository lists: the repository's index URL and the name.
@@ -934,6 +936,10 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
                   },
                }
             });
+         },
+         Action::ExportPlugins => plugins::export_list(),
+         Action::ImportPlugins => {
+            std::thread::spawn(plugins::import_list);
          },
          Action::UninstallPlugin(name) => {
             if let Err(err) = phoenix_runtime::uninstall(&name) {
@@ -1601,6 +1607,25 @@ impl Builder {
    /// be drawn, running `action` when pressed.
    fn icon_button(&self, svg: &str, fallback: &str, action: Action) -> Option<RawDiv> {
       self.tinted_icon_button(svg, fallback, self.theme.muted, action)
+   }
+
+   /// Discord's `mana` icon as a toolbar button running `action`, with
+   /// `label` as its tooltip, or `label` as text where icons cannot be drawn.
+   fn tool_button(&self, mana: &str, label: &str, action: Action) -> Option<RawAnyElement> {
+      let mut cell = chain(self.sym.div_flex, self.raw_div());
+      self.style_div(&mut cell, |s| {
+         s.lengths(&s.at.padding, gpui_px(6.0));
+         s.lengths(&s.at.corner_radii, gpui_px(4.0));
+      });
+      let path = crate::icons::path(&phoenix_runtime::IconSpec::Mana(mana.to_owned()));
+      if let (Some(svgs), Some(path)) = (SVG.get(), path) {
+         let mut icon = svg_icon(self, svgs, path, gpui_px(20.0), self.theme.muted);
+         self.push_any(&mut cell, &mut icon);
+      } else {
+         cell = self.push_div(cell, self.text_line(label, self.theme.muted, 13.0)?);
+      }
+      let id = format!("sunbird-tool-{mana}");
+      crate::composer::buttons::with_tooltip(self.clickable(cell, action), &id, label)
    }
 
    /// [`Self::icon_button`] in `color`, like the theme's danger red for a

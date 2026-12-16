@@ -15,6 +15,7 @@ use crate::settings::{
    Field,
    ICON_CHECK,
    ICON_CONSOLE,
+   ICON_EXPORT,
    ICON_FILE,
    ICON_PLUGIN,
    ICON_RELOAD,
@@ -458,6 +459,20 @@ pub fn install_sections(
          Some(Press::PickFile),
          false,
       )]),
+      section("Plugin list", vec![
+         button_row(
+            "Copy your plugin list",
+            ICON_EXPORT,
+            Some(Press::ExportList),
+            false,
+         ),
+         button_row(
+            "Import a sunbird-plugins.json",
+            ICON_FILE,
+            Some(Press::ImportList),
+            false,
+         ),
+      ]),
    ];
    if let Some((message, color)) = status {
       let mut line = log_line(&[(message.clone(), *color)]);

@@ -84,6 +84,7 @@ const ICON_UNINSTALL: &str = "res://ic_mana_puzzle_piece_minus";
 const ICON_CONSOLE: &str = "res://ic_mana_angle_brackets";
 const ICON_FILE: &str = "res://ic_mana_image_file_up";
 const ICON_THEMES: &str = "res://ic_mana_paintbrush_thick";
+const ICON_EXPORT: &str = "res://ic_mana_cloud_upload";
 /// Plugins are named by their index in [`phoenix_runtime::plugins`] as of the
 /// last render, which every install follows with a fresh one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +97,9 @@ enum Press {
    EditCode(usize),
    SaveCode(usize),
    PickFile,
+   /// Copies the plugin list, and applies one the user picks.
+   ExportList,
+   ImportList,
    /// Installs or uninstalls a plugin the site lists, by its index in
    /// [`phoenix_runtime::update::catalog`].
    Listed(usize),

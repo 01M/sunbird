@@ -245,6 +245,8 @@ impl Settings {
          Job::Submit(Field::Code(_))
          | Job::Press(
             Press::PickFile
+            | Press::ExportList
+            | Press::ImportList
             | Press::PickTheme
             | Press::OpenSite
             | Press::Measure

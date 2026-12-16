@@ -121,6 +121,8 @@ fn press(pressed: Press) {
    match pressed {
       Press::PickFile => crate::picker::pick(crate::settings::picked),
       Press::PickTheme => crate::picker::pick(crate::settings::picked_theme),
+      Press::ExportList => export_list(),
+      Press::ImportList => crate::picker::pick(import_list),
       Press::ToggleTheme(index) => toggle_theme(index),
       Press::DeleteTheme(index) => delete_theme(index),
       Press::ThemeParam(theme, at, option) => {
@@ -222,6 +224,46 @@ fn press(pressed: Press) {
       | Press::OpenDiscordUpdate
       | Press::Measure
       | Press::Back => {},
+   }
+}
+
+fn export_list() {
+   let copied = phoenix_runtime::plugin_list::export()
+      .map_err(|err| err.to_string())
+      .and_then(|json| crate::picker::copy(&json));
+   match copied {
+      Ok(()) => {
+         phoenix_runtime::toast(&format!(
+            "Copied your plugin list, save it as {} to share it",
+            phoenix_runtime::plugin_list::FILE_NAME
+         ));
+      },
+      Err(err) => {
+         log::error!("export plugin list: {err}");
+         phoenix_runtime::toast(&format!("Export failed: {err}"));
+      },
+   }
+}
+
+/// Runs on the picker's thread, since the import asks first and waits.
+fn import_list(picked: crate::picker::Picked) {
+   let imported = match picked {
+      Ok(Some((_, bytes))) => {
+         phoenix_runtime::plugin_list::import(&bytes).map_err(|err| err.to_string())
+      },
+      Ok(None) => return,
+      Err(err) => Err(format!("the file picker failed: {err}")),
+   };
+   match imported {
+      Ok(Some(done)) => {
+         log::info!("{done}");
+         phoenix_runtime::toast(&done.to_string());
+      },
+      Ok(None) => {},
+      Err(err) => {
+         log::error!("import plugin list: {err}");
+         phoenix_runtime::toast(&format!("Import failed: {err}"));
+      },
    }
 }
 
