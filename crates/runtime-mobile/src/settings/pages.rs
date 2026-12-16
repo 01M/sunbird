@@ -45,7 +45,6 @@ use crate::settings::{
       pill,
       row,
    },
-   console::log_line,
    rows::{
       InputKind,
       button_row,
@@ -421,17 +420,10 @@ fn repo_sections(plugins: &[PluginInfo], installing: &[String]) -> Vec<Tree> {
 }
 
 fn load_failed(err: &str) -> Tree {
-   note(
+   line(
       &format!("The plugin list did not load: {err}"),
       Color::Error.argb(),
    )
-}
-
-/// A line of prose in a section, in place of a row.
-fn note(message: &str, color: i64) -> Tree {
-   let mut line = log_line(&[(message.to_owned(), color)]);
-   line.set(Prop::FONT_FAMILY, None);
-   line
 }
 
 /// A listed plugin with its Install button, or Uninstall when the downloaded
@@ -557,10 +549,7 @@ pub fn install_sections(
       ]),
    ];
    if let Some((message, color)) = status {
-      let mut line = note(message, *color);
-      line.set(Prop::FONT_SIZE, Some(Value::F64(14.0)));
-      line.set(Prop::LINE_HEIGHT, Some(Value::F64(18.0)));
-      sections.push(section("", vec![line]));
+      sections.push(section("", vec![line(message, *color)]));
    }
    sections.push(section("From a repository", vec![
       text_field(
@@ -570,7 +559,7 @@ pub fn install_sections(
          "",
          InputKind::Text,
       ),
-      note(
+      line(
          "Sunbird does not review plugins from repositories. Add only those of people you trust.",
          Color::Muted.argb(),
       ),
