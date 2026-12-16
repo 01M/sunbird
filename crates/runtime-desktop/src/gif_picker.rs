@@ -92,20 +92,15 @@ type ChildFn = unsafe extern "C" fn(*mut RawDiv, *mut RawDiv, *mut RawDiv) -> *m
 
 static ROW_CHILD: OnceLock<ChildFn> = OnceLock::new();
 
-/// `Div::child(out, header, row)`, with the buttons added to the end of `row`
-/// first so they follow the search input.
+/// `Div::child(out, header, row)`, with the buttons floated over the end of
+/// `row` first. 2.0.101321's row is a block div around the bar, which would
+/// stack children pushed after it under the input.
 unsafe extern "C" fn row(out: *mut RawDiv, header: *mut RawDiv, child: *mut RawDiv) -> *mut RawDiv {
    let orig = *ROW_CHILD
       .get()
       .expect("the detour only runs once ROW_CHILD is set");
    if !child.is_null() {
-      let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-         with_div(child, |div| {
-            cells()
-               .into_iter()
-               .fold(div, |div, (cell, _)| push_div(div, cell))
-         });
-      }));
+      let _ = panic::catch_unwind(AssertUnwindSafe(|| join(child)));
    }
    // SAFETY: the call's own arguments.
    unsafe { orig(out, header, child) }

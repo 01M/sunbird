@@ -49,9 +49,10 @@ const SHARED: usize = 1000;
 /// that never draws). On older builds the input reaches no `Div::child`
 /// before the bar, and the second one after the bar adds the row. macOS arm64
 /// 2.0.100825 adds the input to the bar's own output after the bar and hands
-/// that row to the header's first `Div::child` after it, so on arm64 a row
-/// joining the bar's output with the input counts after the bar too. x86 2498
-/// joins one as well, which Discord draws under the input.
+/// that row to the header's first `Div::child` after it, so a row joining the
+/// bar's output with the input counts after the bar too. x86 2.0.101321 joins
+/// one the same way, and the second `Div::child` after its bar is favorites
+/// mode's header.
 fn header_row(ix: &Index<'_>, render: &Func<'_>, bar: usize) -> Found<usize> {
    const RSI: Reg = 6;
    const RDI: Reg = 7;
@@ -117,7 +118,7 @@ fn header_row(ix: &Index<'_>, render: &Func<'_>, bar: usize) -> Found<usize> {
             && let Some(src) = stack(at, arg)
             && rows.made.contains(&src)
          {
-            return (at < bar_at || (ix.isa == Isa::Aarch64 && rows.joined.contains(&src)))
+            return (at < bar_at || rows.joined.contains(&src))
                .then_some(step.at)
                .filter(|&site| (render.start..render.end).contains(&site));
          }
