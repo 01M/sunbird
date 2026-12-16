@@ -1105,6 +1105,10 @@ declare namespace Phoenix {
     /// The Spotify activity stays in your presence while you are idle. Discord's setting for
     /// showing Spotify still applies.
     keepActivityWhenIdle?(): Remover;
+    /// Discord offers Listen Along on a free Spotify account, by reading its Spotify profile as a
+    /// Premium one and Spotify's answer to turning repeat off as the empty one it expects. Discord
+    /// reads the profile when it starts, so this applies from the next start.
+    freeListenAlong?(): Remover;
   }
 
   /// Installed font family names, like `"Pretendard"`. An empty or missing one keeps Discord's.

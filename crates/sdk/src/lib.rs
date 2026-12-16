@@ -158,6 +158,9 @@ names! {
       NoHaptics = "no-haptics",
       SpotifyKeepPlayingInVoice = "spotify-keep-playing-in-voice",
       SpotifyKeepActivityWhenIdle = "spotify-keep-activity-when-idle",
+      /// Discord offers Listen Along on a free Spotify account, from its next
+      /// start. Desktop only.
+      SpotifyFreeListenAlong = "spotify-free-listen-along",
       /// Go Live offers its Nitro and boost tiers (1080p, 1440p, Source, 60 FPS).
       UnlockStreamQuality = "unlock-stream-quality",
       /// Wheel scrolling in the message and DM lists goes as far per line as in Settings,

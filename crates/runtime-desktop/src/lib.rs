@@ -1218,6 +1218,7 @@ impl Platform for Desktop {
          Tweak::SuperReactions => Hold::SuperReactions,
          Tweak::SpotifyKeepPlayingInVoice => Hold::Spotify(spotify::Tweak::NoAutoPause),
          Tweak::SpotifyKeepActivityWhenIdle => Hold::Spotify(spotify::Tweak::IdleActivity),
+         Tweak::SpotifyFreeListenAlong => Hold::SpotifyPremium,
          Tweak::UnlockStreamQuality => Hold::StreamQuality,
          Tweak::WheelLineHeight => Hold::WheelLineHeight,
          Tweak::NativeTitlebar => Hold::NativeTitlebar,

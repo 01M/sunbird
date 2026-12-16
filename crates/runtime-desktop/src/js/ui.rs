@@ -2574,6 +2574,15 @@ fn spotify_object<'js>(ctx: &Ctx<'js>, plugin: &str) -> rquickjs::Result<Object<
          )?;
       }
    }
+   if crate::discord::rewrites_responses() {
+      let owner = plugin.to_owned();
+      object.set(
+         "freeListenAlong",
+         Function::new(ctx.clone(), move |ctx: Ctx<'js>| {
+            hold_handle(&ctx, &owner, Hold::SpotifyPremium)
+         })?,
+      )?;
+   }
    Ok(object)
 }
 

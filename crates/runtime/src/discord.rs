@@ -23,6 +23,7 @@ use std::{
       PoisonError,
       Weak,
       atomic::{
+         AtomicBool,
          AtomicUsize,
          Ordering,
       },
@@ -533,6 +534,58 @@ pub struct InFlight {
    logged:  Option<u64>,
    /// Callers of [`await_response`] it answers.
    awaited: Vec<mpsc::Sender<i32>>,
+   /// How Free Listen Along answers it, when it is a Spotify request.
+   spotify: SpotifyAnswer,
+}
+
+/// What Free Listen Along does to the answer of one of Discord's Spotify
+/// requests.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpotifyAnswer {
+   Untouched,
+   /// The profile, read as a Premium account's.
+   Premium,
+   /// Setting repeat, answered with `204` and no body.
+   Empty,
+}
+
+/// Where Discord reads the connected Spotify account's profile, whose
+/// `product` decides whether it offers Listen Along.
+const SPOTIFY_PROFILE: &str = "https://api.spotify.com/v1/me";
+/// Where Discord turns repeat off before following the host.
+const SPOTIFY_REPEAT: &str = "https://api.spotify.com/v1/me/player/repeat";
+
+static SPOTIFY_PREMIUM: AtomicBool = AtomicBool::new(false);
+
+/// Answers Discord's reads of the Spotify profile as a Premium account's.
+///
+/// Discord then offers Listen Along on a free account, as Vencord's
+/// `SpotifyCrack` makes it. It reads the profile at start, so a change shows
+/// from the next one.
+pub fn premium_spotify(on: bool) {
+   SPOTIFY_PREMIUM.store(on, Ordering::Relaxed);
+}
+
+/// How Free Listen Along answers `method url`, when it is on and that is one
+/// of the Spotify requests it changes.
+fn spotify_answer(method: &str, url: &str) -> Option<SpotifyAnswer> {
+   if !SPOTIFY_PREMIUM.load(Ordering::Relaxed) {
+      return None;
+   }
+   match (method, url.split(['?', '#']).next()?) {
+      ("GET", SPOTIFY_PROFILE) => Some(SpotifyAnswer::Premium),
+      ("PUT", SPOTIFY_REPEAT) => Some(SpotifyAnswer::Empty),
+      _ => None,
+   }
+}
+
+/// `profile` with its `product` set to `premium`, or `None` when it isn't a
+/// profile.
+fn premium_profile(profile: &[u8]) -> Option<Vec<u8>> {
+   let mut profile =
+      serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(profile).ok()?;
+   *profile.get_mut("product")? = "premium".into();
+   serde_json::to_vec(&profile).ok()
 }
 
 /// Callers of [`await_response`] whose request has not gone out yet.
@@ -642,6 +695,17 @@ pub fn observe_request(
 /// The `onResponse` hooks waiting for the response to `method url`, if any.
 #[must_use]
 pub fn watch_response(method: &str, url: &str) -> Option<InFlight> {
+   if let Some(spotify) = spotify_answer(method, url) {
+      return Some(InFlight {
+         method: method.to_owned(),
+         path: url.to_owned(),
+         hooks: Vec::new(),
+         at: Instant::now(),
+         logged: None,
+         awaited: Vec::new(),
+         spotify,
+      });
+   }
    let path = api_path(url)?;
    let hooks = matching_response_hooks(method, path);
    let bare = path.split('?').next().unwrap_or(path);
@@ -663,6 +727,7 @@ pub fn watch_response(method: &str, url: &str) -> Option<InFlight> {
          at: Instant::now(),
          logged: None,
          awaited,
+         spotify: SpotifyAnswer::Untouched,
       }
    })
 }
@@ -694,6 +759,7 @@ pub fn watch_logged(
          at:      Instant::now(),
          logged:  None,
          awaited: Vec::new(),
+         spotify: SpotifyAnswer::Untouched,
       }
    });
    in_flight.logged = Some(id);
@@ -743,6 +809,14 @@ pub fn run_response_hooks(in_flight: InFlight, status: i32, body: Vec<u8>) -> (i
    }
    for awaited in &in_flight.awaited {
       let _ = awaited.send(status);
+   }
+   match in_flight.spotify {
+      SpotifyAnswer::Premium => return (status, premium_profile(&body).unwrap_or(body)),
+      // A free account's repeat change came back as 200 with a body, and
+      // Listen Along then did not follow the host, so it gets the empty 204
+      // Spotify documents.
+      SpotifyAnswer::Empty if status == 200 => return (204, Vec::new()),
+      SpotifyAnswer::Empty | SpotifyAnswer::Untouched => {},
    }
    if in_flight.hooks.is_empty() || private_edit(&in_flight.path, &body) {
       return (status, body);
@@ -946,6 +1020,16 @@ pub fn authorize(request: &Authorization) -> Result<String, DiscordError> {
 #[cfg(test)]
 mod tests {
    use super::*;
+
+   #[test]
+   fn spotify_profiles_read_as_premium() {
+      let profile = premium_profile(br#"{"id":"a","product":"free","country":"TR"}"#).unwrap();
+      let profile = serde_json::from_slice::<serde_json::Value>(&profile).unwrap();
+      assert_eq!(profile["product"], "premium");
+      assert_eq!(profile["country"], "TR");
+      assert_eq!(premium_profile(br#"{"error":{"status":401}}"#), None);
+      assert_eq!(premium_profile(b"not json"), None);
+   }
 
    #[test]
    fn a_held_request_waits_for_its_verdict() {

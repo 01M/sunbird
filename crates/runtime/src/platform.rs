@@ -167,6 +167,8 @@ pub enum Tweak {
    NoHaptics,
    SpotifyKeepPlayingInVoice,
    SpotifyKeepActivityWhenIdle,
+   /// Discord offers Listen Along on a free Spotify account.
+   SpotifyFreeListenAlong,
    UnlockStreamQuality,
    /// Wheel scrolling in the message and DM lists goes GPUI's line height per
    /// line, as Settings does, in place of a fixed 53/3 px. Linux only.
@@ -212,6 +214,7 @@ impl FromStr for Tweak {
          "no-haptics" => Self::NoHaptics,
          "spotify-keep-playing-in-voice" => Self::SpotifyKeepPlayingInVoice,
          "spotify-keep-activity-when-idle" => Self::SpotifyKeepActivityWhenIdle,
+         "spotify-free-listen-along" => Self::SpotifyFreeListenAlong,
          "unlock-stream-quality" => Self::UnlockStreamQuality,
          "wheel-line-height" => Self::WheelLineHeight,
          "no-animation-message-fade" => Self::NoAnimationMessageFade,

@@ -79,6 +79,7 @@ impl TryFrom<Tweak> for MobileTweak {
          | Tweak::SoundVolume(_)
          | Tweak::SpotifyKeepPlayingInVoice
          | Tweak::SpotifyKeepActivityWhenIdle
+         | Tweak::SpotifyFreeListenAlong
          | Tweak::UnlockStreamQuality
          | Tweak::WheelLineHeight
          | Tweak::NoAnimationMessageFade
