@@ -4798,8 +4798,13 @@ impl Tree<'_> {
             )
          },
          PageKind::Icon(icon @ (IconSpec::Svg(_) | IconSpec::Mana(_))) => {
+            let color = match icon {
+               IconSpec::Svg(svg) => crate::icons::fill(svg),
+               _ => None,
+            };
             let path = crate::icons::path(icon)?;
-            let mut icon = gpui::svg_any(path, gpui_px(20.0), argb_to_hsla(col_muted()))?;
+            let tint = argb_to_hsla(color.unwrap_or_else(col_muted));
+            let mut icon = gpui::svg_any(path, gpui_px(20.0), tint)?;
             let mut wrap = gpui::raw_div()?;
             gpui::push_any(&mut wrap, &mut icon).then_some(wrap)
          },
