@@ -677,7 +677,6 @@ enum Action {
    InstallFromFile,
    ExportPlugins,
    ImportPlugins,
-   UninstallPlugin(String),
    InstallCatalog(String),
    /// A plugin a repository lists: the repository's index URL and the name.
    InstallFromRepo(String, String),
@@ -940,11 +939,6 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
          Action::ExportPlugins => plugins::export_list(),
          Action::ImportPlugins => {
             std::thread::spawn(plugins::import_list);
-         },
-         Action::UninstallPlugin(name) => {
-            if let Err(err) = phoenix_runtime::uninstall(&name) {
-               log::warn!("sunbird settings: uninstall {name}: {err}");
-            }
          },
          Action::ImportThemeFile => themes::import_file(),
          Action::ImportThemeUrl => themes::import_url(),
