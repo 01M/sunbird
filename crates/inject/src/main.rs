@@ -607,7 +607,14 @@ mod windows {
             },
             1 => 0,
             _ => {
-               let Some(picked) = pick(&found, &default_app(local)) else {
+               let pins = site().ok().and_then(|root| {
+                  let base = wanted.unwrap_or_default().base(&root);
+                  crate::http::text(&format!("{base}/discord.json"), Duration::from_secs(10)).ok()
+               });
+               let supported = pins
+                  .as_deref()
+                  .and_then(|pins| crate::loaders::pinned(pins, PLATFORM));
+               let Some(picked) = pick(&found, &default_app(local), supported) else {
                   return Ok(None);
                };
                picked
@@ -711,15 +718,21 @@ mod windows {
 
    /// Asks which of several Discord installs to start, by index. `None` when
    /// the user cancels. Without the task dialog it takes `default`, the
-   /// official installer's, when found, else the first, and says so.
-   fn pick(apps: &[PathBuf], default: &Path) -> Option<usize> {
+   /// official installer's, when found, else the first, and says so. The
+   /// install of `supported`, the channel's pinned build, is marked.
+   fn pick(apps: &[PathBuf], default: &Path, supported: Option<&str>) -> Option<usize> {
       let labels: Vec<String> = apps
          .iter()
          .map(|app| {
             let version = crate::discord::phoenix(app)
                .and_then(|exe| crate::discord::version(&exe))
                .unwrap_or_else(|| "of an unknown version".to_owned());
-            format!("Discord {version}\n{}", app.display())
+            let note = if supported == Some(version.as_str()) {
+               " (supported)"
+            } else {
+               ""
+            };
+            format!("Discord {version}{note}\n{}", app.display())
          })
          .collect();
       let picked = command_links(
