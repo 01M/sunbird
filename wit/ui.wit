@@ -264,6 +264,10 @@ interface ui {
       /// markdown) drawn like a message, where a click on a user's mention opens their profile.
       /// Refused like `create-segmented` where there is none.
       create-markup: static func(tag: u32, text: string) -> result<node, ui-error>;
+
+      /// A desktop row. Insert its content first, then the controls to reveal at the upper
+      /// right while the pointer is over the row. Phones refuse with `not-on-this-platform`.
+      create-hover-row: static func(tag: u32) -> result<node, ui-error>;
       /// Discord's icon for `server`: its picture, or its acronym where it has none, at the
       /// largest of Discord's icon sizes (16, 20, 24, 30, 40, 50, 64 or 100) up to `size`. Refused
       /// like `create-segmented` where there is none.

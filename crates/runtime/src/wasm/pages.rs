@@ -61,6 +61,7 @@ pub(crate) enum Made {
    Checkbox(ui::Checkbox),
    Badge(ui::Badge),
    Markup(String),
+   HoverRow,
    ServerIcon(u64, u32),
 }
 
@@ -212,6 +213,7 @@ fn draw(node: &Arc<Mutex<NodeData>>, keys: &mut BTreeMap<u32, Weak<Mutex<NodeDat
          }
       },
       Made::Markup(text) => PageKind::Markup(text.clone()),
+      Made::HoverRow => PageKind::HoverRow,
       &Made::ServerIcon(guild, size) => PageKind::ServerIcon { guild, size },
       Made::Slider(slider) => {
          // The platform keeps the user's drag, so the value is the

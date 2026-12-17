@@ -756,6 +756,8 @@ pub enum PageKind {
    },
    /// Discord markup drawn like a message.
    Markup(String),
+   /// The first child with its siblings floating over it on hover.
+   HoverRow,
    /// Discord's icon for server `guild`, `size` points or the next smaller
    /// size Discord has.
    ServerIcon {
@@ -783,6 +785,7 @@ pub enum PageControl {
    Checkbox,
    Badge,
    Markup,
+   HoverRow,
    ServerIcon,
 }
 

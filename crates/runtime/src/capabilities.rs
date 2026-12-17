@@ -47,6 +47,7 @@ impl PageControl {
          | Self::Range
          | Self::Badge
          | Self::Markup
+         | Self::HoverRow
          | Self::ServerIcon => {
             Err(UiRefusal::NotOnThisPlatform)
          },

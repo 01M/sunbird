@@ -4720,7 +4720,15 @@ fn icon_button(
       (Some(BtnSize::Medium), true) => (10.0, 9.0, 18.0, 14.0),
    };
    gpui::style_div(&mut row, |s| {
-      s.pad_xy(pad_x, pad_y);
+      if size.is_some() && style == ButtonStyle::Pill && path.is_none() {
+         const JUSTIFY_CENTER: u8 = 4;
+         s.pad_xy(8.0, 0.0);
+         s.length(s.at.min_size[0], gpui_px(30.0));
+         s.length(s.at.size[1], gpui_px(30.0));
+         s.set(s.at.justify_content, JUSTIFY_CENTER);
+      } else {
+         s.pad_xy(pad_x, pad_y);
+      }
       s.float(s.at.flex_shrink, 0.0);
       if disabled {
          s.float(s.at.opacity, 0.5);
@@ -4752,8 +4760,7 @@ fn icon_button(
             return None;
          }
       },
-      // Only the compact button stands without an icon.
-      None if size.is_some() => return None,
+      None if size.is_some() && style != ButtonStyle::Pill => return None,
       None => {},
    }
    if !icon_only && let Some(line) = gpui::text_line(label, text, label_px, Some(500.0)) {
@@ -4782,6 +4789,60 @@ impl Tree<'_> {
          }
       }
       div
+   }
+
+   #[cfg(x86_desktop)]
+   fn hover_row(&self, node: &PageNode) -> Option<RawDiv> {
+      let (content, actions) = node.children.split_first()?;
+      let mut row = gpui::v_stack(0.0)?;
+      gpui::style_div(&mut row, |s| {
+         s.length(s.at.size[0], W_FULL);
+         s.pad_xy(8.0, 6.0);
+         s.float(s.at.flex_shrink, 0.0);
+      });
+      row = gpui::push_div(row, self.build(content)?);
+      if actions.is_empty() {
+         return Some(row);
+      }
+      let pal = crate::mana_theme::sunbird_palette();
+      // Discord's message toolbar: a strip of icon buttons, each lit on
+      // hover. Drawn from the dialog's own background and text, since a
+      // theme's border colour can be anything.
+      let mut tools = gpui::h_row(0.0, false)?;
+      gpui::style_div(&mut tools, |s| {
+         s.set(s.at.position, POSITION_ABSOLUTE);
+         s.length(s.at.inset[0], gpui_px(6.0));
+         s.length(s.at.inset[1], gpui_px(64.0));
+         s.lengths(&s.at.padding, gpui_px(2.0));
+         s.lengths(&s.at.corner_radii, gpui_px(8.0));
+         s.solid_background(crate::mana_theme::color_to_hsla(pal.bg_surface, Some(1.0)));
+         s.lengths(&s.at.border_widths, gpui_px(1.0));
+         s.hsla(s.at.border_color, crate::mana_theme::color_to_hsla(pal.text, Some(0.08)));
+      });
+      for action in actions {
+         let Some(button) = self.build(action) else {
+            continue;
+         };
+         let mut cell = gpui::h_row(0.0, false)?;
+         gpui::style_div(&mut cell, |s| {
+            s.lengths(&s.at.corner_radii, gpui_px(6.0));
+         });
+         gpui::hover_style(&mut cell, &format!("{}-tool", self.id(action)), |s| {
+            s.solid_background(crate::mana_theme::color_to_hsla(pal.text, Some(0.1)));
+         });
+         tools = gpui::push_div(tools, gpui::push_div(cell, button));
+      }
+      // Hover the whole row, including the controls, without fading its content.
+      let mut layer = gpui::raw_div()?;
+      gpui::style_div(&mut layer, |s| {
+         s.set(s.at.position, POSITION_ABSOLUTE);
+         s.lengths(&s.at.inset, gpui_px(0.0));
+         s.lengths(&s.at.corner_radii, gpui_px(6.0));
+         s.float(s.at.opacity, 0.0);
+         s.solid_background(crate::mana_theme::color_to_hsla(pal.border, Some(0.22)));
+      });
+      gpui::hover_style(&mut layer, &self.id(node), |s| s.float(s.at.opacity, 1.0));
+      Some(gpui::push_div(row, gpui::push_div(layer, tools)))
    }
 
    fn badged_image(&self, image: &PageNode, color: u32) -> Option<RawDiv> {
@@ -4826,6 +4887,8 @@ impl Tree<'_> {
             let mut column = gpui::v_stack(gap.px())?;
             gpui::style_div(&mut column, |s| {
                s.length(s.at.size[0], W_FULL);
+               // Let text wrap in the space left by a row's trailing controls.
+               s.length(s.at.min_size[0], gpui_px(0.0));
                s.set(s.at.align_items, align_items(*align));
             });
             Some(self.children(column, node))
@@ -4871,7 +4934,7 @@ impl Tree<'_> {
             if *style == ButtonStyle::Ghost && icon.is_none() && !self.compact {
                return self.list_row(node, label, *active, *disabled);
             }
-            let drawn = (self.compact || icon.is_some())
+            let drawn = (self.compact || icon.is_some() || *style == ButtonStyle::Pill)
                .then(|| {
                   let on_event = Arc::clone(self.on_event);
                   let key = node.key;
@@ -4886,7 +4949,15 @@ impl Tree<'_> {
                   )
                })
                .flatten();
-            drawn.or_else(|| self.button(node, label, *style, *active, *disabled))
+            if let Some(cell) = drawn {
+               if *style == ButtonStyle::Icon && !label.is_empty() && !self.compact {
+                  let mut wrap = gpui::raw_div()?;
+                  let mut tip = crate::composer::buttons::with_tooltip(cell, &self.id(node), label)?;
+                  return gpui::push_any(&mut wrap, &mut tip).then_some(wrap);
+               }
+               return Some(cell);
+            }
+            self.button(node, label, *style, *active, *disabled)
          },
          PageKind::Input {
             text,
@@ -4987,6 +5058,8 @@ impl Tree<'_> {
             let mut row = gpui::h_row(0.0, false)?;
             gpui::push_any(&mut row, &mut badge).then_some(row)
          },
+         #[cfg(x86_desktop)]
+         PageKind::HoverRow => self.hover_row(node),
          PageKind::Markup(text) => gpui::markup_div(&*crate::markup::prepare_dialog(text)?),
          PageKind::ServerIcon { guild, size } => crate::server_icon::div(*guild, *size),
          PageKind::Slider {

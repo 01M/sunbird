@@ -1893,6 +1893,10 @@ impl Platform for Desktop {
          PageControl::Checkbox => gpui::hosted::has_checkbox(),
          PageControl::Badge => gpui::hosted::has_badge(),
          PageControl::Markup => true,
+         #[cfg(x86_desktop)]
+         PageControl::HoverRow => gpui::supports_hover_style(),
+         #[cfg(not(x86_desktop))]
+         PageControl::HoverRow => return Err(UiRefusal::NotOnThisPlatform),
          PageControl::ServerIcon => server_icon::ready(),
       };
       if drawn && modal::hooked() && gpui::supports_push_any() {

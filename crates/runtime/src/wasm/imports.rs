@@ -2672,6 +2672,10 @@ impl ui::HostNode for Guest {
       self.create_control(tag, PageControl::Markup, Made::Markup(text))
    }
 
+   fn create_hover_row(&mut self, tag: u32) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::HoverRow, Made::HoverRow)
+   }
+
    fn create_server_icon(
       &mut self,
       tag: u32,
