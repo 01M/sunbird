@@ -1005,6 +1005,13 @@ pub trait Platform: Sync {
       FrontAccount::Untracked
    }
 
+   /// Whether a client signed in as `user` runs now, which tells the account
+   /// Discord's switcher names from one it no longer runs. False where the
+   /// platform can't tell.
+   fn runs_account(&self, _user: u64) -> bool {
+      false
+   }
+
    /// The OS and CPU plugins are matched against, as `std::env::consts`
    /// names them.
    fn host(&self) -> (&'static str, &'static str) {
