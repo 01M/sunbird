@@ -308,10 +308,13 @@ impl LoaderUpdates {
       Some(path.as_ref().map_or_else(
          || "Development build: loader updates are off".to_owned(),
          |path| {
-            format!(
-               "Development build ({}): loader updates are off",
-               path.display()
-            )
+            let path = path.to_string_lossy();
+            // The Windows launcher passes the path `canonicalize` gives.
+            let path = path
+               .strip_prefix(r"\\?\")
+               .filter(|path| !path.starts_with("UNC"))
+               .unwrap_or(&path);
+            format!("Development build ({path}): loader updates are off")
          },
       ))
    }
@@ -1831,6 +1834,10 @@ mod tests {
          .development_note()
          .unwrap();
       assert!(note.contains("/src/target/libphoenix.so"), "{note}");
+      let note = LoaderUpdates::Development(Some(PathBuf::from(r"\\?\C:\src\phoenix.dll")))
+         .development_note()
+         .unwrap();
+      assert!(note.contains(r"(C:\src\phoenix.dll)"), "{note}");
    }
 
    #[test]
