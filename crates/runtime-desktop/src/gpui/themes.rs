@@ -56,8 +56,6 @@ use serde_json::Value;
 
 use super::{
    Action,
-   BtnSize,
-   BtnVariant,
    Builder,
    RawDiv,
    plugins::{
@@ -814,28 +812,31 @@ fn toolbar(b: &Builder, supported: bool) -> RawDiv {
    ) {
       row = b.push_div(row, about);
    }
-   let mut actions = b.h_row(6.0, false);
-   for (id, label, variant, action) in [
-      (
-         "sunbird-theme-import-file",
-         "+ File",
-         BtnVariant::Primary,
-         Action::ImportThemeFile,
-      ),
+   // Icons with tooltips, like the plugins page's.
+   let mut actions = b.h_row(2.0, false);
+   for (id, icon, label, action) in [
       (
          "sunbird-theme-import-url",
-         "+ URL",
-         BtnVariant::Secondary,
+         "LinkPlus",
+         "Install from URL",
          Action::ImportThemeUrl,
       ),
       (
+         "sunbird-theme-import-file",
+         "FileUp",
+         "Install from File",
+         Action::ImportThemeFile,
+      ),
+      (
          "sunbird-theme-folder",
-         "Open Folder",
-         BtnVariant::Secondary,
+         "Folder",
+         "Open Themes Folder",
          Action::OpenThemesFolder,
       ),
    ] {
-      actions = b.push_button(actions, id, label, variant, BtnSize::Small, action);
+      if let Some(mut tool) = b.tool_button(id, icon, label, b.theme.muted, action) {
+         b.push_any(&mut actions, &mut tool);
+      }
    }
    row = b.push_div(row, actions);
    bar = b.push_div(bar, row);
@@ -882,20 +883,35 @@ fn card(b: &Builder, theme: ThemeFile, active: Option<&str>, supported: bool) ->
    let text = card_text(b, &theme.name, &desc, None);
    let mut controls = b.h_row(8.0, false);
    if theme.settings
-      && let Some(gear) = b.icon_button(
+      && let Some(mut gear) = b.icon_button(
+         &format!("sunbird-theme-settings-{}", theme.file),
          GEAR_SVG,
          "\u{2699}",
+         "Settings",
          Action::ThemeSettings(theme.file.clone()),
       )
    {
-      controls = b.push_div(controls, gear);
+      b.push_any(&mut controls, &mut gear);
    }
-   for (svg, fallback, color, action) in [
-      (PENCIL_SVG, "Edit", b.theme.muted, Action::EditTheme(theme.file.clone())),
-      (TRASH_SVG, "Delete", b.theme.danger, Action::DeleteTheme(theme.file.clone())),
+   for (what, svg, label, color, action) in [
+      (
+         "edit",
+         PENCIL_SVG,
+         "Edit",
+         b.theme.muted,
+         Action::EditTheme(theme.file.clone()),
+      ),
+      (
+         "delete",
+         TRASH_SVG,
+         "Delete",
+         b.theme.danger,
+         Action::DeleteTheme(theme.file.clone()),
+      ),
    ] {
-      if let Some(icon) = b.tinted_icon_button(svg, fallback, color, action) {
-         controls = b.push_div(controls, icon);
+      let id = format!("sunbird-theme-{what}-{}", theme.file);
+      if let Some(mut icon) = b.tinted_icon_button(&id, svg, label, label, color, action) {
+         b.push_any(&mut controls, &mut icon);
       }
    }
    if supported {
