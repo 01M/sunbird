@@ -126,6 +126,8 @@ pub enum WasmError {
    Manifest { name: String },
    #[error("{name}: needs Sunbird {min} or newer")]
    TooOld { name: String, min: String },
+   #[error("{name}: needs a Discord build from {min} or later, update Discord")]
+   DiscordTooOld { name: String, min: String },
    /// The plugin imports a function or type this host lacks: one added after
    /// this Sunbird, or one removed since the plugin was built.
    #[error("{name}: built for another Sunbird, check for updates ({detail})")]
@@ -148,6 +150,7 @@ struct Manifest {
    #[serde(default)]
    enabled:     Option<bool>,
    min_sunbird: Option<String>,
+   min_discord: Option<String>,
    #[serde(default)]
    restart:     bool,
 }
@@ -784,6 +787,7 @@ impl Host {
          author:      manifest.author,
          default_off: manifest.enabled == Some(false),
          min_sunbird: manifest.min_sunbird,
+         min_discord: manifest.min_discord,
          restart:     manifest.restart,
       };
       let crc = crc32fast::hash(bytes);
@@ -1499,6 +1503,15 @@ fn vet(name: &str, bytes: &[u8]) -> Result<Manifest, WasmError> {
          min:  min.clone(),
       });
    }
+   if manifest.platform.supported()
+      && let Some(min) = &manifest.min_discord
+      && crate::update::discord_outdated(min)
+   {
+      return Err(WasmError::DiscordTooOld {
+         name: name.to_owned(),
+         min:  min.clone(),
+      });
+   }
    Ok(manifest)
 }
 
@@ -1570,6 +1583,17 @@ mod platform_tests {
       assert!(plugin.session().is_none());
       assert!(host.toggled().0.iter().any(|enabled| enabled == name));
       host.unload(name);
+   }
+
+   #[test]
+   fn a_discord_with_no_build_date_runs_every_plugin() {
+      // Tests have no platform, so the running Discord's day is unknown.
+      let bytes = component(r#"{"description":"dated","min-discord":"2999-01-01"}"#);
+      assert_eq!(
+         manifest(&bytes).unwrap().min_discord.as_deref(),
+         Some("2999-01-01")
+      );
+      assert!(vet("dated", &bytes).is_ok());
    }
 
    #[test]

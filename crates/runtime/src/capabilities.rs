@@ -41,7 +41,13 @@ impl PageControl {
    pub const fn on_mobile(self) -> Result<(), UiRefusal> {
       match self {
          Self::Radio | Self::Checkbox => Ok(()),
-         Self::Segmented | Self::Progress | Self::Slider | Self::Range | Self::Badge => {
+         Self::Segmented
+         | Self::Progress
+         | Self::Slider
+         | Self::Range
+         | Self::Badge
+         | Self::Markup
+         | Self::ServerIcon => {
             Err(UiRefusal::NotOnThisPlatform)
          },
       }
@@ -84,7 +90,10 @@ impl TryFrom<Tweak> for MobileTweak {
          | Tweak::WheelLineHeight
          | Tweak::NoAnimationMessageFade
          | Tweak::CtrlEnterSend
-         | Tweak::GifPaste => Err(UiRefusal::NotOnThisPlatform),
+         | Tweak::GifPaste
+         | Tweak::FolderColumn
+         | Tweak::PlainFolderIcons
+         | Tweak::Folders(_) => Err(UiRefusal::NotOnThisPlatform),
       }
    }
 }

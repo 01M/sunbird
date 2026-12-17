@@ -153,6 +153,8 @@ pub enum Tweak {
    SaveAvatars,
    FavoriteMedia,
    CollapseChannels,
+   /// Open server folders show in a column beside the server rail.
+   FolderColumn,
    /// Keeps the profile popout's role list drawn whole.
    ExpandProfileRoles,
    StayAfterForward,
@@ -180,11 +182,31 @@ pub enum Tweak {
    /// A GIF chosen in the picker goes into the message box instead of being
    /// sent.
    GifPaste,
+   /// A collapsed server folder shows the glyph of an open one, not its
+   /// servers' icons.
+   PlainFolderIcons,
+   /// Server folders open and close as the selection moves.
+   Folders(FolderAct),
    /// The message hover bar shows this many quick reactions.
    QuickReactions(u8),
    /// Discord's own sounds play at this percentage of their volume.
    SoundVolume(u8),
    StreamCodecs(crate::codecs::Preferences),
+}
+
+/// What a [`Tweak::Folders`] does to server folders.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FolderAct {
+   /// Selecting a server outside every folder, or no server, closes them all.
+   CloseOutside,
+   /// Pressing Home closes every folder.
+   CloseOnHome,
+   /// Opening a folder closes the others.
+   CloseOthers,
+   /// Selecting a server in an open folder closes that folder.
+   CloseSelected,
+   /// Selecting a server in a closed folder opens that folder.
+   ForceOpen,
 }
 
 /// The name of [`Tweak::QuickReactions`] before its count, like
@@ -205,6 +227,7 @@ impl FromStr for Tweak {
          "save-avatars" => Self::SaveAvatars,
          "favorite-media" => Self::FavoriteMedia,
          "collapse-channels" => Self::CollapseChannels,
+         "folder-column" => Self::FolderColumn,
          "expand-profile-roles" => Self::ExpandProfileRoles,
          "stay-after-forward" => Self::StayAfterForward,
          "no-f1" => Self::NoF1,
@@ -220,6 +243,12 @@ impl FromStr for Tweak {
          "no-animation-message-fade" => Self::NoAnimationMessageFade,
          "ctrl-enter-send" => Self::CtrlEnterSend,
          "gif-paste" => Self::GifPaste,
+         "plain-folder-icons" => Self::PlainFolderIcons,
+         "folder-close-outside" => Self::Folders(FolderAct::CloseOutside),
+         "folder-close-home" => Self::Folders(FolderAct::CloseOnHome),
+         "folder-close-others" => Self::Folders(FolderAct::CloseOthers),
+         "folder-close-selected" => Self::Folders(FolderAct::CloseSelected),
+         "folder-force-open" => Self::Folders(FolderAct::ForceOpen),
          _ => {
             if let Some(options) = name.strip_prefix("stream-codecs:") {
                return options.parse().map(Self::StreamCodecs);
@@ -663,6 +692,14 @@ pub enum PageKind {
       text:  String,
       color: Option<u32>,
    },
+   /// Discord markup drawn like a message.
+   Markup(String),
+   /// Discord's icon for server `guild`, `size` points or the next smaller
+   /// size Discord has.
+   ServerIcon {
+      guild: u64,
+      size:  u32,
+   },
 }
 
 /// A tick under a [`PageKind::Slider`].
@@ -683,6 +720,8 @@ pub enum PageControl {
    Radio,
    Checkbox,
    Badge,
+   Markup,
+   ServerIcon,
 }
 
 /// What the user did on a wasm plugin's page.
@@ -1042,6 +1081,12 @@ pub trait Platform: Sync {
    /// The Discord build this runs in, as `web/discord.json` and the site's
    /// `discord_loaders` name it, when the platform reads one.
    fn discord_build(&self) -> Option<DiscordBuild> {
+      None
+   }
+
+   /// The UTC day the running Discord's source was committed, `YYYY-MM-DD`,
+   /// which plugins' `min-discord` is compared to, when the platform reads one.
+   fn discord_date(&self) -> Option<String> {
       None
    }
 

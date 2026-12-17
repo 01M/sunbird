@@ -3747,7 +3747,6 @@ pub fn supports_div_id() -> bool {
 }
 
 /// Assigns a stable GPUI element ID so it can keep interaction state across frames.
-#[cfg(x86_desktop)]
 pub fn set_div_id(div: &mut RawDiv, id: &str) -> bool {
    let Some(symbols) = MODAL_SYM.get() else {
       return false;
@@ -3822,7 +3821,12 @@ fn mono_div(mut any: RawAnyElement, argb: u32) -> Option<RawDiv> {
 /// A plugin's image from `url`, `width` by `height` pixels.
 fn image_div(url: &str, width: u32, height: u32) -> Option<RawDiv> {
    let px = |len: u32| f32::from(u16::try_from(len).unwrap_or(u16::MAX));
-   let mut image = gpui::image_any(url, px(width), px(height), 0.0)?;
+   let radius = match url.strip_prefix("https://cdn.discordapp.com/") {
+      Some(path) if width == height && path.starts_with("icons/") => px(width) * 0.3,
+      Some(path) if width == height && path.contains("avatars/") => px(width) * 0.5,
+      _ => 0.0,
+   };
+   let mut image = gpui::image_any(url, px(width), px(height), radius)?;
    let mut wrap = gpui::raw_div()?;
    gpui::push_any(&mut wrap, &mut image).then_some(wrap)
 }
@@ -4699,10 +4703,37 @@ impl Tree<'_> {
       div
    }
 
+   fn badged_image(&self, image: &PageNode, color: u32) -> Option<RawDiv> {
+      let wrap = self.build(image)?;
+      let mut ring = gpui::raw_div()?;
+      let mut dot = gpui::raw_div()?;
+      let bg = crate::mana_theme::sunbird_palette().bg_surface;
+      gpui::style_div(&mut ring, |s| {
+         s.set(s.at.position, POSITION_ABSOLUTE);
+         s.lengths(&[s.at.inset[1], s.at.inset[2]], gpui_px(-1.0));
+         s.lengths(&s.at.corner_radii, gpui_px(7.0));
+         s.pad_xy(2.0, 2.0);
+         s.solid_background(crate::mana_theme::color_to_hsla(bg, Some(1.0)));
+      });
+      gpui::style_div(&mut dot, |s| {
+         s.lengths(&s.at.size, gpui_px(10.0));
+         s.lengths(&s.at.corner_radii, gpui_px(5.0));
+         s.solid_background(argb_to_hsla(0xFF00_0000 | color));
+      });
+      Some(gpui::push_div(wrap, gpui::push_div(ring, dot)))
+   }
+
    #[expect(clippy::too_many_lines, reason = "one arm per node kind")]
    fn build(&self, node: &PageNode) -> Option<RawDiv> {
       match &node.kind {
          PageKind::Row { gap, align, wrap } => {
+            if let [image, badge] = node.children.as_slice()
+               && matches!(image.kind, PageKind::Image { .. })
+               && let PageKind::Badge { text, color: Some(color) } = &badge.kind
+               && text.is_empty()
+            {
+               return self.badged_image(image, *color);
+            }
             let mut row = gpui::h_row(gap.px(), false)?;
             gpui::style_div(&mut row, |s| {
                s.set(s.at.align_items, align_items(*align));
@@ -4874,6 +4905,8 @@ impl Tree<'_> {
             let mut row = gpui::h_row(0.0, false)?;
             gpui::push_any(&mut row, &mut badge).then_some(row)
          },
+         PageKind::Markup(text) => gpui::markup_div(&*crate::markup::prepare_dialog(text)?),
+         PageKind::ServerIcon { guild, size } => crate::server_icon::div(*guild, *size),
          PageKind::Slider {
             min,
             max,
@@ -5135,7 +5168,9 @@ impl Tree<'_> {
             s.solid_background(color(pal.border, Some(0.3)));
          });
       }
-      if let Some(line) = gpui::text_line(label, text, 14.0, Some(500.0)) {
+      if !node.children.is_empty() {
+         row = self.children(row, node);
+      } else if let Some(line) = gpui::text_line(label, text, 14.0, Some(500.0)) {
          row = gpui::push_div(row, line);
       }
       crate::floating_panels::leave_press_to_control(&mut row);
@@ -5763,6 +5798,8 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
                _ => None,
             }
          });
+         let mut buttons = buttons.peekable();
+         let has_footer = buttons.peek().is_some();
          let buttons = buttons.flatten().collect::<Vec<_>>();
          let frame = spec.sections.iter().find_map(|section| {
             match section {
@@ -5772,9 +5809,9 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
          });
          // A page with a main action closes on Cancel left of it, as Discord's
          // own dialogs do; others close on Close, rightmost. A plugin's dialog
-         // has the footer it built, or Close.
+         // has the footer it built, even when deliberately empty, or Close.
          let dialog = frame.is_none() && buttons.iter().any(|button| button.primary);
-         let close = !dialog && (frame.is_none() || buttons.is_empty());
+         let close = !dialog && (frame.is_none() || !has_footer);
          let mut footer = Vec::new();
          if dialog {
             footer.extend(footer_button(
