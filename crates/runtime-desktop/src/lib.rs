@@ -296,11 +296,11 @@ fn page_modal(id: u64, page: &PageSpec, footer: bool) -> modal::PageModalSpec {
          subtitle: dialog.subtitle.clone(),
          size:     dialog.size,
       });
-      let mut buttons = Vec::new();
       if let Some(footer) = &dialog.footer {
+         let mut buttons = Vec::new();
          footer_buttons(id, footer, &mut buttons);
+         sections.push(modal::ModalSection::Footer(buttons));
       }
-      sections.push(modal::ModalSection::Footer(buttons));
    }
    sections.insert(0, modal::ModalSection::Tree {
       page: id,
@@ -1448,6 +1448,15 @@ impl Platform for Desktop {
    }
 
    fn open_url(&self, url: &str) -> Result<(), UiRefusal> {
+      // Windows may route discord:// to another client. Phoenix forwards a link
+      // passed on its command line to the running window.
+      #[cfg(windows)]
+      if url.strip_prefix("discord://-/users/").is_some_and(|id| id.parse::<u64>().is_ok()) {
+         return std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).arg(url).spawn())
+            .map(drop)
+            .map_err(|_| UiRefusal::Failed);
+      }
       phoenix_ui_desktop::open_url(url).map_err(|err| {
          log::warn!("open {url}: {err}");
          UiRefusal::Failed
