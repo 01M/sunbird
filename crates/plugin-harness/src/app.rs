@@ -874,6 +874,7 @@ pub struct Message {
    id:         String,
    channel_id: String,
    author:     Author,
+   timestamp:  &'static str,
    content:    String,
    #[serde(skip_serializing_if = "Option::is_none")]
    guild_id:   Option<String>,
@@ -898,6 +899,7 @@ impl Message {
             bot:      false,
             frame:    None,
          },
+         timestamp:  "2026-01-01T00:00:00.000000+00:00",
          content:    String::new(),
          guild_id:   None,
          nonce:      None,
@@ -989,6 +991,13 @@ impl Message {
    pub fn suppressed(mut self) -> Self {
       self.flags |= SUPPRESS_EMBEDS;
       self.embeds.clear();
+      self
+   }
+
+   /// Sent with @silent, so it notifies nobody.
+   #[must_use]
+   pub fn silent(mut self) -> Self {
+      self.flags |= SUPPRESS_NOTIFICATIONS;
       self
    }
 
