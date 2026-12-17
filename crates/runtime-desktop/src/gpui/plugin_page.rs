@@ -138,6 +138,7 @@ fn page(name: &str) -> Option<PageModalSpec> {
       });
    }
    if plugin.state.is_on() {
+      sections.push(ModalSection::Settings);
       for setting in &plugin.settings {
          sections.push(setting_section(&plugin.name, setting));
       }
@@ -254,19 +255,6 @@ fn page_actions(plugin: &phoenix_runtime::PluginInfo) -> Vec<ModalButton> {
 
 /// One setting on a plugin's modal. Each change shows the page again.
 fn setting_section(plugin: &str, setting: &phoenix_runtime::Setting) -> ModalSection {
-   let title = |shown: Option<&str>| {
-      let mut line = setting.title.clone();
-      for part in [setting.description.as_deref(), shown]
-         .into_iter()
-         .flatten()
-      {
-         if !part.is_empty() {
-            line.push_str(" · ");
-            line.push_str(part);
-         }
-      }
-      Some(line)
-   };
    let (plugin, key) = (plugin.to_owned(), setting.key.clone());
    match &setting.control {
       Control::Switch(checked) => {
@@ -288,11 +276,13 @@ fn setting_section(plugin: &str, setting: &phoenix_runtime::Setting) -> ModalSec
          select_section(&plugin, &key, setting, options, Picked::Many(chosen))
       },
       Control::Button => {
-         ModalSection::Buttons {
-            title:   setting.description.clone(),
-            buttons: vec![page_button(&setting.title, false, move || {
+         let (label, description, action) = button_labels(setting);
+         ModalSection::SettingAction {
+            label:       label.to_owned(),
+            description: description.map(str::to_owned),
+            button:      page_button(action, false, move || {
                phoenix_runtime::press(&plugin, &key);
-            })],
+            }),
          }
       },
       Control::Shortcut { keys, default } => shortcut_section(plugin, key, setting, keys, default),
@@ -334,26 +324,51 @@ fn setting_section(plugin: &str, setting: &phoenix_runtime::Setting) -> ModalSec
             }),
          }
       },
-      // A secret is never drawn, so it is typed into the editor, which starts
-      // empty.
       Control::Secret(value) => {
-         let shown = if value.is_empty() { "not set" } else { "set" };
-         let reopen = plugin.clone();
-         let field = SettingField {
-            plugin,
-            key,
-            title: setting.title.clone(),
-            // Closing the editor brings the page back, still showing the old
-            // value.
-            then: Some(Arc::new(move || refresh(&reopen))),
-         };
-         ModalSection::Buttons {
-            title:   title(Some(shown)),
-            buttons: vec![page_button("Edit", false, move || {
-               crate::modal::open_setting_editor(field.clone());
-            })],
+         let owner = plugin.clone();
+         ModalSection::Secret {
+            field:       SettingField {
+               plugin,
+               key,
+               title: setting.title.clone(),
+               then: Arc::new(move || refresh(&owner)),
+            },
+            description: setting.description.clone(),
+            set:         !value.is_empty(),
+            editor:      None,
          }
       },
+   }
+}
+
+/// The current spec has one title for the action. A two-line description
+/// gives it a separate heading and explanation. Otherwise keep the original
+/// title and description together (some plugins put an entire message here).
+fn button_labels(setting: &phoenix_runtime::Setting) -> (&str, Option<&str>, &str) {
+   let copy = setting.description.as_deref();
+   if let Some((heading, body)) = copy.and_then(|text| text.split_once('\n')) {
+      (heading, Some(body), &setting.title)
+   } else {
+      (&setting.title, copy, "Run")
+   }
+}
+
+/// A definition can change after an async button press. Read it on the page
+/// worker, outside the plugin's call into the host.
+pub fn refresh_open() {
+   if !crate::modal::is_open() {
+      return;
+   }
+   let current = PLUGIN_PAGE
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clone();
+   if let Some((id, name)) = current {
+      crate::modal::page_work(move || {
+         if let Some(spec) = page(&name) {
+            crate::modal::replace_page(id, spec);
+         }
+      });
    }
 }
 
@@ -535,7 +550,48 @@ mod tests {
       PluginState,
    };
 
-   use super::page_actions;
+   use super::{
+      button_labels,
+      page_actions,
+      setting_section,
+   };
+
+   #[test]
+   fn a_button_can_supply_row_copy_without_changing_its_action() {
+      let mut setting = phoenix_runtime::Setting {
+         key:         "account".into(),
+         title:       "Log in".into(),
+         description: Some("Account\nNot logged in".into()),
+         control:     phoenix_runtime::Control::Button,
+         multiline:   false,
+      };
+      assert_eq!(
+         button_labels(&setting),
+         ("Account", Some("Not logged in"), "Log in")
+      );
+      setting.description = Some("Continue in Discord".into());
+      assert_eq!(
+         button_labels(&setting),
+         ("Log in", Some("Continue in Discord"), "Run")
+      );
+      setting.description = None;
+      assert_eq!(button_labels(&setting), ("Log in", None, "Run"));
+   }
+
+   #[test]
+   fn secrets_start_collapsed_and_only_expose_presence() {
+      for value in ["", "example"] {
+         let setting = phoenix_runtime::Setting {
+            key:         "secret".into(),
+            title:       "API key".into(),
+            description: None,
+            control:     phoenix_runtime::Control::Secret(value.into()),
+            multiline:   false,
+         };
+         assert!(matches!(setting_section("test", &setting),
+            super::ModalSection::Secret { set, editor: None, .. } if set != value.is_empty()));
+      }
+   }
 
    #[test]
    fn removal_depends_on_installation_not_on_the_switch() {

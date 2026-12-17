@@ -1591,6 +1591,7 @@ impl Platform for Desktop {
 
    fn refresh(&self) {
       settings::refresh();
+      gpui::plugin_page::refresh_open();
    }
 
    fn toast(&self, message: &str) {
