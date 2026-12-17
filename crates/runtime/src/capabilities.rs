@@ -41,7 +41,13 @@ impl PageControl {
    pub const fn on_mobile(self) -> Result<(), UiRefusal> {
       match self {
          Self::Radio | Self::Checkbox => Ok(()),
-         Self::Segmented | Self::Progress | Self::Slider | Self::Range | Self::Badge => {
+         Self::Segmented
+         | Self::Progress
+         | Self::Slider
+         | Self::Range
+         | Self::Badge
+         | Self::Markup
+         | Self::ServerIcon => {
             Err(UiRefusal::NotOnThisPlatform)
          },
       }

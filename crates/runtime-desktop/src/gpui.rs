@@ -2070,6 +2070,12 @@ pub fn text_line(
    Builder::new(SYMBOLS.get()?).text_line_weighted(text, color_hsla, font_px, weight)
 }
 
+/// `prepared` drawn like a message's text, in Discord's text color.
+pub fn markup_div(prepared: &crate::markup::Prepared) -> Option<RawDiv> {
+   let b = Builder::new(SYMBOLS.get()?);
+   Some(markup::draw(&b, prepared, 0, Some(crate::markup::palette().text)))
+}
+
 pub fn write_any(div: RawDiv, sret: *mut RawAnyElement) {
    if let Some(sym) = SYMBOLS.get() {
       Builder::new(sym).write_any(div, sret);
@@ -2267,7 +2273,10 @@ pub fn wrap_with_accessories(
       } in lines
       {
          if let Some(markup) = markup {
-            acc_box = b.push_div(acc_box, markup::draw(&b, markup, message, *color));
+            acc_box = b.push_div(
+               acc_box,
+               markup::draw(&b, markup, message, color.map(argb_to_hsla)),
+            );
             continue;
          }
          let hsla = color.map_or(muted, argb_to_hsla);

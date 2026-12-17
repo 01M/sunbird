@@ -260,6 +260,14 @@ interface ui {
       create-badge: static func(tag: u32, badge: badge) -> result<node, ui-error>;
       /// `wrong-kind` on a node not made with `create-badge`.
       update-badge: func(badge: badge) -> result<_, ui-error>;
+      /// `text` as Discord markup (mentions, emojis, timestamps in the user's time zone and
+      /// markdown) drawn like a message, where a click on a user's mention opens their profile.
+      /// Refused like `create-segmented` where there is none.
+      create-markup: static func(tag: u32, text: string) -> result<node, ui-error>;
+      /// Discord's icon for `server`: its picture, or its acronym where it has none, at the
+      /// largest of Discord's icon sizes (16, 20, 24, 30, 40, 50, 64 or 100) up to `size`. Refused
+      /// like `create-segmented` where there is none.
+      create-server-icon: static func(tag: u32, server: snowflake, size: u32) -> result<node, ui-error>;
    }
 
    /// 0xAARRGGBB.

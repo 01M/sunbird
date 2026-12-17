@@ -4905,6 +4905,8 @@ impl Tree<'_> {
             let mut row = gpui::h_row(0.0, false)?;
             gpui::push_any(&mut row, &mut badge).then_some(row)
          },
+         PageKind::Markup(text) => gpui::markup_div(&*crate::markup::prepare_dialog(text)?),
+         PageKind::ServerIcon { guild, size } => crate::server_icon::div(*guild, *size),
          PageKind::Slider {
             min,
             max,

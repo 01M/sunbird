@@ -471,6 +471,8 @@ pub static FOLDER_OPEN: Locator<locate::folder_icon::OpenTile> =
    Locator::new("folder_icon::open_tile", |ix| {
       locate::folder_icon::open_tile(ix, FOLDER_GRID.get(ix)?.grid)
    });
+pub static GUILD_ICON: Locator<locate::guild_icon::GuildIcon> =
+   Locator::new("guild_icon::guild_icon", |ix| locate::guild_icon::guild_icon(ix));
 pub static FOLDER_TOGGLE: Locator<locate::folder_toggle::FolderToggle> =
    Locator::new("folder_toggle::folder_toggle", |ix| {
       locate::folder_toggle::folder_toggle(ix)
@@ -563,6 +565,7 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &FOLDER_GRID,
       &FOLDER_OPEN,
       &FOLDER_TOGGLE,
+      &GUILD_ICON,
       &SELECTED_SERVER,
       &FOLDER_HOVER,
    ];

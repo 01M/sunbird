@@ -152,6 +152,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
       log::info!("server list: hooked the entries @ {entries:#x}");
       crate::folder_column::install(image, ix);
       crate::folder_toggle::install(ix);
+      crate::server_icon::install(ix);
    }
 }
 
@@ -228,6 +229,8 @@ extern "C" fn render(out: *mut u8, rail: *mut u8, window: *mut c_void, cx: *mut 
       }
    }
    let _ = panic::catch_unwind(AssertUnwindSafe(|| crate::folder_toggle::apply(rail, cx)));
+   // SAFETY: the render hands its live `Context<Rail>` on the UI thread.
+   unsafe { crate::server_icon::capture(cx) };
    // SAFETY: the trampoline runs the original with Phoenix's arguments.
    let out = unsafe { (heights.render)(out, rail, window, cx) };
    if crate::folder_column::ready() {

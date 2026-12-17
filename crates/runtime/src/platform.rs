@@ -692,6 +692,14 @@ pub enum PageKind {
       text:  String,
       color: Option<u32>,
    },
+   /// Discord markup drawn like a message.
+   Markup(String),
+   /// Discord's icon for server `guild`, `size` points or the next smaller
+   /// size Discord has.
+   ServerIcon {
+      guild: u64,
+      size:  u32,
+   },
 }
 
 /// A tick under a [`PageKind::Slider`].
@@ -712,6 +720,8 @@ pub enum PageControl {
    Radio,
    Checkbox,
    Badge,
+   Markup,
+   ServerIcon,
 }
 
 /// What the user did on a wasm plugin's page.

@@ -2618,6 +2618,19 @@ impl ui::HostNode for Guest {
       self.update_made(&node, Made::Badge(badge))
    }
 
+   fn create_markup(&mut self, tag: u32, text: String) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Markup, Made::Markup(text))
+   }
+
+   fn create_server_icon(
+      &mut self,
+      tag: u32,
+      server: u64,
+      size: u32,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::ServerIcon, Made::ServerIcon(server, size))
+   }
+
    fn create_progress(
       &mut self,
       tag: u32,
