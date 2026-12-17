@@ -86,8 +86,10 @@ pub fn username(user: u64) -> String {
    format!("user{user}")
 }
 
-/// Ids count up from here, clear of the ones tests make up.
-const FIRST: u64 = 1_000_000;
+/// Ids count up from here, clear of the ones tests make up and past 40 bits,
+/// below which the desktop runtime takes an id for something other than a
+/// user and draws no member decorations for it.
+const FIRST: u64 = 1 << 50;
 
 #[derive(Default)]
 pub struct Discord {
