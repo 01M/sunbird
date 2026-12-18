@@ -1044,7 +1044,7 @@ impl Message {
 
    /// Sent with @silent, so it notifies nobody.
    #[must_use]
-   pub fn silent(mut self) -> Self {
+   pub const fn silent(mut self) -> Self {
       self.flags |= SUPPRESS_NOTIFICATIONS;
       self
    }
