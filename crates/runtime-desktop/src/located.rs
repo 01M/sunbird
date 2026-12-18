@@ -477,7 +477,7 @@ pub static RAIL_FOLDERS: Locator<rail::Folders> =
    Locator::new("rail::folders", |ix| rail::folders(ix));
 pub static FOLDER_TRANSITION: Locator<usize> =
    Locator::new("rail::folder_transition", |ix| rail::folder_transition(ix));
-pub static FOLDER_AREA: Locator<usize> =
+pub static FOLDER_AREA: Locator<rail::FolderArea> =
    Locator::new("rail::folder_area", |ix| rail::folder_area(ix));
 pub static RAIL_TOOLTIPS: Locator<Vec<rail::Tooltip>> =
    Locator::new("rail::tooltips", |ix| rail::tooltips(ix));
