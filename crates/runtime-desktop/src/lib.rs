@@ -1374,6 +1374,11 @@ impl Platform for Desktop {
       commands::remove_wasm(id);
    }
 
+   #[cfg(all(x86_desktop, any(windows, target_os = "linux")))]
+   fn image_lens(&self, lens: Option<(u64, phoenix_runtime::ImageLens)>) -> Result<(), UiRefusal> {
+      elements::lens::set(lens)
+   }
+
    fn message_clicks(&self, on: bool) -> Result<(), UiRefusal> {
       double_click::set_wasm_clicks(on);
       Ok(())

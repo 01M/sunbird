@@ -21,6 +21,7 @@ use phoenix_runtime::{
    DmSectionEvent,
    Gesture,
    HeldKeys,
+   ImageLens,
    Look,
    MenuTarget,
    MountSlot,
@@ -1605,6 +1606,21 @@ impl App {
       RECORDER.hold(HeldKeys::default());
       self.session.wait().expect("the plugin settles");
       taken
+   }
+
+   /// The lens plugins put over the media viewer's picture, as the next press
+   /// starts it.
+   #[must_use]
+   pub fn lens(&self) -> Option<ImageLens> {
+      RECORDER.lens().map(|(_, lens)| lens)
+   }
+
+   /// Ends a press on the media viewer's picture whose wheel left the lens at
+   /// `zoom` and `size`, once what the plugin started from it has settled.
+   pub fn lens_used(&self, zoom: f64, size: f64) {
+      let (id, _) = RECORDER.lens().expect("a lens is over the picture");
+      phoenix_runtime::wasm_lens_changed(id, zoom, size);
+      self.session.wait().expect("the plugin settles");
    }
 
    /// Has the user take option `option` of the next picker the plugin

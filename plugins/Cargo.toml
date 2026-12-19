@@ -30,6 +30,7 @@ members  = [
   "global-badges",
   "hide-composer-buttons",
   "ignore-calls",
+  "image-zoom",
   "member-count",
   "message-latency",
   "message-tags",

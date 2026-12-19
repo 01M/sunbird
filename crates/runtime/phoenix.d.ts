@@ -1000,7 +1000,26 @@ declare namespace Phoenix {
         default?: readonly string[];
         onChange?(value: string[]): void;
       })
-    | (SpecBase & { type: "number"; default?: number; onChange?(value: number): void })
+    | (SpecBase & {
+        type: "number";
+        min?: never;
+        max?: never;
+        step?: never;
+        default?: number;
+        onChange?(value: number): void;
+      })
+    /// Clamped to min..max. Only the slider snaps to step (default 1/100 of the range).
+    /// Assigning a value from the plugin skips onChange.
+    | (SpecBase & {
+        type: "slider" | "number";
+        min: number;
+        max: number;
+        step?: number;
+        default?: number;
+        onChange?(value: number): void;
+      })
+    /// Six hex digits with a leading #. Assignments skip onChange.
+    | (SpecBase & { type: "color"; default: string; onChange?(value: string): void })
     | (SpecBase & { type: "button"; onPress(): void })
     /// Read-only text in the plugin's settings. A danger notice is visually emphasized on desktop
     /// and mobile.
@@ -1013,16 +1032,19 @@ declare namespace Phoenix {
       ? V
       : S extends { type: "multiselect"; options: readonly { value: infer V }[] }
       ? V[]
-      : S extends { type: "text" | "secret" }
+      : S extends { type: "text" | "secret" | "color" }
       ? string
-      : S extends { type: "number" }
+      : S extends { type: "number" | "slider" }
         ? number
         : never;
 
+  type WritableSetting = { type: "select" | "switch" | "color" | "slider" }
+    | { type: "number"; min: number; max: number };
+
   type SettingValues<S> = {
-    readonly [K in keyof S as S[K] extends { type: "button" | "select" | "switch" | "notice" } ? never : K]: SettingValue<S[K]>;
+    readonly [K in keyof S as S[K] extends WritableSetting | { type: "button" | "notice" } ? never : K]: SettingValue<S[K]>;
   } & {
-    -readonly [K in keyof S as S[K] extends { type: "select" | "switch" } ? K : never]: SettingValue<S[K]>;
+    -readonly [K in keyof S as S[K] extends WritableSetting ? K : never]: SettingValue<S[K]>;
   };
 
   interface Settings {

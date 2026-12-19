@@ -270,6 +270,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "image-zoom"
+version = "1.0.0"
+dependencies = [
+ "sunbird-sdk",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

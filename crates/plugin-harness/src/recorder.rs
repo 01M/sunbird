@@ -32,6 +32,7 @@ use phoenix_runtime::{
    HeldKeys,
    Here,
    Holding,
+   ImageLens,
    Look,
    LookError,
    MenuTarget,
@@ -123,6 +124,7 @@ struct State {
    panel:    Option<PanelSpec>,
    /// The custom Home DM list layout when a plugin holds it.
    dm_list:  Option<(u64, DmListLayoutSpec)>,
+   lens:     Option<(u64, ImageLens)>,
    /// The page the plugins last opened, as last drawn.
    page:     Option<(u64, PageSpec)>,
    /// The options the user takes in the pickers still to come.
@@ -256,6 +258,7 @@ impl Recorder {
             fetched:  Vec::new(),
             panel:    None,
             dm_list:  None,
+            lens:     None,
             page:     None,
             picks:    VecDeque::new(),
             buttons:  Vec::new(),
@@ -325,6 +328,10 @@ impl Recorder {
 
    pub fn panel(&self) -> Option<PanelSpec> {
       self.with(|state| state.panel.clone())
+   }
+
+   pub fn lens(&self) -> Option<(u64, ImageLens)> {
+      self.with(|state| state.lens)
    }
 
    pub fn dm_list(&self) -> Option<DmListLayoutSpec> {
@@ -864,6 +871,21 @@ impl Platform for Recorder {
    fn double_taps(&self, on: bool) -> Result<(), UiRefusal> {
       record(format!("double_taps {on:?}"));
       self.set("double taps".to_owned(), on);
+      Ok(())
+   }
+
+   fn image_lens(&self, lens: Option<(u64, ImageLens)>) -> Result<(), UiRefusal> {
+      if let Some((_, lens)) = lens {
+         self.asked(format!("image_lens {lens:?}"), |host| {
+            match host {
+               Host::Windows => Ok(()),
+               Host::Linux if !lens.nearest => Ok(()),
+               _ => Err(UiRefusal::NotOnThisPlatform),
+            }
+         })?;
+      }
+      self.set("image lens".to_owned(), lens.is_some());
+      self.with(|state| state.lens = lens);
       Ok(())
    }
 
