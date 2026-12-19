@@ -446,7 +446,7 @@ pub fn fraction(f: f32) -> u64 {
 /// `CursorStyle::PointingHand`.
 const CURSOR_POINTING_HAND: u8 = 5;
 /// `Position::Absolute`.
-const POSITION_ABSOLUTE: u8 = 1;
+pub const POSITION_ABSOLUTE: u8 = 1;
 
 /// A press on a plain element made clickable by [`Builder::clickable`]. It is
 /// zero-sized, so the action's id plus one rides in its data pointer, which
@@ -1359,8 +1359,13 @@ impl Builder {
    }
 
    fn style_div(&self, div: &mut RawDiv, f: impl FnOnce(&Style)) {
-      // SAFETY: `div_style_mut` returns `Div`'s boxed `StyleRefinement`.
-      let ptr = unsafe { (self.sym.div_style_mut)(&raw mut *div) };
+      // SAFETY: exclusive access to a live Div.
+      unsafe { self.restyle(div, f) };
+   }
+
+   unsafe fn restyle(&self, div: *mut RawDiv, f: impl FnOnce(&Style)) {
+      // SAFETY: the caller's live Div owns its boxed StyleRefinement.
+      let ptr = unsafe { (self.sym.div_style_mut)(div) };
       if !ptr.is_null() {
          f(&Style {
             ptr,
@@ -1821,6 +1826,16 @@ pub fn raw_div() -> Option<RawDiv> {
 pub fn style_div(div: &mut RawDiv, f: impl FnOnce(&Style)) {
    if let Some(sym) = SYMBOLS.get() {
       Builder::new(sym).style_div(div, f);
+   }
+}
+
+/// # Safety
+/// `div` is a live native Div with exclusive access for the call. Its storage
+/// can be smaller than a full `RawDiv` scratch buffer.
+pub unsafe fn restyle(div: *mut u8, f: impl FnOnce(&Style)) {
+   if let Some(sym) = SYMBOLS.get() {
+      // SAFETY: the native builder only accesses the Div's actual size.
+      unsafe { Builder::new(sym).restyle(div.cast(), f) };
    }
 }
 
