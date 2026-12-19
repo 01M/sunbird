@@ -1078,7 +1078,9 @@ declare namespace Phoenix {
     /// `READY` marks it. By then `phoenix.discord` requests go out as the new account. Desktop only.
     onAccountSwitch(handler: (userId: string) => void): void;
     /// Reaches any host with `http`, and throws without it.
-    fetch(url: string, init?: FetchInit): Promise<FetchResponse>;
+    /// redirectHosts limits redirects to these exact HTTPS hosts on port 443. [] refuses all.
+    /// Supplying this option on iOS rejects the request before sending.
+    fetch(url: string, init?: FetchInit & { redirectHosts?: string[] }): Promise<FetchResponse>;
     /// Resolves after `ms` milliseconds, at most an hour. QuickJS has no `setTimeout`.
     sleep(ms: number): Promise<void>;
     /// Discord's API through the app's own HTTP client, with the app's session headers. Paths are

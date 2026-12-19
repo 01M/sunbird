@@ -1077,6 +1077,12 @@ pub trait Platform: Sync {
       false
    }
 
+   /// Whether all gateway and history traffic belongs to this one user.
+   /// A platform serving multiple accounts must verify that it has just one.
+   fn only_account(&self, _user: u64) -> bool {
+      cfg!(any(target_os = "android", target_os = "ios"))
+   }
+
    /// The OS and CPU plugins are matched against, as `std::env::consts`
    /// names them.
    fn host(&self) -> (&'static str, &'static str) {

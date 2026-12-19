@@ -945,6 +945,10 @@ impl Platform for Desktop {
          .map_or(FrontAccount::Untracked, FrontAccount::User)
    }
 
+   fn only_account(&self, user: u64) -> bool {
+      clients::only(user)
+   }
+
    fn runs_account(&self, user: u64) -> bool {
       clients::runs(user)
    }
