@@ -978,6 +978,20 @@ pub const LOCATORS: &[Locator] = &[
          }
       },
    },
+   #[cfg(x86_desktop)]
+   Locator {
+      name:     "server dropdown",
+      families: DESKTOP,
+      run:      |ix| {
+         on_profiles_target(ix, || {
+            let item = menu::message_context_menu(ix)?.layout.size;
+            let Some(items) = menu::target_menus(ix, item)?.guild?.items else {
+               return Ok("legacy server menu has no separate dropdown items".to_owned());
+            };
+            menu::server_dropdown(ix, items.new).map(|found| format!("{found:x?}"))
+         })
+      },
+   },
    #[cfg(desktop_locators)]
    Locator {
       name:     "target context menus",

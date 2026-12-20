@@ -282,6 +282,30 @@ names! {
 }
 
 names! {
+   /// Discord's own rows in its context menus, which `ui.action.place` puts a row next to.
+   MenuRow {
+      /// Whichever row the message menu starts with, which phones take a row `before`.
+      First = "first",
+      /// Mark As Read, on people, channels and group DMs.
+      MarkRead = "mark-read",
+      /// Mute or Unmute, on a channel, category, group DM or server.
+      Mute = "mute",
+      /// A server's Privacy Settings.
+      Privacy = "privacy",
+      /// A server member's Roles.
+      Roles = "roles",
+      CloseDm = "close-dm",
+      LeaveGroup = "leave-group",
+      /// A message's Copy Text.
+      CopyText = "copy-text",
+      /// A message's Copy Message Link.
+      CopyLink = "copy-link",
+      /// A message's Delete Message.
+      Delete = "delete",
+   }
+}
+
+names! {
    /// Places `ui.mount` puts a node, by name.
    Slot {
       ComposerActions = "composer-actions",

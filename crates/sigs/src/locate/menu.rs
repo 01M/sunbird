@@ -1079,6 +1079,78 @@ pub struct TargetMenus {
    pub guild:    Found<TargetMenu>,
 }
 
+/// The menu under a server's name, over the channel list. Discord keeps its
+/// rows as a list of kinds, and turns each into an item of the server menu's
+/// type right before it draws them.
+#[cfg(x86_desktop)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct ServerDropdown {
+   /// `fn(out: &mut Vec<Item>, cx, guild: u64, kinds: *const Kind, len) ->
+   /// out`.
+   pub items: usize,
+   /// `fn(&self, id: &Text, cx)`, the `call` of the `Rc<dyn Fn>` every
+   /// click goes to.
+   pub click: usize,
+}
+
+/// Finds [`ServerDropdown`], whose items `new` makes, as [`ItemMenu::new`]
+/// does the right-click menu's.
+///
+/// ```text
+/// render -> items -> collect -> extend -> one item: kind's id, new
+/// ```
+#[cfg(x86_desktop)]
+pub fn server_dropdown(ix: &Index<'_>, new: usize) -> Found<ServerDropdown> {
+   /// The calls between `items` and the function that makes one item.
+   const DEEP: usize = 3;
+   let ids = ix
+      .literal(b"invite-to-linked-game-organization")
+      .filter(|func| {
+         func
+            .callers()
+            .iter()
+            .any(|caller| caller.calls().contains(&new))
+      })
+      .one("the server dropdown's row ids")?;
+   let item = ids
+      .callers()
+      .filter(|func| func.calls().contains(&new))
+      .one("the server dropdown's item maker")?
+      .start;
+   let makes_items = |start: usize| {
+      let mut level = vec![start];
+      for _ in 0..DEEP {
+         level = level
+            .into_iter()
+            .filter_map(|start| ix.func(start).ok())
+            .flat_map(|func| func.calls())
+            .collect();
+         if level.contains(&item) {
+            return true;
+         }
+      }
+      false
+   };
+   let mut items = ix
+      .source("channel-list-view/src/server_menu.rs")
+      .iter()
+      .flat_map(Func::calls)
+      .filter(|&callee| makes_items(callee))
+      .collect::<Vec<_>>();
+   items.sort_unstable();
+   items.dedup();
+   let items = only(items, "the server dropdown's items")?;
+   crate::locate::hookable(ix, items)?;
+   Abi::sret(&[Ptr, Scalar, Ptr, Scalar]).check(ix, "server dropdown items", items)?;
+   let click = ix
+      .literal(b"server menu row has no workspace")
+      .one("the server dropdown's click handler")?
+      .start;
+   crate::locate::hookable(ix, click)?;
+   Abi::plain(&[Ptr, Ptr, Ptr]).check(ix, "server dropdown click", click)?;
+   Ok(ServerDropdown { items, click })
+}
+
 /// The one builder that loads every one of `ids`, the ids Discord gives its
 /// own rows through `with_id`. Those are the client's own analytics names, so
 /// they outlive a menu being renamed.

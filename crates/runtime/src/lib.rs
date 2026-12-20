@@ -105,6 +105,7 @@ pub use platform::{
    Look,
    LookError,
    MenuEntry,
+   MenuSide,
    MenuTarget,
    MountSlot,
    Notice,

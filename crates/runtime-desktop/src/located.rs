@@ -306,6 +306,16 @@ pub static TARGET_MENUS: Locator<TargetMenus> = Locator::new("menu::target_menus
    let item = MESSAGE_CONTEXT_MENU.get(ix)?.layout.size;
    menu::target_menus(ix, item)
 });
+#[cfg(x86_desktop)]
+pub static SERVER_DROPDOWN: Locator<menu::ServerDropdown> =
+   Locator::new("menu::server_dropdown", |ix| {
+      let items = TARGET_MENUS
+         .get(ix)?
+         .guild?
+         .items
+         .ok_or("the server menu is made of message menu items")?;
+      menu::server_dropdown(ix, items.new)
+   });
 pub static DM_ROW: Locator<DmRow> = Locator::new("rows::dm_row", |ix| rows::dm_row(ix));
 #[cfg(x86_desktop)]
 pub static PROFILE_NAME: Locator<ProfileName> = Locator::new("profiles::profile_name", |ix| {
@@ -564,6 +574,8 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       #[cfg(all(x86_desktop, any(windows, target_os = "linux")))]
       &PICTURE,
       &TARGET_MENUS,
+      #[cfg(x86_desktop)]
+      &SERVER_DROPDOWN,
       &DM_ROW,
       #[cfg(x86_desktop)]
       &PROFILE_NAME,

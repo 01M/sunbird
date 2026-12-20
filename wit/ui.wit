@@ -378,8 +378,23 @@ interface ui {
    /// Uses the same shape as `message-action`, with callbacks on `menu-handler`.
    type menu-action = message-action;
 
+   /// Which side of one of Discord's own rows a plugin's row goes.
+   enum menu-side {
+      before,
+      after,
+      /// At the end of the group that row is in.
+      %with,
+   }
+
    /// Dropping it takes the row down.
-   resource action;
+   resource action {
+      /// Moves the row next to Discord's own row named `row`, like `mark-read`, which the SDK's
+      /// `MenuRow` names. Names stay strings so a new one never changes this interface. Where a
+      /// menu lacks that row, like Roles on someone who isn't in the server, ours stays at the
+      /// end. Desktop answers `not-found-in-this-build` for a name it doesn't know, and phones
+      /// take only `before` `first`, the top of the message menu.
+      place: func(side: menu-side, row: string) -> result<_, ui-error>;
+   }
 
    /// A GIF in Discord's GIF picker.
    record picked-gif {

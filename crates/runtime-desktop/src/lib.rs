@@ -166,6 +166,7 @@ use phoenix_runtime::{
    IconSpec,
    Look,
    LookError,
+   MenuSide,
    MountSlot,
    Notice,
    PageEvent,
@@ -1947,6 +1948,12 @@ impl Platform for Desktop {
 
    fn action_removed(&self, action: &WasmAction) {
       context_menu::wasm_removed(action.id);
+   }
+
+   fn place_action(&self, id: u64, side: MenuSide, row: &str) -> Result<(), UiRefusal> {
+      let place = context_menu::RowPlace::new(side, row).ok_or(UiRefusal::NotFoundInThisBuild)?;
+      context_menu::wasm_placed(id, place);
+      Ok(())
    }
 
    fn gif_action_added(&self, action: &WasmGifAction) -> Result<(), UiRefusal> {

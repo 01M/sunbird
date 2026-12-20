@@ -908,6 +908,15 @@ pub enum MenuTarget {
    Guild,
 }
 
+/// Which side of one of Discord's own menu rows a plugin's row goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuSide {
+   Before,
+   After,
+   /// At the end of the group the row is in.
+   With,
+}
+
 /// A wasm plugin's row in a context menu.
 #[derive(Clone, Debug)]
 pub struct WasmAction {
@@ -1536,6 +1545,12 @@ pub trait Platform: Sync {
    }
 
    fn action_removed(&self, _action: &WasmAction) {}
+
+   /// Moves action `id`'s row next to Discord's own row named `row`, like
+   /// `mark-read`, in the menus that have it.
+   fn place_action(&self, _id: u64, _side: MenuSide, _row: &str) -> Result<(), UiRefusal> {
+      Err(UiRefusal::NotOnThisPlatform)
+   }
 
    /// Adds `action` to the GIF picker's menu. Pressing it reaches
    /// [`crate::wasm_gif_press`].

@@ -28,6 +28,7 @@ use crate::{
    Gesture,
    IconSpec,
    ImageLens,
+   MenuSide,
    MenuTarget,
    PickedGif,
    TapModifiers,
@@ -80,6 +81,24 @@ impl Drop for Action {
 }
 
 impl ui::HostAction for Guest {
+   fn place(
+      &mut self,
+      action: Resource<Action>,
+      side: ui::MenuSide,
+      row: String,
+   ) -> Result<(), ui::UiError> {
+      let action = self.table.get(&action).map_err(|_| ui::UiError::Failed)?;
+      let side = match side {
+         ui::MenuSide::Before => MenuSide::Before,
+         ui::MenuSide::After => MenuSide::After,
+         ui::MenuSide::With => MenuSide::With,
+      };
+      crate::platform()
+         .ok_or(ui::UiError::NotOnThisPlatform)?
+         .place_action(action.0.id, side, &row)
+         .map_err(refusal)
+   }
+
    fn drop(&mut self, action: Resource<Action>) -> wasmtime::Result<()> {
       self.table.delete(action)?;
       Ok(())
