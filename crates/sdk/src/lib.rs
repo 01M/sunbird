@@ -457,11 +457,22 @@ impl<'a> UserSettings<'a> {
    /// `status.show_current_game`, which Discord takes as on when unset.
    #[must_use]
    pub fn shows_current_game(&self) -> Option<bool> {
-      let value = message(self.0, 11).and_then(|status| message(status, 3))?;
+      self.wrapped_bool(11, 3)
+   }
+
+   fn wrapped_bool(&self, section: u64, key: u64) -> Option<bool> {
+      let value = message(message(self.0, section)?, key)?;
       Some(
          fields(value)
             .any(|(number, field)| number == 1 && matches!(field, Field::Varint(on) if on != 0)),
       )
+   }
+
+   /// `voice_and_video.disable_stream_previews`, which Discord takes as off
+   /// when unset.
+   #[must_use]
+   pub fn disables_stream_previews(&self) -> bool {
+      self.wrapped_bool(5, 10).unwrap_or(false)
    }
 }
 
