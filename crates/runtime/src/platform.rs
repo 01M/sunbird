@@ -196,6 +196,8 @@ pub enum Tweak {
    /// Discord's own sounds play at this percentage of their volume.
    SoundVolume(u8),
    StreamCodecs(crate::codecs::Preferences),
+   /// Away this many minutes without input, Discord goes idle; 0 never.
+   IdleTimeout(u16),
 }
 
 /// What a [`Tweak::Folders`] does to server folders.
@@ -261,6 +263,7 @@ const HORIZONTAL_SERVERS: &str = "horizontal-servers";
 /// `quick-reactions-5`.
 const QUICK_REACTIONS: &str = "quick-reactions-";
 const SOUND_VOLUME: &str = "sound-volume-";
+const IDLE_TIMEOUT: &str = "idle-timeout-";
 
 /// The names wasm plugins take tweaks by, in `tweaks.take`.
 impl FromStr for Tweak {
@@ -306,6 +309,9 @@ impl FromStr for Tweak {
             }
             if let Some(percent) = name.strip_prefix(SOUND_VOLUME) {
                return percent.parse().map(Self::SoundVolume).map_err(drop);
+            }
+            if let Some(minutes) = name.strip_prefix(IDLE_TIMEOUT) {
+               return minutes.parse().map(Self::IdleTimeout).map_err(drop);
             }
             let count = name.strip_prefix(QUICK_REACTIONS).ok_or(())?;
             return count.parse().map(Self::QuickReactions).map_err(drop);
