@@ -11,10 +11,11 @@
 //!   on a worker, and their results reach the screen as follow-up batches.
 
 mod aids;
-pub mod double_tap;
 pub mod banners;
 pub mod colors;
 pub mod commands;
+pub mod delete_confirm;
+pub mod double_tap;
 mod emoji;
 pub mod events;
 pub mod held;
@@ -34,6 +35,7 @@ mod tabs;
 pub mod targets;
 pub mod tree;
 mod tints;
+pub mod tweak;
 pub mod wasm;
 mod worker;
 
@@ -447,6 +449,9 @@ struct Patches {
    handlers:       HashMap<i32, Handler>,
    results:        HashMap<(ContributionId, Place), Outcome>,
    pending:        HashSet<(ContributionId, Place)>,
+   /// Delete as pressed in a message's menu, until its question comes.
+   delete_pressed: Option<delete_confirm::Pressed>,
+   confirmations:  HashMap<i32, delete_confirm::Question>,
    /// How often each pending answer found its plugin busy.
    busy:           HashMap<(ContributionId, Place), u8>,
    next_id:        i32,
