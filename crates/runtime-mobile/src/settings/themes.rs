@@ -18,6 +18,7 @@ use crate::{
       Import,
       Press,
       Search,
+      Slot,
       console::log_line,
       pages::{
          empty_results,
@@ -30,6 +31,7 @@ use crate::{
          notice_section,
          section,
          select_row,
+         slider_row,
          switch_row,
          text_field,
          value_row,
@@ -72,8 +74,11 @@ pub fn sections(status: Option<&(String, i64)>) -> Vec<Tree> {
          &theme.name,
          subtitle.as_deref(),
          active.as_deref() == Some(theme.file.as_str()),
-         Press::OpenTheme(index),
          Press::ToggleTheme(index),
+         Some(super::pages::settings_button(
+            &theme.name,
+            Press::OpenTheme(index),
+         )),
       );
       let mut item = section("", vec![row]);
       item.filter = Some(Filter::Card(
@@ -118,7 +123,7 @@ pub fn theme_page(index: usize) -> (String, Vec<Tree>) {
       None,
       active,
       Press::ToggleTheme(index),
-      Press::ToggleTheme(index),
+      None,
    )];
    if let Health::Ready {
       slots, dark, light, ..
@@ -133,6 +138,14 @@ pub fn theme_page(index: usize) -> (String, Vec<Tree>) {
       switch.push(value_row("Colors set", &value));
    }
    sections.push(section("", switch));
+   let radius = looks::radius(&theme.file);
+   let look_rows = vec![slider_row(
+      &radius_text(radius),
+      radius / super::RADIUS_STEP,
+      super::MAX_RADIUS / super::RADIUS_STEP,
+      Slot::Radius(theme.file.as_str().into(), radius),
+   )];
+   sections.push(section("Theme settings", look_rows));
    sections.extend(param_sections(
       index,
       &theme.params,
@@ -151,6 +164,11 @@ pub fn theme_page(index: usize) -> (String, Vec<Tree>) {
    info.push(value_row("File", &theme.file));
    sections.push(section("Info", info));
    (theme.name, sections)
+}
+
+/// The radius row's own text, for its value `percent`.
+pub fn radius_text(percent: u16) -> String {
+   format!("Corner radius: {percent}%")
 }
 
 /// Why theming is off, or a restart it waits on.
@@ -229,7 +247,7 @@ fn param_sections(theme: usize, params: &[Param], picked: &Picked) -> Vec<Tree> 
                None,
                value == JsonValue::Bool(true),
                Press::ThemeParam(theme, at, 0),
-               Press::ThemeParam(theme, at, 0),
+               None,
             ));
          },
          ParamKind::Select { options } => {

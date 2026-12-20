@@ -26,6 +26,7 @@ use std::{
       HashSet,
    },
    sync::{
+      Arc,
       LazyLock,
       Mutex,
       MutexGuard,
@@ -46,10 +47,13 @@ use std::{
 
 pub use haptics::observe_haptic;
 use phoenix_runtime::PluginInfo;
+use phoenix_themes::mobile::{
+   MAX_RADIUS,
+   RADIUS_STEP,
+};
 use phoenix_ui_mobile::{
    Op,
    Props,
-   encode,
 };
 pub use rows::is_radius;
 
@@ -181,6 +185,8 @@ enum Job {
    NavigateTo(usize),
    /// A text field's contents after an edit.
    Draft(Field, String),
+   /// File, slider node, and the requested percent (cleared if saving failed).
+   Radius(Arc<str>, i32, Option<u16>),
    Haptic(Box<str>),
    Log,
    /// The file picker's answer, for a plugin or a theme.
@@ -223,10 +229,12 @@ enum Field {
 }
 
 /// Nodes updated in place, so typing is not interrupted.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Slot {
    Input(Field),
    Log,
+   /// File and last confirmed value, so a failed write needs no reread.
+   Radius(Arc<str>, u16),
 }
 
 /// The Sunbird section in the Settings list.
@@ -358,8 +366,8 @@ pub fn start() {
    bridge::install(Box::new(SettingsSink));
    thread::spawn(move || {
       let mut haptics = haptics::Haptics::load();
-      for job in receiver {
-         act(&job, &mut haptics);
+      for mut job in receiver {
+         act(&mut job, &mut haptics);
          let plugins = matches!(
             job,
             Job::Press(_) | Job::Picked(_) | Job::PickedTheme(_) | Job::Refresh
@@ -402,7 +410,7 @@ pub fn start() {
             }
             ops
          };
-         if !ops.is_empty() && !bridge::apply_ops(&encode(&ops)) {
+         if !ops.is_empty() && !bridge::apply_ops(ops) {
             log::warn!("settings: the UI update did not apply");
          }
       }
