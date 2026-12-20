@@ -27,6 +27,7 @@ mod ctrl_enter;
 mod discord;
 mod discord_pins;
 #[cfg(any(windows, target_os = "linux"))] mod discord_prompt;
+mod discord_text;
 #[cfg(any(windows, target_os = "linux"))] mod discord_update;
 mod discord_version;
 mod dm_list;
@@ -95,6 +96,7 @@ mod restart;
 mod roles;
 mod rows;
 mod safe_mode;
+mod scrolling;
 mod selectable;
 mod server_icon;
 mod server_list;
@@ -544,6 +546,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("modal_dismiss", || modal::install_dismiss(&ix));
    if X86_CODE {
       selectable::install(&ix);
+      scrolling::install(&ix);
       edge_scroll::install(&ix);
    }
    #[cfg(all(target_os = "linux", x86_desktop))]
@@ -1001,7 +1004,7 @@ impl Platform for Desktop {
                .unwrap_or_else(|| mana_theme::sunbird_palette().danger),
          ))
       } else {
-         button.active.then_some(ACCENT)
+         button.active.then(|| button.color.unwrap_or(ACCENT))
       };
       let background = danger.then_some(DIMMED);
       match slot {
@@ -1491,6 +1494,14 @@ impl Platform for Desktop {
       open_url(url)
    }
 
+   fn discord_texts(&self, asked: &[(String, String)]) -> Vec<String> {
+      discord_text::texts(asked)
+   }
+
+   fn open_image(&self, url: &str) -> Result<(), UiRefusal> {
+      avatar_viewer::open(url)
+   }
+
    fn init(&self, ctx: &Ctx<'_>) -> rquickjs::Result<()> {
       ctx.store_userdata(js::Desktop::default())
          .map_err(|err| rquickjs::Exception::throw_internal(ctx, &err.to_string()))?;
@@ -1910,7 +1921,9 @@ impl Platform for Desktop {
          PageControl::Radio => gpui::hosted::has_radio(),
          PageControl::Checkbox => gpui::hosted::has_checkbox(),
          PageControl::Badge => gpui::hosted::has_badge(),
-         PageControl::Markup => true,
+         PageControl::Markup | PageControl::Panes => true,
+         PageControl::Tabs => modal::listens(),
+         PageControl::ContextMenu => modal::listens() && phoenix_ui_desktop::has_pointer(),
          #[cfg(x86_desktop)]
          PageControl::HoverRow => gpui::supports_hover_style(),
          #[cfg(not(x86_desktop))]

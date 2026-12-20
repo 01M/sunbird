@@ -286,7 +286,7 @@ pub fn mount_button(
       target,
       label: button.label.clone(),
       icon: uri(button.icon.as_ref()),
-      tint: button.active.then_some(ACTIVE),
+      tint: active_tint(button),
       danger: false,
       priority: 0,
       conditional: false,
@@ -294,15 +294,17 @@ pub fn mount_button(
    Ok(())
 }
 
+fn active_tint(button: &ButtonSpec) -> Option<i64> {
+   button
+      .active
+      .then(|| button.color.map_or(ACTIVE, i64::from))
+}
+
 pub fn update_mounted(id: u64, button: &ButtonSpec) {
    let Some(contribution) = contributions().get(&Owned::Button(id)).copied() else {
       return;
    };
-   let tint = if button.active {
-      TintChange::Set(ACTIVE)
-   } else {
-      TintChange::Clear
-   };
+   let tint = active_tint(button).map_or(TintChange::Clear, TintChange::Set);
    update_button(
       contribution,
       uri(button.icon.as_ref()),

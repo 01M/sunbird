@@ -428,6 +428,11 @@ pub static AVATAR_VIEWER: Locator<AvatarViewer> =
 pub static HIDDEN_CURSOR: Locator<u8> =
    Locator::new("media_viewer::hidden_cursor", |ix| media_viewer::hidden_cursor(ix));
 #[cfg(all(x86_desktop, any(windows, target_os = "linux")))]
+pub static VIEWER_OPENER: Locator<media_viewer::Opener> =
+   Locator::new("media_viewer::opener", |ix| {
+      media_viewer::opener(ix, &AVATAR_VIEWER.get(ix)?)
+   });
+#[cfg(all(x86_desktop, any(windows, target_os = "linux")))]
 pub static VIEWER_ZOOM: Locator<usize> =
    Locator::new("media_viewer::set_zoom", |ix| media_viewer::set_zoom(ix));
 pub static FAVORITE_MEDIA: Locator<FavoriteMedia> =
@@ -550,6 +555,8 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &MESSAGE_CONTEXT_MENU,
       #[cfg(all(x86_desktop, any(windows, target_os = "linux")))]
       &MOUSE_INPUT,
+      #[cfg(all(x86_desktop, any(windows, target_os = "linux")))]
+      &VIEWER_OPENER,
       #[cfg(all(x86_desktop, any(windows, target_os = "linux")))]
       &VIEWER_ZOOM,
       #[cfg(all(x86_desktop, any(windows, target_os = "linux")))]

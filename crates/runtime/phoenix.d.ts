@@ -2153,6 +2153,11 @@ declare namespace Phoenix {
     /// Opens an `https://`, `http://` or `discord://` link in the default browser, and throws for
     /// anything else. Links off Discord need `http`. Desktop only for now.
     openUrl?(url: string): void;
+    /// Discord's own text for its intl key `key` (like `ROLE_PERMISSIONS_BAN_MEMBERS_DESCRIPTION`) in
+    /// the language Discord shows, as it is stored, with any markdown and `{placeholders}`.
+    /// Discord keeps no English by key, so `english` is what Discord shows for it in English, and
+    /// the answer there and for a key Discord has no text for. Desktop only; absent elsewhere.
+    discordText?(key: string, english: string): string;
     /// A short message at the bottom of the screen, in a banner at the top on iOS, or in a banner
     /// in the bottom right corner on desktop.
     toast(text: string): void;

@@ -2755,10 +2755,11 @@ fn button_of(node: &NodeData) -> Option<ButtonSpec> {
       })
       .collect();
    Some(ButtonSpec {
-      label:    button.label.clone(),
-      icon:     button.icon.clone().map(IconSpec::from),
-      style:    button.style.into(),
-      active:   button.active,
+      label: button.label.clone(),
+      icon: button.icon.clone().map(IconSpec::from),
+      style: button.style.into(),
+      active: button.active,
+      color: node.color,
       disabled: button.disabled,
       menu,
    })
@@ -2912,6 +2913,14 @@ impl ui::HostNode for Guest {
       self.update_made(&node, Made::Segmented(select))
    }
 
+   fn create_tabs(&mut self, tag: u32, select: ui::Select) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Tabs, Made::Tabs(select))
+   }
+
+   fn update_tabs(&mut self, node: Resource<Node>, select: ui::Select) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Tabs(select))
+   }
+
    fn create_radio(
       &mut self,
       tag: u32,
@@ -2954,6 +2963,19 @@ impl ui::HostNode for Guest {
 
    fn create_hover_row(&mut self, tag: u32) -> Result<Resource<Node>, ui::UiError> {
       self.create_control(tag, PageControl::HoverRow, Made::HoverRow)
+   }
+
+   fn create_panes(
+      &mut self,
+      tag: u32,
+      width: u32,
+      height: u32,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Panes, Made::Panes { width, height })
+   }
+
+   fn create_context_menu(&mut self, tag: u32) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::ContextMenu, Made::ContextMenu)
    }
 
    fn create_server_icon(
@@ -3007,6 +3029,22 @@ impl ui::HostNode for Guest {
    fn update_range(&mut self, node: Resource<Node>, range: ui::Range) -> Result<(), ui::UiError> {
       check_range(&range)?;
       self.update_made(&node, Made::Range(range))
+   }
+
+   fn set_active_color(
+      &mut self,
+      node: Resource<Node>,
+      color: Option<u32>,
+   ) -> Result<(), ui::UiError> {
+      let tree = self.tree(&node)?;
+      let mut data = lock(&tree);
+      if !matches!(data.component(), Some(ui::Component::Button(_))) {
+         return Err(ui::UiError::WrongKind);
+      }
+      data.color = color.map(|rgb| 0xFF00_0000 | rgb);
+      drop(data);
+      update_mounted(&tree);
+      Ok(())
    }
 
    fn set_code_highlight(&mut self, node: Resource<Node>, enabled: bool) -> Result<(), ui::UiError> {
@@ -3414,6 +3452,24 @@ impl ui::Host for Guest {
          .ok_or(ui::UiError::NotOnThisPlatform)?
          .open_url(&url)
          .map_err(refusal)
+   }
+
+   fn open_image(&mut self, url: String) -> Result<(), ui::UiError> {
+      // `image` also lets through what is not on the web.
+      if !url.starts_with("https://") || !self.plugin.permissions.image(&url) {
+         return Err(ui::UiError::Refused);
+      }
+      crate::platform()
+         .ok_or(ui::UiError::NotOnThisPlatform)?
+         .open_image(&url)
+         .map_err(refusal)
+   }
+
+   fn discord_texts(&mut self, asked: Vec<(String, String)>) -> Vec<String> {
+      match crate::platform() {
+         Some(platform) => platform.discord_texts(&asked),
+         None => asked.into_iter().map(|(_, english)| english).collect(),
+      }
    }
 }
 

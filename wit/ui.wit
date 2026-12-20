@@ -62,9 +62,12 @@ interface ui {
       input(input),
       scroll(scroll),
       image(image),
-      /// Drawn in the theme's muted color, or an `svg`'s first `fill="#rrggbb"` when it has one.
+      /// Drawn in the theme's muted color, or an `svg`'s first `fill="#rrggbb"` and first
+      /// `stroke="#rrggbb"` when it has them.
       icon(icon),
       toggle(toggle),
+      /// A line across what holds it. Phones draw one in a `stretch` row down it instead,
+      /// between the row's other children.
       divider,
    }
 
@@ -220,6 +223,9 @@ interface ui {
       insert: func(child: borrow<node>, before: option<borrow<node>>);
       remove: func(child: borrow<node>);
       set-input: func(text: string);
+      /// The color a mounted button's icon takes while it is `active`, or the theme's accent
+      /// with `none`. `wrong-kind` on a node that is no button.
+      set-active-color: func(color: option<rgb>) -> result<_, ui-error>;
       /// Toggle syntax highlighting on a code text node. Plain code still supports selection.
       set-code-highlight: func(enabled: bool) -> result<_, ui-error>;
       create-select: static func(tag: u32, select: select) -> result<node, ui-error>;
@@ -265,6 +271,14 @@ interface ui {
       /// Refused like `create-segmented` where there is none.
       create-markup: static func(tag: u32, text: string) -> result<node, ui-error>;
 
+      /// Two columns `height` pixels tall at most with a line between them, each scrolling on its
+      /// own: the first child, `width` pixels wide, and the others beside it. Phones refuse with
+      /// `not-on-this-platform`.
+      create-panes: static func(tag: u32, width: u32, height: u32) -> result<node, ui-error>;
+      /// The first child, with a menu on a right click listing the others, which are buttons. What
+      /// a button holds shows in a card beside the menu while the pointer is over it. Phones
+      /// refuse with `not-on-this-platform`.
+      create-context-menu: static func(tag: u32) -> result<node, ui-error>;
       /// A desktop row. Insert its content first, then the controls to reveal at the upper
       /// right while the pointer is over the row. Phones refuse with `not-on-this-platform`.
       create-hover-row: static func(tag: u32) -> result<node, ui-error>;
@@ -272,6 +286,12 @@ interface ui {
       /// largest of Discord's icon sizes (16, 20, 24, 30, 40, 50, 64 or 100) up to `size`. Refused
       /// like `create-segmented` where there is none.
       create-server-icon: static func(tag: u32, server: snowflake, size: u32) -> result<node, ui-error>;
+      /// A row of text tabs over `select`'s entries, wrapping onto more rows, the picked one in
+      /// the brand color and underlined. A pick sends `input` with its value. Phones refuse with
+      /// `not-on-this-platform`.
+      create-tabs: static func(tag: u32, select: select) -> result<node, ui-error>;
+      /// `wrong-kind` on a node not made with `create-tabs`.
+      update-tabs: func(select: select) -> result<_, ui-error>;
    }
 
    /// 0xAARRGGBB.
@@ -598,6 +618,16 @@ interface ui {
    notify-picture: func(title: string, body: option<string>, sticky: bool, url: string, shape: picture-shape);
    copy: func(text: string);
    open-url: func(url: string) -> result<_, ui-error>;
+   /// Opens the picture at `url` in Discord's own media viewer. `refused` unless the plugin may
+   /// load images from its host, and `not-on-this-platform` on phones.
+   open-image: func(url: string) -> result<_, ui-error>;
+   /// Discord's own text for each intl key of `asked` (like
+   /// `ROLE_PERMISSIONS_BAN_MEMBERS_DESCRIPTION`) in the language Discord shows, as it is stored,
+   /// with any markdown and `{placeholders}`. Discord keeps no English by key, only each caller's,
+   /// so each key comes with the English Discord shows for it, which is the answer in English, for a
+   /// key Discord has no text for, on phones, and when Discord's UI thread is busy for half a
+   /// second, which it always is while it waits on the plugin: ask from an async handler.
+   discord-texts: func(asked: list<tuple<string, string>>) -> list<string>;
 }
 
 interface gif-handler {

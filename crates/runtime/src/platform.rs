@@ -75,7 +75,7 @@ pub enum MountSlot {
    GifPicker,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IconSpec {
    /// A Mana icon by its name in the running build.
    Mana(String),
@@ -92,6 +92,8 @@ pub struct ButtonSpec {
    pub style:    ButtonStyle,
    /// Drawn in the accent tint, like a toggle that is on.
    pub active:   bool,
+   /// Its icon's 0xAARRGGBB while `active`, in place of the accent tint.
+   pub color:    Option<u32>,
    pub disabled: bool,
    /// Rows the button opens as a dropdown instead of sending `press`, from the node's `toggle`
    /// children. Only the GIF picker draws them.
@@ -807,6 +809,20 @@ pub enum PageKind {
    Markup(String),
    /// The first child with its siblings floating over it on hover.
    HoverRow,
+   /// The first child in a column `width` wide with the others beside it, each
+   /// side at most `height` tall and scrolling on its own.
+   Panes {
+      width:  u32,
+      height: u32,
+   },
+   /// The first child, whose right click menu lists the others.
+   ContextMenu,
+   /// Text tabs, the picked one underlined. Picks report [`PageEvent::Typed`]
+   /// like a select.
+   Tabs {
+      entries:  Vec<SelectEntry>,
+      selected: Option<String>,
+   },
    /// Discord's icon for server `guild`, `size` points or the next smaller
    /// size Discord has.
    ServerIcon {
@@ -835,7 +851,10 @@ pub enum PageControl {
    Badge,
    Markup,
    HoverRow,
+   Panes,
+   ContextMenu,
    ServerIcon,
+   Tabs,
 }
 
 /// What the user did on a wasm plugin's page.
@@ -1368,6 +1387,17 @@ pub trait Platform: Sync {
 
    fn open_url(&self, _url: &str) -> Result<(), UiRefusal> {
       Err(UiRefusal::NotOnThisPlatform)
+   }
+
+   /// Opens the picture at `url` in the client's media viewer.
+   fn open_image(&self, _url: &str) -> Result<(), UiRefusal> {
+      Err(UiRefusal::NotOnThisPlatform)
+   }
+
+   /// The client's own text for each intl key of `asked` in the language it
+   /// shows, or the English beside it.
+   fn discord_texts(&self, asked: &[(String, String)]) -> Vec<String> {
+      asked.iter().map(|(_, english)| english.clone()).collect()
    }
 
    /// Holds `tweak` for plugin `plugin`.
