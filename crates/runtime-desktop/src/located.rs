@@ -497,6 +497,21 @@ pub static SERVER_TOOLTIP: Locator<Tooltip> =
 pub static HEADER: Locator<locate::header::MessageHeader> =
    Locator::new("header::message_header", |ix| locate::header::message_header(ix));
 /// Read before the arm64 header hooks rewrite `child_node` and the producer.
+#[cfg(x86_desktop)]
+pub static MESSAGE_TOOLBAR: Locator<locate::message_toolbar::MessageToolbar> =
+   Locator::new("message_toolbar", |ix| {
+      locate::message_toolbar::message_toolbar(ix, HEADER.get(ix)?.child_node)
+   });
+#[cfg(x86_desktop)]
+pub static FOLDS: Locator<locate::folds::Folds> =
+   Locator::new("folds", |ix| locate::folds::folds(ix));
+pub static NODE_STYLE: Locator<usize> = Locator::new("header::node_style", |ix| {
+   locate::header::node_style(
+      ix,
+      &HEADER_TEXT.get(ix)?,
+      GPUI_LAYOUTS.get(ix)?.style.display,
+   )
+});
 pub static HEADER_TEXT: Locator<locate::header::NodeText> =
    Locator::new("header::node_text", |ix| {
       locate::header::node_text(ix, &HEADER.get(ix)?)
@@ -631,6 +646,8 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       #[cfg(x86_desktop)]
       &MESSAGE_ROW,
       #[cfg(any(x86_desktop, target_os = "macos"))]
+      #[cfg(x86_desktop)]
+      &NODE_STYLE,
       &HEADER_TEXT,
       #[cfg(x86_desktop)]
       &NAME_STYLE,

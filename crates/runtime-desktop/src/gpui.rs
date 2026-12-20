@@ -1207,6 +1207,9 @@ pub fn alloc_or_oom_addr() -> Option<usize> {
    SYMBOLS.get().map(|sym| sym.alloc_or_oom as usize)
 }
 
+/// `node_style(&node) -> &mut StyleRefinement`.
+pub type NodeStyleFn = unsafe extern "C" fn(*const *mut c_void) -> *mut u8;
+
 /// A `Div`'s `StyleRefinement`, written through the decoded field offsets.
 pub struct Style {
    ptr:    *mut u8,
@@ -1220,6 +1223,20 @@ impl Style {
    /// `ptr` is a live `StyleRefinement` of `at.bytes` bytes.
    pub const unsafe fn at(ptr: *mut u8, at: &'static StyleOffsets) -> Self {
       Self { ptr, at }
+   }
+
+   /// The style of one of Discord's own nodes, which `getter` reads.
+   ///
+   /// # Safety
+   /// `getter` is the one `header::node_style` located and `node` a live
+   /// handle.
+   pub unsafe fn of_node(getter: NodeStyleFn, node: *mut c_void) -> Option<Self> {
+      let layout = layout()?;
+      // SAFETY: the getter Discord's own setters call on a live handle,
+      // returning its `StyleRefinement`, laid out as GPUI's.
+      let ptr = unsafe { getter(&raw const node) };
+      // SAFETY: `ptr` is that node's live `StyleRefinement`.
+      (!ptr.is_null()).then(|| unsafe { Self::at(ptr, &layout.style) })
    }
 
    fn put<T>(&self, field: usize, value: T) {
@@ -2277,6 +2294,7 @@ pub fn wrap_with_accessories(
    message: u64,
    lines: &[Line],
    tint: Option<u32>,
+   row: Option<u32>,
 ) -> bool {
    let muted = crate::mana_theme::color_to_hsla(
       crate::mana_theme::sunbird_palette().text_muted,
@@ -2306,6 +2324,9 @@ pub fn wrap_with_accessories(
          let [h, sat, l, _] = hsla;
          s.solid_background([h, sat, l, 0.12]);
       });
+   } else if let Some(argb) = row {
+      let hsla = argb_to_hsla(argb);
+      b.style_div(&mut outer, |s| s.solid_background(hsla));
    }
    if !b.push_any(&mut outer, &mut orig) {
       // SAFETY: restore original element if push failed.

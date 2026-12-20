@@ -191,7 +191,11 @@ const fn decorated(decoration: Decoration) -> Option<Target> {
       Decoration::ChannelStart
       | Decoration::ChannelEnd
       | Decoration::ServerTooltip
-      | Decoration::MessageText => None,
+      | Decoration::MessageText
+      | Decoration::MessageEdits
+      | Decoration::MessageRow
+      | Decoration::MessageMedia
+      | Decoration::MessageToolbar => None,
    }
 }
 

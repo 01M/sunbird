@@ -241,6 +241,10 @@ fn parse_rendered(
          side: Side::Start,
          header: false,
          markup: None,
+         edits: Vec::new(),
+         row: None,
+         bare: false,
+         gray: false,
       });
    }
    if let Some(obj) = value.as_object() {
@@ -281,6 +285,10 @@ fn parse_rendered(
          side: Side::Start,
          header: false,
          markup,
+         edits: Vec::new(),
+         row: None,
+         bare: false,
+         gray: false,
       });
    }
    None
@@ -923,7 +931,7 @@ fn build_menu_context<'js>(
       MenuTarget::Channel => ("channel", "channelId"),
       MenuTarget::Guild => ("guild", "guildId"),
       // Message rows are called with `build_message_context` instead.
-      MenuTarget::Message => ("message", "messageId"),
+      MenuTarget::Message | MenuTarget::MessageToolbar => ("message", "messageId"),
    };
    arg.set("target", kind)?;
    arg.set("id", id.to_string())?;

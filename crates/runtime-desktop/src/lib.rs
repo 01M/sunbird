@@ -37,6 +37,7 @@ mod distro;
 mod edge_scroll;
 mod elements;
 mod double_click;
+mod edits;
 mod emoji;
 #[cfg(x86_desktop)]
 mod favorite_media;
@@ -45,6 +46,7 @@ mod floating_panels;
 mod folder_column;
 mod folder_icons;
 mod folder_toggle;
+#[cfg(x86_desktop)] mod folds;
 mod forward;
 mod frames;
 mod gateway_send;
@@ -73,8 +75,8 @@ mod managed;
 mod markup;
 mod members;
 mod message;
-#[cfg(x86_desktop)]
-mod message_fade;
+#[cfg(x86_desktop)] mod message_fade;
+#[cfg(x86_desktop)] mod message_toolbar;
 mod modal;
 mod notices;
 mod observers;
@@ -166,6 +168,7 @@ use phoenix_runtime::{
    IconSpec,
    Look,
    LookError,
+   MenuTarget,
    MenuSide,
    MountSlot,
    Notice,
@@ -570,6 +573,11 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("builtin_commands", || builtins::install(&image, &ix));
    let header = X86_CODE.then(|| headers::locate(&image, &ix));
    feature("accessories", || accessories::install(&image, &ix));
+   feature("message_edits", || edits::install(&image, &ix));
+   #[cfg(x86_desktop)]
+   feature("message_toolbar", || message_toolbar::install(&image, &ix));
+   #[cfg(x86_desktop)]
+   feature("message_folds", || folds::install(&image, &ix));
    feature("profile_roles", || roles::install(&ix));
    feature("members", || members::install(&image, &ix));
    #[cfg(x86_desktop)]
@@ -1383,6 +1391,11 @@ impl Platform for Desktop {
    }
 
    #[cfg(all(x86_desktop, any(windows, target_os = "linux")))]
+   fn edited_clicks(&self, on: bool) -> Result<(), UiRefusal> {
+      edits::set_clicks(on)
+   }
+
+   #[cfg(all(x86_desktop, any(windows, target_os = "linux")))]
    fn image_lens(&self, lens: Option<(u64, phoenix_runtime::ImageLens)>) -> Result<(), UiRefusal> {
       elements::lens::set(lens)
    }
@@ -1950,6 +1963,23 @@ impl Platform for Desktop {
       context_menu::wasm_removed(action.id);
    }
 
+   fn supports_decoration(&self, decoration: Decoration) -> Result<(), UiRefusal> {
+      if decoration == Decoration::MessageEdits
+            && !(edits::installed() && accessories::tints_body())
+         || decoration == Decoration::MessageToolbar
+            && !context_menu::supports(MenuTarget::MessageToolbar)
+         || decoration == Decoration::MessageMedia && !elements::grays()
+      {
+         // All of these are for x86-64 Windows and Linux alone.
+         return Err(if cfg!(x86_desktop) {
+            UiRefusal::NotFoundInThisBuild
+         } else {
+            UiRefusal::NotOnThisPlatform
+         });
+      }
+      Ok(())
+   }
+
    fn place_action(&self, id: u64, side: MenuSide, row: &str) -> Result<(), UiRefusal> {
       let place = context_menu::RowPlace::new(side, row).ok_or(UiRefusal::NotFoundInThisBuild)?;
       context_menu::wasm_placed(id, place);
@@ -1972,12 +2002,30 @@ impl Platform for Desktop {
       completions::removed(id);
    }
 
+   #[cfg(x86_desktop)]
+   fn fold_added(&self, fold: phoenix_runtime::MessageFold) -> Result<(), UiRefusal> {
+      folds::added(fold)
+   }
+
+   #[cfg(x86_desktop)]
+   fn fold_updated(&self, id: u64, messages: Vec<u64>) {
+      folds::updated(id, messages);
+   }
+
+   #[cfg(x86_desktop)]
+   fn fold_removed(&self, id: u64) {
+      folds::removed(id);
+   }
+
    fn decorator_added(&self, decorator: &WasmDecorator) {
       redecorate(decorator.decoration, None);
+      // The hook that grays pictures goes in and out at a flush.
+      mana_theme::request_apply();
    }
 
    fn decorator_removed(&self, decorator: &WasmDecorator) {
       redecorate(decorator.decoration, None);
+      mana_theme::request_apply();
    }
 
    fn tab_added(&self, tab: &WasmTab) -> Result<(), UiRefusal> {
@@ -2010,7 +2058,11 @@ fn redecorate(decoration: Decoration, id: Option<u64>) {
       Decoration::MessageContent
       | Decoration::MessageHeader
       | Decoration::MessageContentMarkup
-      | Decoration::MessageText => accessories::redecorate(id),
+      | Decoration::MessageText
+      | Decoration::MessageEdits
+      | Decoration::MessageRow
+      | Decoration::MessageToolbar
+      | Decoration::MessageMedia => accessories::redecorate(id),
       Decoration::ServerTooltip => server_tooltip::redecorate(id),
       Decoration::ProfileSection => {},
       Decoration::MemberName

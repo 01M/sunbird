@@ -245,6 +245,10 @@ pub fn supports(target: MenuTarget) -> bool {
       MenuTarget::User => TARGET_ORIG[0].get().is_some(),
       MenuTarget::Channel => TARGET_ORIG[1].get().is_some() || TARGET_ORIG[3].get().is_some(),
       MenuTarget::Guild => TARGET_ORIG[2].get().is_some(),
+      #[cfg(x86_desktop)]
+      MenuTarget::MessageToolbar => crate::message_toolbar::ready(),
+      #[cfg(not(x86_desktop))]
+      MenuTarget::MessageToolbar => false,
    }
 }
 
@@ -280,7 +284,7 @@ impl Target {
 }
 
 /// One slot per [`MenuTarget`].
-const KINDS: usize = 4;
+const KINDS: usize = 5;
 
 const fn slot(kind: MenuTarget) -> usize {
    match kind {
@@ -288,6 +292,7 @@ const fn slot(kind: MenuTarget) -> usize {
       MenuTarget::User => 1,
       MenuTarget::Channel => 2,
       MenuTarget::Guild => 3,
+      MenuTarget::MessageToolbar => 4,
    }
 }
 
@@ -322,7 +327,7 @@ pub enum Owner {
 static ACTIVE_COUNT: [AtomicUsize; KINDS] = [const { AtomicUsize::new(0) }; KINDS];
 
 /// How many rows a menu of this kind would draw.
-fn active(kind: MenuTarget) -> usize {
+pub fn active(kind: MenuTarget) -> usize {
    ACTIVE_COUNT[slot(kind)].load(Ordering::Acquire)
 }
 static ACTIONS: LazyLock<RwLock<Vec<ActionMeta>>> = LazyLock::new(|| RwLock::new(Vec::new()));
@@ -679,6 +684,49 @@ pub fn press(token: u64) {
    if let Some(click) = click {
       let _ = ensure_worker().send(click);
    }
+}
+
+/// A plugin's button in the toolbar over a message.
+#[cfg(x86_desktop)]
+pub struct ToolbarButton {
+   pub action: u64,
+   pub label:  String,
+   pub icon:   u16,
+   /// What [`press`] takes.
+   pub token:  u64,
+}
+
+/// The buttons plugins show in the toolbar over `message`.
+#[cfg(x86_desktop)]
+pub fn toolbar_buttons(message: u64) -> Vec<ToolbarButton> {
+   if active(MenuTarget::MessageToolbar) == 0 {
+      return Vec::new();
+   }
+   // Cloned, since asking a plugin whether its button shows may change them.
+   let actions = ACTIONS
+      .read()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clone();
+   let target = Target::Message {
+      id:      message,
+      channel: crate::rows::channel(message).unwrap_or_default(),
+   };
+   actions
+      .iter()
+      .filter(|action| action.kind == MenuTarget::MessageToolbar && action.parent.is_none())
+      .filter(|action| is_action_visible(action, target))
+      .filter_map(|action| {
+         Some(ToolbarButton {
+            action: action.id,
+            label:  action.label.clone(),
+            icon:   map_icon(action.icon.as_deref()).or_else(|| map_icon(None))?,
+            token:  register_click(PendingClick {
+               action: action.id,
+               target,
+            }),
+         })
+      })
+      .collect()
 }
 
 /// Message `message_id` as the menu or Phoenix's cache has it, or only its
