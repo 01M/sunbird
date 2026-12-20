@@ -84,7 +84,6 @@ mod notices;
 mod observers;
 mod onboarding;
 mod os;
-mod pending_delete;
 #[cfg(x86_desktop)]
 mod profiles;
 mod rail_row;
@@ -220,7 +219,13 @@ use phoenix_runtime::{
       StoreError,
    },
 };
-use phoenix_sigs::registry::GatewayRegistry;
+use phoenix_sigs::{
+   locate::{
+      Family,
+      pending,
+   },
+   registry::GatewayRegistry,
+};
 use rquickjs::{
    Ctx,
    Object,
@@ -691,7 +696,24 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
       feature("optimistic_delete", || {
          accessories::install_optimistic_delete(&image, &ix);
       });
-      feature("pending_delete", || pending_delete::install(&image, &ix));
+      feature("pending_delete", || {
+         match located::get("pending::pending_delete", || {
+            pending::pending_delete(&ix, Family::Desktop)
+         }) {
+            Ok(found) => {
+               // SAFETY: `found` is of this client, whose threads have not
+               // started, and `hook` returns the trampoline.
+               unsafe {
+                  phoenix_runtime::pending_delete::install(found, |target, detour| {
+                     hook::<usize>(&image, target, detour, "pending delete hook failed")
+                  });
+               }
+            },
+            Err(err) => {
+               log::warn!("pending delete: {err}, your own deleted messages leave the screen");
+            },
+         }
+      });
    }
    feature("message", || message::install(&ix));
    health::log_summary();
