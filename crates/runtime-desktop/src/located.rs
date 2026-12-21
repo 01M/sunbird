@@ -561,6 +561,9 @@ pub static FOLDER_HOVER: Locator<usize> = Locator::new("folder_icon::tile_hover"
 });
 pub static DM_LIST: Locator<locate::dm_list::DmList> =
    Locator::new("dm_list::dm_list", |ix| locate::dm_list::dm_list(ix));
+pub static DM_KEYBIND_RETURN: Locator<usize> = Locator::new("dm_list::keybind_return", |ix| {
+   locate::dm_list::keybind_return(ix, DM_LIST.get(ix)?.private_channel_ids)
+});
 
 /// Runs the slowest locators this build has no saved result for on every
 /// core, before any hook changes the code they read, so their call sites find
@@ -671,6 +674,7 @@ pub fn prefetch(ix: &LazyIndex<'_>) {
       &SELECTED_SERVER,
       &FOLDER_HOVER,
       &DM_LIST,
+      &DM_KEYBIND_RETURN,
    ];
    let missing = cache().as_ref().map(|cache| {
       locators

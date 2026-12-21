@@ -2353,6 +2353,18 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "dm keybinds",
+      families: DESKTOP,
+      run:      |ix| {
+         let ids = dm_list::dm_list(ix)?.private_channel_ids;
+         Ok(format!(
+            "private_channel_ids returns to {:#x}",
+            dm_list::keybind_return(ix, ids)?
+         ))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "server tooltip",
       families: DESKTOP,
       run:      |ix| {
