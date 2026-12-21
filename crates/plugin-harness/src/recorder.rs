@@ -34,6 +34,7 @@ use phoenix_runtime::{
    CommandRefusal,
    DmListLayoutSpec,
    Face,
+   Gesture,
    HeldKeys,
    Here,
    Holding,
@@ -1091,6 +1092,11 @@ impl Platform for Recorder {
    fn composer_text(&self) -> Option<String> {
       record("composer_text".to_owned());
       self.with(|state| state.discord.open().map(|_| state.draft.clone()))
+   }
+
+   fn start_gesture(&self, message: u64, gesture: Gesture) -> Result<(), UiRefusal> {
+      record(format!("start_gesture {message} {gesture:?}"));
+      Ok(())
    }
 
    fn command_added(&self, command: &WasmCommand) -> Result<(), CommandRefusal> {
