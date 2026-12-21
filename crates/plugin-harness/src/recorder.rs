@@ -1133,7 +1133,7 @@ impl Platform for Recorder {
    }
 
    fn message_clicks(&self, on: bool) -> Result<(), UiRefusal> {
-      self.asked(format!("message_clicks {on:?}"), Host::desktop_ui)?;
+      self.asked(format!("message_clicks {on:?}"), |_| Ok(()))?;
       self.set("message clicks".to_owned(), on);
       Ok(())
    }
