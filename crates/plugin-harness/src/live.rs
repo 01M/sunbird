@@ -380,31 +380,41 @@ impl Live<'_> {
       }
    }
 
-   /// Check each press against the setting persisted by Microcord.
+   /// Microcord returns each saved settings protobuf in the PATCH response.
+   /// A later partial write can replace it before a separate GET sees it.
    fn game_activity_toggle(&self, token: &str, report: &mut Report) -> Result<(), Error> {
       const BUTTONS: &str = "/plugins/game-activity-toggle/buttons";
-      const SETTINGS: &str = "/api/v9/users/@me/settings-proto/1";
+      #[derive(Deserialize)]
+      struct Request {
+         id:     u64,
+         method: String,
+         path:   String,
+         status: Option<i32>,
+      }
+      #[derive(Deserialize)]
+      struct Exchange {
+         response: Answer,
+      }
+      #[derive(Deserialize)]
+      struct Answer {
+         body: Body,
+      }
+      #[derive(Deserialize)]
+      struct Body {
+         text: String,
+      }
       #[derive(Deserialize)]
       struct Settings {
          settings: String,
       }
-      let written = || {
-         let reply = probe::request(
-            &self.microcord.api,
-            Auth::Microcord(&self.microcord.me),
-            "GET",
-            SETTINGS,
-            &[],
-         )?;
-         serde_json::from_str::<Settings>(&reply)
-            .ok()
-            .and_then(|value| STANDARD.decode(value.settings).ok())
-            .and_then(|proto| shown_in(&proto))
-            .ok_or_else(|| {
-               Error::Shape {
-                  path: SETTINGS.to_owned(),
-               }
-            })
+
+      let requests = || {
+         let traffic = ask(self.shell, token, "GET", "/http", &[])?;
+         serde_json::from_str::<Vec<Request>>(&traffic).map_err(|_| {
+            Error::Shape {
+               path: "/http".to_owned(),
+            }
+         })
       };
       let press = serde_json::to_vec(&Press {
          slot: MountSlot::AccountActions,
@@ -415,18 +425,31 @@ impl Live<'_> {
          }
       })?;
 
-      // Each press waits for its write, since Discord may send two quick ones
-      // as one.
-      for _ in 0..2 {
-         let shown = written()?;
+      // The fixture starts with activity visible. Wait for each save before
+      // pressing again, since Phoenix batches nearby changes.
+      for expected in [false, true] {
+         let before = requests()?.first().map_or(0, |r| r.id);
          ask(self.shell, token, "POST", BUTTONS, &press)?;
-         let flipped = wait("Discord writing the account's settings", TAKEN, || {
-            written().ok().filter(|&on| on != shown)
+         let saved = wait("Discord writing the account's settings", TAKEN, || {
+            let writes = requests().ok()?;
+            writes.iter().take_while(|r| r.id > before).find_map(|r| {
+               if r.method != "PATCH"
+                  || r.path != "/users/@me/settings-proto/1"
+                  || r.status != Some(200)
+               {
+                  return None;
+               }
+               let path = format!("/http/{}", r.id);
+               let reply = ask(self.shell, token, "GET", &path, &[]).ok()?;
+               let exchange = serde_json::from_str::<Exchange>(&reply).ok()?;
+               let value = serde_json::from_str::<Settings>(&exchange.response.body.text).ok()?;
+               let proto = STANDARD.decode(value.settings).ok()?;
+               shown_in(&proto).filter(|&on| on == expected)
+            })
          });
-         if flipped.is_err() {
+         if saved.is_err() {
             report.failures.push(format!(
-               "game-activity-toggle's press sent Discord no settings write showing the game {}",
-               if shown { "hidden" } else { "shown" }
+               "game-activity-toggle: Microcord never confirmed show_current_game={expected}"
             ));
             break;
          }
