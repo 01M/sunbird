@@ -6,6 +6,8 @@ let
     version = microcord.shortRev;
     src = microcord;
     cargoLock.lockFile = "${microcord}/Cargo.lock";
+    nativeBuildInputs = [ pkgs.pkg-config ];
+    buildInputs = [ pkgs.zstd ];
     cargoBuildFlags = [ "--bin" "dcb" ];
     doCheck = false;
   };
