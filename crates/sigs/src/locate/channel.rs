@@ -1554,6 +1554,7 @@ fn only_the_published_column_has_a_caller_adding_the_rail_back() {
          column_site:  0,
          publish:      0,
          publish_site: None,
+         handle:       None,
          gate:         HandleGate::Call {
             covered: 0,
             site:    0,
