@@ -1563,6 +1563,14 @@ impl Platform for Desktop {
       Ok(())
    }
 
+   fn show_folder(&self, dir: &Path) -> Result<(), UiRefusal> {
+      gpui_theme::show_dir(dir).map_err(|_| UiRefusal::Failed)
+   }
+
+   fn save_path(&self, suggested: &str) -> Result<Option<PathBuf>, UiRefusal> {
+      phoenix_ui_desktop::save_path(suggested).map_err(|_| UiRefusal::Failed)
+   }
+
    fn font_families(&self) -> Result<Vec<String>, LookError> {
       if !gpui_font::is_supported() {
          return Err(LookError::NotOnThisPlatform);
