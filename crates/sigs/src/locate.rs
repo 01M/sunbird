@@ -738,6 +738,16 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "dm rows",
+      families: DESKTOP,
+      run:      |ix| {
+         let found = composer::dm_rows(ix)?;
+         hookable(ix, found.retain)?;
+         Ok(format!("{found:x?}"))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "native text fields",
       families: DESKTOP,
       run:      |ix| {
