@@ -51,10 +51,10 @@ pkgs.runCommand "sunbird-live-macos-aarch64-${version}"
     # nix/live-macos/guests.sh on the builder boots the guest, since no build may.
     ask=/Users/Shared/sunbird-live/asks/$$-$RANDOM
     mkdir -m 777 $ask
-    trap 'touch $ask/done; kill $(jobs -p) 2> /dev/null; ${ssh} -O exit admin@$address 2> /dev/null' EXIT
+    trap 'touch $ask/done; kill $(jobs -p) 2> /dev/null; ${ssh} -O exit admin@$address 2> /dev/null || true' EXIT
     echo ${image} > $ask/image
     until [ -e $ask/address ]; do
-      [ ! -e $ask/failed ]
+      [ ! -e $ask/failed ] || { echo "Tart could not start the macOS guest" >&2; exit 1; }
       sleep 1
     done
     address=$(cat $ask/address)
