@@ -582,16 +582,13 @@ mod windows {
       let var = env::var_os(DISCORD_VAR)
          .filter(|dir| !dir.is_empty())
          .map(PathBuf::from);
-      let app = if let Some(dir) = asked {
-         let app = crate::discord::app_in(&dir);
-         if installing && let Some(app) = &app {
-            save_app(home, app);
-         }
-         app.unwrap_or(dir)
+      let mut pins = None;
+      let (mut app, mut save) = if let Some(dir) = asked {
+         (crate::discord::app_in(&dir).unwrap_or(dir), installing)
       } else if let Some(dir) = var {
-         crate::discord::app_in(&dir).unwrap_or(dir)
+         (crate::discord::app_in(&dir).unwrap_or(dir), false)
       } else if let Some(app) = saved_app(home).filter(|_| !installing) {
-         app
+         (app, false)
       } else {
          let mut found = crate::discord::installs(local);
          let picked = match found.len() {
@@ -607,10 +604,7 @@ mod windows {
             },
             1 => 0,
             _ => {
-               let pins = site().ok().and_then(|root| {
-                  let base = wanted.unwrap_or_default().base(&root);
-                  crate::http::text(&format!("{base}/discord.json"), Duration::from_secs(10)).ok()
-               });
+               pins = discord_pins(wanted.unwrap_or_default());
                let supported = pins
                   .as_deref()
                   .and_then(|pins| crate::loaders::pinned(pins, PLATFORM));
@@ -620,15 +614,72 @@ mod windows {
                picked
             },
          };
-         let app = found.swap_remove(picked);
-         save_app(home, &app);
-         app
+         (found.swap_remove(picked), true)
       };
+      if installing
+         && crate::discord::phoenix(&app).is_some()
+         && let Some(build) = crate::discord::effective(home, &app)
+      {
+         let selected = wanted.unwrap_or(channel(local, &app, None)?);
+         if selected != wanted.unwrap_or_default() || pins.is_none() {
+            pins = discord_pins(selected);
+         }
+         if let Some(pins) = pins
+            && crate::loaders::unsupported(&pins, PLATFORM, &build)
+            && let Some(pin) = crate::loaders::pin(&pins, PLATFORM).filter(crate::install::usable)
+         {
+            let target = default_app(local);
+            let current = crate::discord::phoenix(&target);
+            let reuse = current.is_some()
+               && crate::discord::effective(home, &target).as_ref() == Some(&pin.version);
+            let action = if reuse { "Use" } else { "Install" };
+            let detail = if reuse || !target.exists() {
+               target.display().to_string()
+            } else {
+               format!("Replace the app in {}. Your data stays.", target.display())
+            };
+            match offer_pin(&build, &pin.version, action, &detail) {
+               Choice::Picked(0) => {
+                  if !reuse && !place_discord(home, &target, &pin, current.is_some())? {
+                     return Ok(None);
+                  }
+                  channel(local, &target, Some(selected))?;
+                  app = target;
+                  save = true;
+               },
+               Choice::Picked(_) => {},
+               _ => return Ok(None),
+            }
+         }
+      }
+      if save && crate::discord::phoenix(&app).is_some() {
+         save_app(home, &app);
+      }
       // The channel install rather than its build, so a restart after
       // Discord's updater added a build starts the newest.
       // SAFETY: the launcher is single-threaded.
       unsafe { env::set_var(DISCORD_VAR, crate::discord::saved_path(&app)) };
       Ok(Some(app))
+   }
+
+   fn discord_pins(channel: Channel) -> Option<String> {
+      let base = channel.base(&site().ok()?);
+      crate::http::text(&format!("{base}/discord.json"), Duration::from_secs(10)).ok()
+   }
+
+   fn offer_pin(build: &str, pin: &str, action: &str, detail: &str) -> Choice {
+      let warning = format!("Sunbird doesn't support Discord {build}.");
+      let install = format!("{action} Discord {pin} (recommended)");
+      let content = "Discord may crash or some plugins may not work.";
+      match command_links(&warning, content, &[
+         format!("{install}\n{detail}"),
+         format!("Continue with Discord {build} anyway"),
+      ]) {
+         Choice::NoDialog if ask(&format!("{warning}\n{content}\n\n{install}?\n{detail}")) => {
+            Choice::Picked(0)
+         },
+         choice => choice,
+      }
    }
 
    /// `TASKDIALOG_BUTTON`, which `commctrl.h` packs to 1 byte.
@@ -1162,7 +1213,8 @@ mod windows {
       channel: Channel,
    ) -> misstep::Result<Option<String>> {
       let app = default_app(local);
-      let installed = crate::discord::phoenix(&app).and_then(|exe| crate::discord::version(&exe));
+      let current = crate::discord::phoenix(&app);
+      let installed = current.as_deref().and_then(crate::discord::version);
       let pins = site()
          .ok()
          .map(|root| format!("{}/discord.json", channel.base(&root)));
@@ -1206,7 +1258,40 @@ mod windows {
             0
          },
       };
-      let package = &builds[picked].package;
+      let mut package = &builds[picked].package;
+      if matches!(first.source, crate::install::Source::Pinned)
+         && builds[picked].unsupported
+      {
+         match offer_pin(
+            &package.version,
+            &first.package.version,
+            "Install",
+            &content,
+         ) {
+            Choice::Picked(0) => package = &first.package,
+            Choice::Picked(_) => {},
+            _ => return Ok(None),
+         }
+      }
+      if !place_discord(home, &app, package, current.is_some())? {
+         return Ok(None);
+      }
+      save_app(home, &app);
+      Ok(Some(package.version.clone()))
+   }
+
+   fn place_discord(
+      home: &Path,
+      app: &Path,
+      package: &crate::loaders::Package,
+      replacing: bool,
+   ) -> misstep::Result<bool> {
+      if !replacing && app.exists() && fs::read_dir(app)?.next().is_some() {
+         misstep::bail!(
+            "Sunbird couldn't identify the app in {}, so it won't replace it.",
+            app.display()
+         );
+      }
       let version = &package.version;
       let work = app.with_file_name("app.sunbird-install");
       let staged = progress(
@@ -1224,7 +1309,7 @@ mod windows {
          },
          Some(Ok(staged)) => {
             (|| -> misstep::Result<bool> {
-               crate::install::replace(&staged, &app, &work.join("old")).with_context(|| {
+               crate::install::replace(&staged, app, &work.join("old")).with_context(|| {
                   format!(
                      "Sunbird couldn't put Discord {version} in {}. Quit Discord, then try again.",
                      app.display()
@@ -1236,17 +1321,14 @@ mod windows {
       };
       let _ = fs::remove_dir_all(&work);
       if !placed? {
-         return Ok(None);
+         return Ok(false);
       }
       // What Sunbird staged for the Discord this replaced.
       let _ = fs::remove_dir_all(home.join("discord"));
-      save_app(home, &app);
-      if installed.is_some()
-         && let Err(err) = crate::discord::carry_login()
-      {
+      if replacing && let Err(err) = crate::discord::carry_login() {
          alert(&format!("{err:#}"));
       }
-      Ok(Some(version.clone()))
+      Ok(true)
    }
 
    /// A command link for `build`: its version, then why it is offered.
