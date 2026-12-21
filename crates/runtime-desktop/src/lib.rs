@@ -14,6 +14,7 @@ mod call_buttons;
 mod call_idle;
 mod channel_gate;
 mod channels;
+#[cfg(x86_desktop)] mod char_count;
 mod clients;
 mod codecs;
 mod commands;
@@ -647,6 +648,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("wheel", || wheel::install(&image, &ix));
    #[cfg(x86_desktop)]
    feature("message_fade", || message_fade::install(&image, &ix));
+   #[cfg(x86_desktop)]
+   feature("char_count", || char_count::install(&image, &ix));
    feature("call_buttons", || call_buttons::install(&image, &ix));
    feature("call_idle_dm", || call_idle::install_dm(&image, &ix));
    feature("call_idle_afk", || call_idle::install_guild_afk(&image, &ix));
@@ -2200,6 +2203,10 @@ fn redecorate(decoration: Decoration, id: Option<u64>) {
       | Decoration::MessageMedia => accessories::redecorate(id),
       Decoration::ServerTooltip => server_tooltip::redecorate(id),
       Decoration::ProfileSection => {},
+      #[cfg(x86_desktop)]
+      Decoration::ComposerCount => char_count::redecorate(),
+      #[cfg(not(x86_desktop))]
+      Decoration::ComposerCount => {},
       Decoration::MemberName
       | Decoration::AuthorName
       | Decoration::ChannelStart

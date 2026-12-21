@@ -407,6 +407,8 @@ pub enum Decoration {
    MessageToolbar,
    /// A message's pictures, which a drawing turns gray, by message id.
    MessageMedia,
+   /// The character count under the message box, by `limit << 32 | length`.
+   ComposerCount,
 }
 
 /// An icon a decoration draws, filled with `color` (32-bit ARGB). Phones show
