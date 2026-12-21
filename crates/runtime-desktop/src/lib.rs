@@ -2183,6 +2183,7 @@ fn redecorate(decoration: Decoration, id: Option<u64>) {
    match decoration {
       Decoration::MessageContent
       | Decoration::MessageHeader
+      | Decoration::MessageMark
       | Decoration::MessageContentMarkup
       | Decoration::MessageText
       | Decoration::MessageEdits
