@@ -997,6 +997,8 @@ pub enum MenuTarget {
    MessageToolbar,
    /// A server folder in the server list.
    Folder,
+   /// The menu where you set your status, on yourself.
+   Status,
 }
 
 /// Which side of one of Discord's own menu rows a plugin's row goes.

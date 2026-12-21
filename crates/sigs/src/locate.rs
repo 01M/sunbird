@@ -1058,6 +1058,12 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "status menu",
+      families: DESKTOP,
+      run:      |ix| on_profiles_target(ix, || menu::status_menu(ix).map(|found| format!("{found:#x}"))),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "target context menus",
       families: DESKTOP,
       run:      |ix| {
