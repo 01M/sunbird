@@ -185,6 +185,7 @@ mod windows {
 
    #[link(name = "user32")]
    unsafe extern "system" {
+      fn LoadIconW(instance: Handle, name: *const u16) -> Handle;
       fn MessageBoxW(window: Handle, text: *const u16, caption: *const u16, kind: u32) -> i32;
       fn SendMessageW(window: Handle, message: u32, wparam: usize, lparam: isize) -> isize;
    }
@@ -211,28 +212,39 @@ mod windows {
             })
    }
 
-   /// Shows `text` in a message box with the error icon, since the launcher
-   /// has no console.
    pub fn alert(text: &str) {
       message(text, 0x10);
    }
 
-   /// Shows `text` in a message box with the information icon, for news that
-   /// is not a failure.
    fn inform(text: &str) {
       message(text, 0x40);
    }
 
-   fn message(text: &str, icon: u32) {
+   fn ask(text: &str) -> bool {
+      // MB_YESNO | MB_ICONQUESTION, IDYES.
+      message(text, 0x24) == 6
+   }
+
+   fn message(text: &str, kind: u32) -> i32 {
+      let title = wide("Sunbird");
+      if let Some(show) = task_dialog() {
+         let (headline, detail) = text.split_once("\n\n").unwrap_or((text, ""));
+         let (headline, detail) = (wide(headline), wide(detail));
+         let config = TaskConfig {
+            // TDCBF_YES_BUTTON | TDCBF_NO_BUTTON, or TDCBF_OK_BUTTON.
+            common_buttons: if kind == 0x24 { 6 } else { 1 },
+            ..task_config(&title, &headline, &detail)
+         };
+         let mut chosen = 0;
+         // SAFETY: the config and its strings outlive this synchronous dialog.
+         let result =
+            unsafe { show(&raw const config, &raw mut chosen, ptr::null_mut(), ptr::null_mut()) };
+         if result >= 0 {
+            return chosen;
+         }
+      }
       // SAFETY: both strings are NUL-terminated and outlive the call.
-      unsafe {
-         MessageBoxW(
-            ptr::null_mut(),
-            wide(text).as_ptr(),
-            wide("Sunbird").as_ptr(),
-            icon,
-         )
-      };
+      unsafe { MessageBoxW(ptr::null_mut(), wide(text).as_ptr(), title.as_ptr(), kind) }
    }
 
    /// `err` for a person: its outermost context, a sentence saying what
@@ -248,20 +260,6 @@ mod windows {
          .collect::<Vec<_>>()
          .join(": ");
       format!("{headline}\n\nDetails: {details}")
-   }
-
-   /// Asks a yes or no question, true for yes.
-   fn ask(text: &str) -> bool {
-      // `MB_YESNO | MB_ICONQUESTION`, and `IDYES`.
-      // SAFETY: both strings are NUL-terminated and outlive the call.
-      unsafe {
-         MessageBoxW(
-            ptr::null_mut(),
-            wide(text).as_ptr(),
-            wide("Sunbird").as_ptr(),
-            0x24,
-         ) == 6
-      }
    }
 
    const SNAPSHOT_PROCESSES: u32 = 0x2;
@@ -283,8 +281,9 @@ mod windows {
 
    /// Every running process of `exe`, opened to end it: Discord's main
    /// process and its helpers. In a channel install that includes an older
-   /// build still running, which a second start would hand off to.
-   fn running(exe: &Path) -> Vec<(Handle, u32)> {
+   /// build still running, which a second start would hand off to. When
+   /// replacing an install, include its helpers but stay inside that folder.
+   fn running(exe: &Path, replacing: bool) -> Vec<(Handle, u32)> {
       let name = exe.file_name().unwrap_or_default();
       let want = exe.as_os_str().to_string_lossy().to_lowercase();
       let channel = |exe: &Path| {
@@ -306,7 +305,8 @@ mod windows {
       while more {
          let bytes: &[u8] = as_bytes(&entry);
          let pid = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
-         if entry_text(bytes, 44).eq_ignore_ascii_case(name) {
+         let image = entry_text(bytes, 44);
+         if image.eq_ignore_ascii_case(name) || replacing && discord_helper(&image) {
             // SAFETY: opens by pid, checked for null below.
             let process = unsafe { OpenProcess(PROCESS_ACCESS, 0, pid) };
             if !process.is_null() {
@@ -317,8 +317,11 @@ mod windows {
                   QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &raw mut len)
                } != 0;
                let path = String::from_utf16_lossy(&path[..len as usize]).to_lowercase();
-               let same = path == want
-                  || want_channel.is_some() && channel(Path::new(&path)) == want_channel;
+               let same = if replacing {
+                  Path::new(&path).parent() == Path::new(&want).parent()
+               } else {
+                  path == want || want_channel.is_some() && channel(Path::new(&path)) == want_channel
+               };
                if named && same {
                   found.push((process, pid));
                } else {
@@ -333,6 +336,41 @@ mod windows {
       // SAFETY: the snapshot is closed once.
       unsafe { CloseHandle(snapshot) };
       found
+   }
+
+   fn discord_helper(image: &OsStr) -> bool {
+      let name = image.to_string_lossy().to_ascii_lowercase();
+      matches!(
+         name.as_str(),
+         "discord_media.exe"
+            | "discordhookhelper.exe"
+            | "discordhookhelper64.exe"
+            | "discordsystemhelper.exe"
+            | "discord phoenix crash handler.exe"
+            | "video-codec-probe.exe"
+      ) || name.starts_with("discord") && name.ends_with(" helper (crash handler).exe")
+   }
+
+   fn finish_processes(open: Vec<(Handle, u32)>, terminate: bool) -> misstep::Result<()> {
+      if terminate {
+         for &(process, _) in &open {
+            // SAFETY: opened with TERMINATE by `running`.
+            unsafe { TerminateProcess(process, 0) };
+         }
+      }
+      let mut stopped = true;
+      for (process, _) in open {
+         if terminate {
+            // SAFETY: opened with SYNCHRONIZE by `running`.
+            stopped &= unsafe { WaitForSingleObject(process, 5000) } == 0;
+         }
+         // SAFETY: opened by `running`, closed once.
+         unsafe { CloseHandle(process) };
+      }
+      if !stopped {
+         misstep::bail!("Sunbird couldn't close Discord. Quit Discord and try again.");
+      }
+      Ok(())
    }
 
    /// Whether process `pid` has a module named `dll` loaded.
@@ -636,11 +674,14 @@ mod windows {
             let detail = if reuse || !target.exists() {
                target.display().to_string()
             } else {
-               format!("Replace the app in {}. Your data stays.", target.display())
+               format!(
+                  "Close Discord and replace the app in {}. Any call will end.",
+                  target.display()
+               )
             };
             match offer_pin(&build, &pin.version, action, &detail) {
                Choice::Picked(0) => {
-                  if !reuse && !place_discord(home, &target, &pin, current.is_some())? {
+                  if !reuse && !place_discord(home, &target, &pin, current.as_deref())? {
                      return Ok(None);
                   }
                   channel(local, &target, Some(selected))?;
@@ -736,17 +777,21 @@ mod windows {
       (!show.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, TaskDialog>(show) })
    }
 
+   // MAKEINTRESOURCE(1), the launcher's icon group in winres.rs.
+   const SUNBIRD_ICON: *const u16 = ptr::without_provenance(1);
+
    /// A task dialog showing `title`, `instruction` and `content`, which must
-   /// outlive it, and nothing else.
+   /// outlive it, with the launcher's icon.
    fn task_config(title: &[u16], instruction: &[u16], content: &[u16]) -> TaskConfig {
       TaskConfig {
          size:              size_of::<TaskConfig>().try_into().unwrap_or(u32::MAX),
          parent:            ptr::null_mut(),
-         instance:          ptr::null_mut(),
+         // SAFETY: null names the current executable.
+         instance:          unsafe { GetModuleHandleW(ptr::null()) },
          flags:             0,
          common_buttons:    0,
          title:             title.as_ptr(),
-         icon:              ptr::null(),
+         icon:              SUNBIRD_ICON,
          instruction:       instruction.as_ptr(),
          content:           content.as_ptr(),
          button_count:      0,
@@ -761,7 +806,7 @@ mod windows {
          collapsed_control: ptr::null(),
          footer_icon:       ptr::null(),
          footer:            ptr::null(),
-         callback:          None,
+         callback:          Some(on_dialog),
          callback_data:     0,
          width:             0,
       }
@@ -915,7 +960,6 @@ mod windows {
          flags: 0xA08,
          // `TDCBF_CANCEL_BUTTON`.
          common_buttons: 0x8,
-         callback: Some(on_progress),
          callback_data: ptr::from_ref(watch) as isize,
          ..task_config(&title, &instruction, &content)
       };
@@ -932,9 +976,8 @@ mod windows {
       }
    }
 
-   /// Keeps the progress dialog in step with its `Watch`, about five times a
-   /// second, and closes it once the work finished.
-   unsafe extern "system" fn on_progress(
+   /// Sets the window icon and updates dialogs that have a progress bar.
+   unsafe extern "system" fn on_dialog(
       window: Handle,
       note: u32,
       _: usize,
@@ -948,6 +991,17 @@ mod windows {
       const TDM_SET_PROGRESS_BAR_POS: u32 = 0x400 + 106;
       const TDM_UPDATE_ELEMENT_TEXT: u32 = 0x400 + 114;
       const IDCANCEL: usize = 2;
+      if note == TDN_CREATED {
+         // SAFETY: the shared icon belongs to this module for its lifetime.
+         unsafe {
+            let icon = LoadIconW(GetModuleHandleW(ptr::null()), SUNBIRD_ICON);
+            SendMessageW(window, 0x80, 0, icon as isize); // WM_SETICON, ICON_SMALL
+            SendMessageW(window, 0x80, 1, icon as isize); // ICON_BIG
+         }
+      }
+      if data == 0 {
+         return 0;
+      }
       // SAFETY: `show_progress` passes a `Watch` that outlives the dialog.
       let watch = unsafe { &*(data as *const Watch<'_>) };
       match note {
@@ -1073,10 +1127,6 @@ mod windows {
       text
    }
 
-   #[expect(
-      clippy::too_many_lines,
-      reason = "the launcher's start, each flag in order"
-   )]
    pub fn run() -> misstep::Result<()> {
       let local = env::var_os("LOCALAPPDATA")
          .filter(|dir| !dir.is_empty())
@@ -1139,7 +1189,7 @@ mod windows {
 
       // A second Discord hands off to the running one and exits, so Sunbird
       // would never run in the Discord the user sees.
-      let open = running(&exe);
+      let open = running(&exe, false);
       if !open.is_empty() {
          let dll_name = dll.file_name().unwrap_or_default();
          let with_sunbird = open.iter().any(|&(_, pid)| has_module(pid, dll_name));
@@ -1155,20 +1205,7 @@ mod windows {
                    you are in will end.",
                )
          };
-         for &(process, _) in &open {
-            if restart {
-               // SAFETY: opened with TERMINATE by `running`.
-               unsafe { TerminateProcess(process, 0) };
-            }
-         }
-         for (process, _) in open {
-            if restart {
-               // SAFETY: opened with SYNCHRONIZE by `running`.
-               unsafe { WaitForSingleObject(process, 5000) };
-            }
-            // SAFETY: opened by `running`, closed once.
-            unsafe { CloseHandle(process) };
-         }
+         finish_processes(open, restart)?;
          if !restart {
             // Brings the running Discord forward, or leaves it as the user chose.
             if with_sunbird {
@@ -1229,7 +1266,7 @@ mod windows {
          .iter()
          .map(|build| build_label(build, installed.as_deref()))
          .collect();
-      let content = installed.as_ref().map_or_else(
+      let content = current.as_ref().map_or_else(
          || {
             format!(
                "Discord Phoenix isn't installed. Sunbird downloads the build you pick from \
@@ -1237,9 +1274,10 @@ mod windows {
                app.display()
             )
          },
-         |version| {
+         |_| {
             format!(
-               "This replaces Discord {version} in {}. Your login and settings stay.",
+               "This closes {} and replaces it in {}. Any call will end. Your login and settings stay.",
+               installed.as_ref().map_or_else(|| "Discord".to_owned(), |v| format!("Discord {v}")),
                app.display()
             )
          },
@@ -1249,10 +1287,7 @@ mod windows {
          Choice::Declined => return Ok(None),
          Choice::NoDialog => {
             let version = &first.package.version;
-            if !ask(&format!(
-               "Install Discord {version} into {}?",
-               app.display()
-            )) {
+            if !ask(&format!("{content}\n\nInstall Discord {version}?")) {
                return Ok(None);
             }
             0
@@ -1273,7 +1308,7 @@ mod windows {
             _ => return Ok(None),
          }
       }
-      if !place_discord(home, &app, package, current.is_some())? {
+      if !place_discord(home, &app, package, current.as_deref())? {
          return Ok(None);
       }
       save_app(home, &app);
@@ -1284,9 +1319,9 @@ mod windows {
       home: &Path,
       app: &Path,
       package: &crate::loaders::Package,
-      replacing: bool,
+      current: Option<&Path>,
    ) -> misstep::Result<bool> {
-      if !replacing && app.exists() && fs::read_dir(app)?.next().is_some() {
+      if current.is_none() && app.exists() && fs::read_dir(app)?.next().is_some() {
          misstep::bail!(
             "Sunbird couldn't identify the app in {}, so it won't replace it.",
             app.display()
@@ -1309,6 +1344,9 @@ mod windows {
          },
          Some(Ok(staged)) => {
             (|| -> misstep::Result<bool> {
+               if let Some(exe) = current {
+                  finish_processes(running(exe, true), true)?;
+               }
                crate::install::replace(&staged, app, &work.join("old")).with_context(|| {
                   format!(
                      "Sunbird couldn't put Discord {version} in {}. Quit Discord, then try again.",
@@ -1325,7 +1363,7 @@ mod windows {
       }
       // What Sunbird staged for the Discord this replaced.
       let _ = fs::remove_dir_all(home.join("discord"));
-      if replacing && let Err(err) = crate::discord::carry_login() {
+      if current.is_some() && let Err(err) = crate::discord::carry_login() {
          alert(&format!("{err:#}"));
       }
       Ok(true)
@@ -2146,6 +2184,40 @@ mod windows {
          assert_eq!(super::wait_pid(&mut args(&["--", "x"])).unwrap(), None);
          assert!(super::wait_pid(&mut args(&["--wait-pid", "nope"])).is_err());
          assert!(super::wait_pid(&mut args(&["--wait-pid"])).is_err());
+      }
+
+      #[test]
+      fn replacement_closes_only_the_target_discord_and_its_helpers() {
+         use std::{fs, os::windows::process::CommandExt as _, process::Command};
+
+         let root = std::env::temp_dir().join(format!("sunbird-busy-{}", std::process::id()));
+         let app = root.join("app");
+         let staged = root.join("staged");
+         fs::create_dir_all(&app).unwrap();
+         fs::create_dir_all(&staged).unwrap();
+         let exe = app.join("Discord.exe");
+         let spawn = |path: &std::path::Path| {
+            let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+            fs::copy(system.join(r"System32\ping.exe"), path).unwrap();
+            Command::new(path)
+               .args(["-n", "8", "127.0.0.1"])
+               .creation_flags(0x0800_0000)
+               .stdout(std::process::Stdio::null())
+               .spawn()
+               .unwrap()
+         };
+         let mut client = spawn(&exe);
+         let mut helper = spawn(&app.join("discord_media.exe"));
+         let mut other = spawn(&root.join("Discord.exe"));
+         assert!(client.try_wait().unwrap().is_none());
+         super::finish_processes(super::running(&exe, true), true).unwrap();
+         assert!(client.try_wait().unwrap().is_some());
+         assert!(helper.try_wait().unwrap().is_some());
+         assert!(other.try_wait().unwrap().is_none());
+         other.kill().unwrap();
+         other.wait().unwrap();
+         crate::install::replace(&staged, &app, &root.join("old")).unwrap();
+         fs::remove_dir_all(root).unwrap();
       }
 
       #[test]
