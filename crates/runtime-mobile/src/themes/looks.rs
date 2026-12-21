@@ -7,6 +7,7 @@ use std::{
    path::PathBuf,
    sync::{
       Mutex,
+      MutexGuard,
       PoisonError,
    },
 };
@@ -22,6 +23,7 @@ use phoenix_themes::{
    load_config,
    read_contained_theme,
    save_config,
+   store::read_config,
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -39,7 +41,12 @@ struct Held {
    file:  Option<String>,
 }
 
-static HELD: Mutex<Option<Held>> = Mutex::new(None);
+// A plugin switching themes and the settings worker editing a radius both
+// replace themes.json. Keep the read, write and live change together.
+fn held() -> MutexGuard<'static, Option<Held>> {
+   static HELD: Mutex<Option<Held>> = Mutex::new(None);
+   HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn home() -> Option<PathBuf> {
    phoenix_runtime::state().map(|state| state.home.clone())
@@ -55,13 +62,14 @@ fn config() -> ThemeConfig {
    })
 }
 
-fn save(config: &ThemeConfig) -> bool {
-   let Some(home) = home() else {
-      return false;
-   };
-   save_config(&super::config_path(&home), config)
-      .inspect_err(|err| log::warn!("themes: saving themes.json: {err}"))
-      .is_ok()
+fn edit(change: impl FnOnce(&mut ThemeConfig) -> bool) -> Result<ThemeConfig, String> {
+   let path = super::config_path(&home().ok_or("Sunbird has not started")?);
+   let mut config =
+      read_config(&path).map_err(|err| format!("Could not read themes.json: {err}"))?;
+   if change(&mut config) {
+      save_config(&path, &config).map_err(|err| format!("Could not save themes.json: {err}"))?;
+   }
+   Ok(config)
 }
 
 /// Shows `file` from the themes folder and saves it for the next start.
@@ -71,16 +79,18 @@ pub fn apply_file(owner: Owner, file: &str) -> Result<(), String> {
    if !ThemeSpec::parse_file(file, &raw)?.is_active() {
       return Err(format!("theme {file} sets no colors"));
    }
-   let mut config = config();
-   config.active = Some(file.to_owned());
-   if !save(&config) {
-      return Err("Could not save the active theme".to_owned());
-   }
-   hold(Some(Held {
+   let mut held = held();
+   let config = edit(|config| {
+      config.active = Some(file.to_owned());
+      true
+   })?;
+   show(&config)?;
+   *held = Some(Held {
       owner,
       file: Some(file.to_owned()),
-   }));
-   show(&config)
+   });
+   drop(held);
+   Ok(())
 }
 
 /// Shows `css` until something replaces it. Returns whether it themes
@@ -91,25 +101,29 @@ pub fn set_css(owner: Owner, css: &str) -> bool {
    }
    let spec = ThemeSpec::parse_css(css);
    let active = spec.is_active();
-   forget_saved();
-   hold(Some(Held { owner, file: None }));
+   let mut held = held();
+   let saved = forget_saved();
    if super::show(Some(&spec), None).is_err() {
       return false;
+   }
+   *held = Some(Held { owner, file: None });
+   drop(held);
+   if saved.is_err() {
+      phoenix_runtime::toast("Could not clear the saved theme. It may return after restart.");
    }
    crate::settings::repaint();
    active
 }
 
 pub fn owns_file(owner: &Owner) -> bool {
-   HELD
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
+   held()
       .as_ref()
       .is_some_and(|held| &held.owner == owner && held.file.is_some())
 }
 
 /// Reads the active file again, for a plugin that edited it.
 pub fn reload() -> Result<(), String> {
+   let _held = held();
    show(&config())
 }
 
@@ -124,7 +138,7 @@ pub(super) fn saved_radius(config: &ThemeConfig) -> Option<u16> {
 /// settings.
 pub fn radius(file: &str) -> u16 {
    let mut config = config();
-   if showing(&config).as_deref() == Some(file) && super::ready().is_ok() {
+   if showing(held().as_ref(), &config) == Some(file) && super::ready().is_ok() {
       return super::radius();
    }
    let saved = config.look(file).radius;
@@ -138,15 +152,23 @@ pub fn radius(file: &str) -> u16 {
 }
 
 pub fn set_radius(file: &str, percent: u16) -> bool {
-   let mut config = config();
-   config.looks.entry(file.to_owned()).or_default().radius = Some(percent);
-   if !save(&config) {
+   let held = held();
+   let Ok(config) = edit(|config| {
+      config.looks.entry(file.to_owned()).or_default().radius = Some(percent);
+      true
+   }) else {
+      drop(held);
       phoenix_runtime::toast("Could not save the corner radius");
       return false;
-   }
-   if showing(&config).as_deref() == Some(file) && super::ready().is_ok() {
+   };
+   if showing(held.as_ref(), &config) == Some(file) && super::ready().is_ok() {
+      let previous = super::radius();
       super::set_radius(None, Some(percent));
+      if previous != percent {
+         super::live::redraw_radius();
+      }
    }
+   drop(held);
    true
 }
 
@@ -158,14 +180,20 @@ pub fn picked(file: &str) -> Picked {
 /// Saves `picked` for `file`'s `@param`s in `themes.json`, forgetting them
 /// when empty, and shows them when `file` is the theme showing.
 pub fn set_picked(file: &str, picked: Picked) {
-   let mut config = config();
-   if picked.is_empty() {
-      config.settings.remove(file);
-   } else {
-      config.settings.insert(file.to_owned(), picked);
-   }
-   save(&config);
-   if showing(&config).as_deref() == Some(file) {
+   let held = held();
+   let Ok(config) = edit(|config| {
+      if picked.is_empty() {
+         config.settings.remove(file);
+      } else {
+         config.settings.insert(file.to_owned(), picked);
+      }
+      true
+   }) else {
+      drop(held);
+      phoenix_runtime::toast("Could not save the theme settings");
+      return;
+   };
+   if showing(held.as_ref(), &config) == Some(file) {
       let _ = show(&config);
    }
 }
@@ -177,13 +205,16 @@ pub fn quick_css() -> String {
 /// Brings back Discord's colors, or quick CSS alone, and forgets the saved
 /// theme.
 pub fn clear() {
-   hold(None);
-   forget_saved();
-   let _ = reload();
+   let result = clear_held(&mut held());
+   if let Err(err) = result {
+      phoenix_runtime::toast(&err);
+   }
 }
 
-fn hold(held: Option<Held>) {
-   *HELD.lock().unwrap_or_else(PoisonError::into_inner) = held;
+fn clear_held(held: &mut Option<Held>) -> Result<(), String> {
+   let config = forget_saved()?;
+   *held = None;
+   show(&config)
 }
 
 fn show(config: &ThemeConfig) -> Result<(), String> {
@@ -193,37 +224,28 @@ fn show(config: &ThemeConfig) -> Result<(), String> {
    Ok(())
 }
 
-fn forget_saved() {
-   let mut config = config();
-   if config.active.take().is_some() {
-      save(&config);
-   }
+fn forget_saved() -> Result<ThemeConfig, String> {
+   edit(|config| config.active.take().is_some())
 }
 
 /// Clears the theme where `owner` set it last.
 pub fn release(owner: &Owner) {
-   let held = HELD
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .as_ref()
-      .is_some_and(|held| &held.owner == owner);
-   if held {
-      clear();
+   let mut held = held();
+   if held.as_ref().is_some_and(|held| &held.owner == owner)
+      && let Err(err) = clear_held(&mut held)
+   {
+      drop(held);
+      phoenix_runtime::toast(&err);
    }
 }
 
 /// The file showing, whether a plugin applied it or Discord started with it.
 pub fn active_file() -> Option<String> {
-   showing(&config())
+   showing(held().as_ref(), &config()).map(str::to_owned)
 }
 
-fn showing(config: &ThemeConfig) -> Option<String> {
-   let held = HELD
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .as_ref()
-      .map(|held| held.file.clone());
-   held.unwrap_or_else(|| config.active.clone())
+fn showing<'a>(held: Option<&'a Held>, config: &'a ThemeConfig) -> Option<&'a str> {
+   held.map_or(config.active.as_deref(), |held| held.file.as_deref())
 }
 
 /// Checks `bytes` imported as `name` and saves them into the themes folder.
@@ -262,10 +284,12 @@ pub fn download(url: &str) -> Result<String, String> {
 
 /// Deletes `file`, clearing it first when it is showing.
 pub fn delete(file: &str) -> Result<String, String> {
-   if active_file().as_deref() == Some(file) {
-      clear();
+   let mut held = held();
+   if showing(held.as_ref(), &config()) == Some(file) {
+      clear_held(&mut held)?;
    }
    import::delete(&themes_dir(), file).map_err(|err| err.to_string())?;
+   drop(held);
    Ok(format!("Deleted {file}"))
 }
 
