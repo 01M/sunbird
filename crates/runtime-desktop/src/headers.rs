@@ -717,7 +717,7 @@ unsafe extern "C" fn name_detour<const SITE: usize>(
       node,
       drawn,
       header_icon_size(&symbols.nodes),
-      true,
+      NameRow::Message,
    )
 }
 
@@ -731,6 +731,13 @@ fn header_icon_size(nodes: &Nodes) -> f32 {
       .map_or(ICON_SIZE, |style| style.height)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NameRow {
+   Message,
+   Member,
+   Profile,
+}
+
 /// Appends `drawn` to `node` as the member list's name builder hook does, its
 /// icons in `icon_size` px boxes, or leaves it as it is before the header
 /// hooks are in.
@@ -739,9 +746,10 @@ pub fn append_to_node(
    node: *mut c_void,
    drawn: Vec<RenderedAccessory>,
    icon_size: f32,
+   row: NameRow,
 ) -> *mut c_void {
    SYMBOLS.get().map_or(node, |symbols| {
-      append_drawn(&symbols.nodes, node, drawn, icon_size, false)
+      append_drawn(&symbols.nodes, node, drawn, icon_size, row)
    })
 }
 
@@ -757,8 +765,20 @@ fn append_drawn(
    mut node: *mut c_void,
    drawn: Vec<RenderedAccessory>,
    icon_size: f32,
-   message_header: bool,
+   row: NameRow,
 ) -> *mut c_void {
+   let message_header = row == NameRow::Message;
+   // Give profile names, text and platform icons the same zoom-aware gap.
+   let spaced = if row == NameRow::Profile
+      && let Some(getter) = nodes.text.as_ref().and_then(|text| text.node)
+      // SAFETY: the live profile name row after its name was added.
+      && let Some(style) = unsafe { Style::of_node(getter, node) }
+   {
+      style.length(style.at.gap[0], crate::gpui::zoomed(4.0));
+      true
+   } else {
+      false
+   };
    // The name keeps its own gap, so only text right after other text needs one.
    // SVG leaves keep none, so icons right after any text get a space first.
    let mut after_text = false;
@@ -770,9 +790,10 @@ fn append_drawn(
       if item.icons.is_empty() && item.text.is_empty() {
          continue;
       }
-      if let Some(fns) = &nodes.text
+      if !spaced
+         && let Some(fns) = &nodes.text
          && (first || after_text)
-         && (!item.icons.is_empty() || item.text.is_empty())
+         && !item.icons.is_empty()
       {
          node = append_text(node, nodes.child_node, fns, " ", None, false);
          if node.is_null() {
@@ -782,7 +803,7 @@ fn append_drawn(
       first = false;
       node = match &nodes.text {
          Some(fns) if item.icons.is_empty() && !item.text.is_empty() => {
-            let text = if after_text || (message_header && after_icons) {
+            let text = if !spaced && (after_text || (message_header && after_icons)) {
                format!(" {}", item.text)
             } else {
                item.text
@@ -1048,7 +1069,7 @@ pub mod arm64 {
       icon_size: f32,
    ) -> *mut c_void {
       SYMBOLS.get().map_or(node, |symbols| {
-         append_drawn(&symbols.nodes, node, drawn, icon_size, false)
+         append_drawn(&symbols.nodes, node, drawn, icon_size, super::NameRow::Member)
       })
    }
 
