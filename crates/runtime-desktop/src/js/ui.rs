@@ -287,7 +287,7 @@ fn parse_rendered(
          text,
          color,
          tint,
-         text_color,
+         text_color: text_color.map(|rgb| accessories::BodyColor::Mix(rgb, [None; 2])),
          icons,
          side: Side::Start,
          header: false,
