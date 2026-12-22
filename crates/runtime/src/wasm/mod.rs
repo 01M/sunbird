@@ -216,6 +216,9 @@ pub struct Guest {
    allowed:  Duration,
    /// Why `init` refused, which the executor turns into the failed state.
    refused:  Option<String>,
+   /// While `on-request` runs on a request that can be held: the token the
+   /// plugin asked to hold it under, if it did.
+   hold:     imports::HoldAsk,
    /// While `message-clicked` runs: where the click landed.
    clicked:  bindings::sunbird::plugin::ui::ClickSpot,
 }
@@ -455,6 +458,25 @@ pub fn host() -> Option<&'static Host> {
    HOST.get()
 }
 
+/// Android added `membarrier` to the app seccomp allowlist in API 29
+/// (Android 10). Earlier 64-bit devices kill the process with `SIGSYS` when
+/// Cranelift flushes a newly published JIT image's pipeline.
+#[cfg(all(target_os = "android", target_arch = "aarch64"))]
+fn android_needs_pulley() -> bool {
+   const MEMBARRIER_API: u32 = 29;
+   let mut value = [0u8; 92];
+   // SAFETY: `ro.build.version.sdk` is NUL-terminated and `value` holds
+   // Bionic's `PROP_VALUE_MAX` (92) bytes.
+   let len = unsafe {
+      libc::__system_property_get(c"ro.build.version.sdk".as_ptr(), value.as_mut_ptr().cast())
+   };
+   usize::try_from(len)
+      .ok()
+      .and_then(|len| std::str::from_utf8(&value[..len]).ok())
+      .and_then(|sdk| sdk.trim().parse::<u32>().ok())
+      .is_some_and(|api| api < MEMBARRIER_API)
+}
+
 /// Starts the engine. Plugins load afterwards through [`Host::load`].
 pub fn start(home: &Path) -> Result<&'static Host, WasmError> {
    if let Some(host) = HOST.get() {
@@ -480,15 +502,23 @@ pub fn start(home: &Path) -> Result<&'static Host, WasmError> {
    if cfg!(target_pointer_width = "64") {
       config.memory_reservation(128 << 20);
    }
-   // iOS forbids writable executable pages, so it runs Pulley bytecode
-   // there, without the signal handlers native code traps through.
+   // iOS forbids writable executable pages, and Android before API 29
+   // (Android 10) kills the process with SIGSYS on the `membarrier` syscall
+   // Cranelift's aarch64 icache flush calls, so both run Pulley bytecode.
    let pulley = if cfg!(target_pointer_width = "32") {
       Some("pulley32")
    } else if cfg!(target_os = "ios") {
       config.signals_based_traps(false);
       Some("pulley64")
    } else {
-      None
+      #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+      {
+         android_needs_pulley().then_some("pulley64")
+      }
+      #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+      {
+         None
+      }
    };
    if let Some(pulley) = pulley {
       config.target(pulley).map_err(failed("engine"))?;
@@ -876,6 +906,7 @@ impl Host {
          cpu_at:   Duration::ZERO,
          allowed:  Duration::ZERO,
          refused:  None,
+         hold:     imports::HoldAsk::Closed,
          clicked:  bindings::sunbird::plugin::ui::ClickSpot::Message,
       };
       let mut store = session::store(&self.engine, guest);

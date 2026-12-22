@@ -743,6 +743,16 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "dm rows",
+      families: DESKTOP,
+      run:      |ix| {
+         let found = composer::dm_rows(ix)?;
+         hookable(ix, found.retain)?;
+         Ok(format!("{found:x?}"))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "native text fields",
       families: DESKTOP,
       run:      |ix| {
@@ -1114,6 +1124,12 @@ pub const LOCATORS: &[Locator] = &[
             menu::server_dropdown(ix, items.new).map(|found| format!("{found:x?}"))
          })
       },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "status menu",
+      families: DESKTOP,
+      run:      |ix| on_profiles_target(ix, || menu::status_menu(ix).map(|found| format!("{found:#x}"))),
    },
    #[cfg(desktop_locators)]
    Locator {
@@ -1697,6 +1713,18 @@ pub const LOCATORS: &[Locator] = &[
       run:      |ix| {
          if redraw_desktop(ix) {
             gpui::view_notify(ix).map(|found| format!("{found:x?}"))
+         } else {
+            Ok("unsupported desktop target".to_owned())
+         }
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "GPUI next frame",
+      families: DESKTOP,
+      run:      |ix| {
+         if redraw_desktop(ix) {
+            gpui::next_frame(ix).map(|found| format!("{found:x?}"))
          } else {
             Ok("unsupported desktop target".to_owned())
          }
@@ -2412,6 +2440,18 @@ pub const LOCATORS: &[Locator] = &[
                .map_or_else(|| Ok("inlined".to_owned()), |at| hookable(ix, at))?,
             found.top_nav_len,
             found.top_has_req,
+         ))
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "dm keybinds",
+      families: DESKTOP,
+      run:      |ix| {
+         let ids = dm_list::dm_list(ix)?.private_channel_ids;
+         Ok(format!(
+            "private_channel_ids returns to {:#x}",
+            dm_list::keybind_return(ix, ids)?
          ))
       },
    },

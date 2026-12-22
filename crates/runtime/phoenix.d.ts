@@ -1468,7 +1468,7 @@ declare namespace Phoenix {
   /// menu can read either. Unlike `UiContext.channelId`, a channel menu's
   /// `channelId` is the channel that was right clicked, not the open one.
   interface MenuContext {
-    target: "user" | "channel" | "guild" | "folder";
+    target: "user" | "channel" | "guild" | "folder" | "status";
     id: string;
     userId?: string;
     channelId?: string;
@@ -1854,6 +1854,9 @@ declare namespace Phoenix {
     /// Whether the header draws the collapse and close controls, both by default.
     minimizable?: boolean;
     closable?: boolean;
+    /// Whether a press outside the panel closes it, as its close control does
+    /// (`onClose` runs). Off by default, so a press passes to whatever is behind it.
+    dismissOnOutsidePress?: boolean;
     /// How tall the body grows before it scrolls, or `"fit"` for no cap. Just over half
     /// the window by default, and Discord's window caps it either way (on arm64 Linux, where
     /// the window is not measured, the default is 520).
@@ -1976,8 +1979,9 @@ declare namespace Phoenix {
     /// A row in the context menu on a person (the member list, a message's
     /// author, a voice channel, a DM), on a channel in the channel list, or on
     /// a server or a server folder in the server list, under Discord's own
-    /// rows. The menu closes on press. Desktop only. A runtime from before
-    /// `"folder"` throws on it.
+    /// rows, or under the statuses in the menu where you set your status
+    /// (`status`, on your own id). The menu closes on press. Desktop only. A
+    /// runtime from before `"folder"` or `"status"` throws on it.
     addMenuAction?(options: {
       target: MenuContext["target"];
       label: string;

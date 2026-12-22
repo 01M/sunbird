@@ -677,6 +677,7 @@ enum Action {
    ToggleStaff,
    ToggleDeveloperMode,
    SetStartupSetting(fn(&mut crate::config::LauncherConfig, bool)),
+   SetTrayIcon,
    /// The Prerelease Channel switch, which `channel_gate` may hold back.
    SetPrerelease,
    ChannelStep(ChannelStep),
@@ -710,6 +711,11 @@ enum Action {
    EditTheme(String),
    /// Opens a theme's `@param` settings.
    ThemeSettings(String),
+   ToggleIconPack(String),
+   /// Opens an icon pack's settings.
+   OpenIconPack(String),
+   /// Uninstalls an icon pack.
+   DeleteIconPack(String),
    OpenThemesFolder,
    OpenPluginsFolder,
    /// A native `Select`'s options, picked by index.
@@ -793,6 +799,12 @@ unsafe fn switch_callback(
             // The channel switch shows a restart row once it differs.
             crate::settings::refresh();
          },
+         Action::SetTrayIcon => {
+            crate::config::update(|config| config.tray_icon = on);
+            std::thread::spawn(crate::config::save_switch_or_report);
+            phoenix_ui_desktop::set_tray_icon(on);
+            crate::settings::refresh();
+         },
          Action::SetPrerelease => {
             crate::channel_gate::request(if on {
                phoenix_runtime::update::Channel::Prerelease
@@ -804,6 +816,7 @@ unsafe fn switch_callback(
          },
          Action::TogglePlugin(name) => phoenix_runtime::set_enabled(&name, on),
          Action::ToggleTheme(file) => themes::toggle(file, on),
+         Action::ToggleIconPack(folder) => themes::toggle_icon_pack(folder, on),
          Action::SetCatalogInstalled(_) => {
             UI_STATE
                .lock()
@@ -962,9 +975,11 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
          },
          Action::ImportThemeFile => themes::import_file(),
          Action::ImportThemeUrl => themes::import_url(),
-         Action::DeleteTheme(file) => themes::confirm_delete(file),
+         Action::DeleteTheme(file) => themes::confirm_delete(&file),
          Action::EditTheme(file) => themes::edit(file),
          Action::ThemeSettings(file) => themes::open_settings(file),
+         Action::OpenIconPack(folder) => themes::open_icon_pack(&folder),
+         Action::DeleteIconPack(folder) => themes::confirm_delete_icon_pack(&folder),
          Action::OpenThemesFolder => themes::open_folder(),
          Action::OpenPluginsFolder => plugins::open_folder(),
          Action::InstallCatalog(name) => {
@@ -2587,17 +2602,31 @@ type SvgIntoAnyFn = unsafe extern "C" fn(*mut RawAnyElement, *mut RawSvg) -> *mu
 
 static SVG: OnceLock<SvgSymbols> = OnceLock::new();
 
+/// `Svg::path`'s own address in Discord's image, before [`sret_wrap`] gives it
+/// the arm64 trampoline: hooks need code inside the image, and the wrapper is
+/// a separate allocation.
+static SVG_PATH: OnceLock<usize> = OnceLock::new();
+
+/// Where `Svg::path` starts, which the loader hooks to redirect Mana icons.
+pub fn svg_path_target() -> Option<usize> {
+   SVG_PATH.get().copied()
+}
+
 /// Resolves the `Svg` builders, after [`locate()`].
 pub fn locate_svg(ix: &crate::located::LazyIndex<'_>) {
    let located = crate::located::get("svg::svg_builders", || svg_builders(ix)).and_then(|svg| {
-      Ok(SvgBuilders {
-         new: sret_wrap(svg.new)?,
-         path: sret_wrap(svg.path)?,
-         into_any: sret_wrap(svg.into_any)?,
-         ..svg
-      })
+      let raw_path = svg.path;
+      Ok((
+         raw_path,
+         SvgBuilders {
+            new: sret_wrap(svg.new)?,
+            path: sret_wrap(svg.path)?,
+            into_any: sret_wrap(svg.into_any)?,
+            ..svg
+         },
+      ))
    });
-   let found = match located {
+   let (raw_path, found) = match located {
       Ok(found) => found,
       Err(err) => {
          log::warn!("desktop gpui: {err}, icons fall back to text");
@@ -2622,6 +2651,7 @@ pub fn locate_svg(ix: &crate::located::LazyIndex<'_>) {
          style_box: found.style_box,
       }
    };
+   let _ = SVG_PATH.set(raw_path);
    let _ = SVG.set(symbols);
    log::info!("desktop gpui: resolved Svg builders {found:x?}");
 }

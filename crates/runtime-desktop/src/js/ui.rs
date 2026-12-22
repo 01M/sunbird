@@ -940,6 +940,8 @@ fn build_menu_context<'js>(
       MenuTarget::Channel => ("channel", "channelId"),
       MenuTarget::Guild => ("guild", "guildId"),
       MenuTarget::Folder => ("folder", "folderId"),
+      // The status menu is on yourself.
+      MenuTarget::Status => ("status", "userId"),
       // Message rows are called with `build_message_context` instead.
       MenuTarget::Message | MenuTarget::MessageToolbar => ("message", "messageId"),
    };
@@ -1153,10 +1155,11 @@ fn menu_target(ctx: &Ctx<'_>, name: &str) -> rquickjs::Result<MenuTarget> {
       "channel" => Ok(MenuTarget::Channel),
       "guild" => Ok(MenuTarget::Guild),
       "folder" => Ok(MenuTarget::Folder),
+      "status" => Ok(MenuTarget::Status),
       _ => {
          Err(Exception::throw_type(
             ctx,
-            "addMenuAction target must be user, channel, guild or folder",
+            "addMenuAction target must be user, channel, guild, folder or status",
          ))
       },
    }
@@ -1169,7 +1172,15 @@ fn add_menu_action<'js>(
    plugin: &str,
    options: &Object<'js>,
 ) -> rquickjs::Result<Function<'js>> {
-   let kind = menu_target(ctx, &options.get::<_, String>("target")?)?;
+   let name = options.get::<_, String>("target")?;
+   let kind = menu_target(ctx, &name)?;
+   if !context_menu::supports(kind) {
+      // The same answer a wasm plugin gets for a menu this build left alone.
+      return Err(Exception::throw_message(
+         ctx,
+         &format!("addMenuAction: the {name} menu is not hooked in this build"),
+      ));
+   }
    add_action(ctx, plugin, options, kind, "addMenuAction")
 }
 
@@ -1736,6 +1747,7 @@ struct AskedChrome {
    drag_anywhere: Option<bool>,
    minimizable:   Option<bool>,
    closable:      Option<bool>,
+   close_outside: Option<bool>,
    max_height:    Option<PanelHeight>,
    width:         Option<PanelWidth>,
    min_width:     Option<f32>,
@@ -1750,6 +1762,7 @@ impl AskedChrome {
          drag_anywhere: self.drag_anywhere.unwrap_or(was.drag_anywhere),
          minimizable:   self.minimizable.unwrap_or(was.minimizable),
          closable:      self.closable.unwrap_or(was.closable),
+         close_outside: self.close_outside.unwrap_or(was.close_outside),
          max_height:    self.max_height.unwrap_or(was.max_height),
          width:         self.width.unwrap_or(was.width),
          min_width:     self.min_width.or(was.min_width),
@@ -1794,6 +1807,7 @@ fn asked_chrome(options: &Object<'_>) -> rquickjs::Result<AskedChrome> {
       drag_anywhere: drag.map(|drag| drag == "panel"),
       minimizable:   options.get::<_, Option<bool>>("minimizable")?,
       closable:      options.get::<_, Option<bool>>("closable")?,
+      close_outside: options.get::<_, Option<bool>>("dismissOnOutsidePress")?,
       max_height:    match options.get::<_, Option<Value<'_>>>("maxHeight")? {
          // "fit" is as tall as its sections, a number is that many pixels.
          Some(height) if fits(&height)? => Some(PanelHeight::Fit),

@@ -214,6 +214,10 @@ pub enum Tweak {
    /// Wheel scrolling in the message and DM lists goes GPUI's line height per
    /// line, as Settings does, in place of a fixed 53/3 px. Linux only.
    WheelLineHeight,
+   /// A middle press scrolls the box under it toward the pointer until the
+   /// next press, or until the button is let go after a drag. x86-64 and
+   /// macOS.
+   MiddleClickAutoscroll,
    /// New and deleted messages appear and disappear without fading.
    NoAnimationMessageFade,
    /// Use a member or role's color in an otherwise plain label.
@@ -344,6 +348,7 @@ impl FromStr for Tweak {
          "spotify-free-listen-along" => Self::SpotifyFreeListenAlong,
          "unlock-stream-quality" => Self::UnlockStreamQuality,
          "wheel-line-height" => Self::WheelLineHeight,
+         "middle-click-autoscroll" => Self::MiddleClickAutoscroll,
          "no-animation-message-fade" => Self::NoAnimationMessageFade,
          "role-color-mentions" => Self::RoleColors(RoleColorPlace::Mentions),
          "role-color-member-list" => Self::RoleColors(RoleColorPlace::MemberList),
@@ -646,6 +651,8 @@ pub struct FloatingPanelLook {
    /// Which header controls it draws.
    pub minimizable:   bool,
    pub closable:      bool,
+   /// Whether a press outside the panel closes it, as its close control does.
+   pub close_outside: bool,
    /// How tall its body may grow before it scrolls.
    pub max_height:    PanelHeight,
 }
@@ -1023,6 +1030,8 @@ pub enum MenuTarget {
    MessageToolbar,
    /// A server folder in the server list.
    Folder,
+   /// The menu where you set your status, on yourself.
+   Status,
 }
 
 /// Which side of one of Discord's own menu rows a plugin's row goes.
@@ -1053,6 +1062,14 @@ pub struct WasmAction {
 /// A wasm plugin's row in the menu a GIF in the GIF picker opens.
 #[derive(Clone, Debug)]
 pub struct WasmGifAction {
+   pub id:     u64,
+   pub plugin: String,
+   pub row:    ChoiceSpec,
+}
+
+/// A wasm plugin's button on the images and videos in messages.
+#[derive(Clone, Debug)]
+pub struct WasmMediaAction {
    pub id:     u64,
    pub plugin: String,
    pub row:    ChoiceSpec,
@@ -1559,6 +1576,11 @@ pub trait Platform: Sync {
       None
    }
 
+   /// Starts `gesture` on `message` as a double tap that picked it would.
+   fn start_gesture(&self, _message: u64, _gesture: Gesture) -> Result<(), UiRefusal> {
+      Err(UiRefusal::NotOnThisPlatform)
+   }
+
    /// Registers a wasm plugin's slash command with the platform's `/` list.
    fn command_added(&self, _command: &WasmCommand) -> Result<(), CommandRefusal> {
       Err(CommandRefusal::NotOnThisPlatform)
@@ -1774,6 +1796,14 @@ pub trait Platform: Sync {
    }
 
    fn gif_action_removed(&self, _action: &WasmGifAction) {}
+
+   /// Adds `action` as a button on the media in messages. Pressing it reaches
+   /// [`crate::wasm_media_press`].
+   fn media_action_added(&self, _action: &WasmMediaAction) -> Result<(), UiRefusal> {
+      Err(UiRefusal::NotOnThisPlatform)
+   }
+
+   fn media_action_removed(&self, _action: &WasmMediaAction) {}
 
    /// Adds `completions` to the message box's `:` autocomplete.
    fn completions_added(&self, _completions: WasmCompletions) -> Result<(), UiRefusal> {
