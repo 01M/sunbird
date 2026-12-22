@@ -141,6 +141,9 @@ pub struct RenderedAccessory {
    pub bare:       bool,
    /// Draws the message's pictures in gray.
    pub gray:       bool,
+   /// The wasm decorator that drew it on a message, whose plugin alone
+   /// hears a click on it.
+   pub owner:      Option<u64>,
 }
 
 /// Where a channel decoration draws in its row.
@@ -173,6 +176,7 @@ impl RenderedAccessory {
          row: None,
          bare: false,
          gray: false,
+         owner: None,
       }
    }
 
@@ -237,6 +241,7 @@ impl RenderedAccessory {
                markup: (decoration == Decoration::MessageContentMarkup)
                   .then(|| crate::markup::prepare(&rendered.text(), message_id))
                   .flatten(),
+               owner: Some(rendered.decorator),
                ..Self::from_wasm(rendered, Side::Start)
             }
          },
@@ -249,6 +254,7 @@ impl RenderedAccessory {
          text:  piece.text.clone(),
          color: piece.color,
          icons: piece.icons.iter().take(8).filter_map(icon_of).collect(),
+         owner: None,
       }
    }
 
@@ -257,6 +263,7 @@ impl RenderedAccessory {
          text:  self.text.clone(),
          color: self.color,
          icons: self.icons.clone(),
+         owner: self.owner,
       }
    }
 }
@@ -1109,6 +1116,7 @@ fn add_accessories(sret: *mut RawAnyElement, message_id: u64, render: RenderCont
             text:   item.text,
             color:  item.color,
             markup: item.markup,
+            owner:  item.owner,
          }
       })
       .collect::<Vec<_>>();

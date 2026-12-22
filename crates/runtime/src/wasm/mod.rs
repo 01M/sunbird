@@ -216,6 +216,8 @@ pub struct Guest {
    allowed:  Duration,
    /// Why `init` refused, which the executor turns into the failed state.
    refused:  Option<String>,
+   /// While `message-clicked` runs: where the click landed.
+   clicked:  bindings::sunbird::plugin::ui::ClickSpot,
 }
 
 /// A plugin's state that outlives its store across restarts.
@@ -874,6 +876,7 @@ impl Host {
          cpu_at:   Duration::ZERO,
          allowed:  Duration::ZERO,
          refused:  None,
+         clicked:  bindings::sunbird::plugin::ui::ClickSpot::Message,
       };
       let mut store = session::store(&self.engine, guest);
       session::arm(&mut store, INSTANTIATE_BUDGET);
